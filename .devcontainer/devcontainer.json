@@ -1,0 +1,50 @@
+// DevContainer für rs-timelog (Rust + Tauri 2).
+//
+// Linux:    cargo tauri dev | cargo tauri build
+// Windows:  cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
+//           Nur prüfen: cargo xwin clippy --target x86_64-pc-windows-msvc
+//           cargo-xwin lädt Microsofts CRT/SDK und akzeptiert damit dessen Lizenzbedingungen.
+//           Nur NSIS-Installer und .exe, kein MSI; Ausführen ist hier nicht möglich.
+// macOS:    nicht möglich, dafür CI oder ein nativer Build.
+//
+// App-Fenster ansehen: http://localhost:6080 (noVNC, Passwort: vscode)
+// Build-Ausgaben:      $CARGO_TARGET_DIR (/var/cache/cargo-target), nicht ./target
+{
+  "name": "rs-timelog",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    },
+    "ghcr.io/devcontainers/features/desktop-lite:1": {
+      "password": "vscode",
+      "webPort": "6080"
+    }
+  },
+  // desktop-lite verlangt das Passwort nur, wenn VNC_PASSWORD gesetzt ist.
+  "containerEnv": {
+    "VNC_PASSWORD": "vscode"
+  },
+  // Nur an localhost gebunden. appPort wirkt in VS Code und mit der devcontainer-CLI.
+  "appPort": ["127.0.0.1:6080:6080"],
+  "init": true,
+  "mounts": [
+    "source=rs-timelog-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=rs-timelog-cargo-target,target=/var/cache/cargo-target,type=volume",
+    "source=rs-timelog-xwin,target=/var/cache/xwin,type=volume",
+    "source=rs-timelog-tauri-cache,target=/home/vscode/.cache/tauri,type=volume"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tauri-apps.tauri-vscode",
+        "tamasfe.even-better-toml",
+        "vadimcn.vscode-lldb"
+      ]
+    }
+  },
+  "remoteUser": "vscode"
+}
