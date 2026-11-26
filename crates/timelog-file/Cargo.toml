@@ -1,0 +1,13 @@
+[package]
+name = "timelog-file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono.workspace = true
+timelog-core = { path = "../timelog-core" }
+
+[dev-dependencies]
+tempfile = "3"
