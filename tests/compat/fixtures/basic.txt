@@ -1,0 +1,27 @@
+2026-10-05 08:12: arrived
+2026-10-05 09:00: Atlas: kickoff notes -- planning team
+2026-10-05 10:25: Atlas: parser sketch -- dev
+2026-10-05 10:40: coffee **
+2026-10-05 12:05: Support: ticket triage -- support urgent
+2026-10-05 12:50: lunch **
+2026-10-05 17:03: Atlas: parser tests -- dev atlas dev
+
+2026-10-06 07:55: arrived
+2026-10-06 09:35: Office: mail
+2026-10-06 11:50: Atlas: review -- dev   team
+2026-10-06 12:20: lunch **
+2026-10-06 15:02: Support: phone call: follow-up
+2026-10-06 16:47: Planning:
+2026-10-06 17:30: tidy desk
+
+2026-10-07 09:03: arrived
+2026-10-07 13:18: Atlas: release notes -- docs
+2026-10-07 14:00: walk **
+2026-10-07 18:41: Übung: Grüße – Prüfstand -- büro
+
+2026-10-12 08:30: arrived
+2026-10-12 10:44: Atlas: retrospective -- team
+2026-10-12 11:01: break **
+
+2026-10-28 13:00: arrived
+2026-10-28 13:52: Office: invoices -- admin

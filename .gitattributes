@@ -1,0 +1,6 @@
+# The compatibility test depends on the exact bytes of its log files, line
+# endings included.
+tests/compat/fixtures/*.txt -text
+
+# bash cannot run a script with CRLF line endings.
+tests/compat/run.sh text eol=lf

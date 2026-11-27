@@ -1,0 +1,13 @@
+# written with CRLF line endings
+2026-06-01 08:05: arrived
+2026-06-01 09:35: Kitchen: menu -- planning
+2026-06-01 10:00: break **
+2026-06-01 12:10: Kitchen: stock -- ** counting
+
+2026-06-02 07:50: arrived
+2026-06-02 11:20: Kitchen: orders
+2026-06-02 11:55: lunch **
+2026-06-02 16:05: Kitchen: cleaning
+
+2026-06-09 09:00: arrived
+2026-06-09 09:48: Office: rota

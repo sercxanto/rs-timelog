@@ -1,0 +1,22 @@
+2026-09-14 20:40: arrived
+2026-09-14 23:59: Night: deployment
+2026-09-15 00:00: Night: switch over
+2026-09-15 00:30: Night: monitoring
+2026-09-15 01:59: Night: break **
+2026-09-15 02:00: Night: handover
+2026-09-15 02:01: Night: last check
+2026-09-15 09:00: arrived
+2026-09-15 11:15: Day: review
+
+2026-09-17 00:30: Night: alarm before any other entry
+2026-09-17 01:59: Night: analysis
+2026-09-17 02:00: Night: restart **
+2026-09-17 02:01: Night: report
+2026-09-17 04:08: Night: wrap up
+
+2026-09-20 21:05: arrived
+2026-09-21 00:30: Night: weekly job
+2026-09-21 01:59: Night: waiting **
+2026-09-21 02:00: Night: verification
+2026-09-21 02:01: Night: sign off
+2026-09-21 10:10: Day: planning

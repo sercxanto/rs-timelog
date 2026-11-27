@@ -1,0 +1,34 @@
+# Lines that do not count lie between entries that do, mostly marked as
+# slacking: whoever counted one of them would get different totals.
+
+2026-04-13 08:00: arrived
+# 2026-04-13 08:10: commented out **
+## 2026-04-13 08:20: old version of an entry **
+2026-04-13 09:00: Workshop: lathe
+2026-04-13 09:10 no colon after the time **
+2026-04-13 09:15:no space after the colon **
+2026-04-13 09:20:	tab after the colon **
+2026-04-13 9:25: hour with one digit **
+2026-04-13 09:30:00: with seconds **
+  2026-04-13 09:35: indented **
+2026/04/13 09:40: wrong date separators **
+2026-04-13T09:45: wrong time separator **
+2026-04-13 24:00: no such hour **
+2026-04-13 09:60: no such minute **
+2026-13-01 08:00: x
+2026-04-31 08:00: no such day **
+just a note
+a note: with a colon
+: nothing before the colon
+2026-04-13 10:30: Workshop: milling
+   
+2026-04-13 11:00: 
+2026-04-13 11:20:    surrounded by blanks **   
+2026-04-13 11:45: Workshop: note: with: colons
+
+2026-04-14 08:30: arrived
+2026-04- 14 09:00: shifted day field **
+# The next line looks wrong but counts, for both programs.
+2026-04-14 +9:05: odd but valid hour **
+2026-04-14 09:50 : blank before the colon **
+2026-04-14 10:40: Workshop: assembly
