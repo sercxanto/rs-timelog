@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import { completeFirstStart, getDayView, getStartupState } from './api'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { completeFirstStart, getDayView, getStartupState, onLogChanged, onWindowFocus } from './api'
 import { App } from './App'
 import { dayView, deferred, firstStartInfo } from './testData'
 import type { StartupState } from './bindings/StartupState'
@@ -11,6 +11,12 @@ vi.mock('./api')
 const entryField = () => screen.queryByRole('textbox', { name: 'New entry' })
 
 describe('App', () => {
+  // What the main window listens to.
+  beforeEach(() => {
+    vi.mocked(onLogChanged).mockResolvedValue(() => {})
+    vi.mocked(onWindowFocus).mockResolvedValue(() => {})
+  })
+
   it('shows_nothing_of_either_window_until_the_state_is_known', () => {
     vi.mocked(getStartupState).mockReturnValue(deferred<StartupState>().promise)
     render(<App />)

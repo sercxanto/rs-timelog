@@ -7,6 +7,7 @@ use timelog_core::{Env, GtimelogValues, LOG_FILE_NAME, Settings, expand_tilde, g
 
 use crate::first_start::{StartupKind, startup_state_for};
 use crate::settings_store::{self, SettingsLoad};
+use crate::watch::{self, LogWatcher};
 
 /// The settings in use.
 #[derive(Clone, Debug)]
@@ -72,23 +73,44 @@ fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
 }
 
 /// The state shared by the commands.
-pub struct AppState(Mutex<Config>);
+pub struct AppState {
+    config: Mutex<Config>,
+    /// Watches the log file in use, if it can be watched.
+    watcher: Mutex<Option<LogWatcher>>,
+}
 
 impl AppState {
     pub fn new(config: Config) -> Self {
-        Self(Mutex::new(config))
+        Self {
+            config: Mutex::new(config),
+            watcher: Mutex::new(None),
+        }
     }
 
     /// Exclusive access to the settings in use.
     pub fn lock(&self) -> MutexGuard<'_, Config> {
         // Nothing leaves the configuration half changed, so it stays usable
         // after a panic.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.config.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The log file in use.
     pub fn log_path(&self) -> PathBuf {
         self.lock().log_path()
+    }
+
+    /// Watches the log file in use and calls `on_change` when it changes, in
+    /// place of any watching started before. If the file cannot be watched,
+    /// nothing is, and the user interface has to do with reading it again when
+    /// the window gets the focus.
+    pub fn watch_log(&self, on_change: impl Fn() + Send + 'static) {
+        // Held throughout, so that of two calls the later one wins.
+        let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
+        // The lock on the settings is released again right here.
+        let path = self.log_path();
+        *watcher = watch::watch_log(&path, on_change)
+            .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
+            .ok();
     }
 }
 
@@ -96,6 +118,8 @@ impl AppState {
 mod tests {
     use std::ffi::OsString;
     use std::fs;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::time::Duration;
 
     use tempfile::TempDir;
 
@@ -172,6 +196,84 @@ mod tests {
         assert_eq!(config.log_path(), Path::new("/data/log.txt"));
         // The shared state answers alike.
         assert_eq!(AppState::new(config).log_path(), Path::new("/data/log.txt"));
+    }
+
+    /// Watches the log file of `state`; every change sends to the receiver.
+    fn watch(state: &AppState) -> Receiver<()> {
+        let (sender, calls) = channel();
+        state.watch_log(move || {
+            let _ = sender.send(());
+        });
+        calls
+    }
+
+    /// State naming `log_file` in its settings.
+    fn state_for(log_file: &Path) -> AppState {
+        let mut config = Config::load(log_file.with_extension("no-settings"));
+        config.settings.log_file = Some(log_file.to_path_buf());
+        AppState::new(config)
+    }
+
+    /// Long enough for a call to arrive, or for the watching to end.
+    const ARRIVAL: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn the_log_file_in_use_is_watched() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        let state = state_for(&path);
+        let calls = watch(&state);
+        fs::write(&path, "# new\n").unwrap();
+        calls.recv_timeout(ARRIVAL).expect("no call");
+    }
+
+    #[test]
+    fn watching_a_new_log_file_ends_watching_the_old_one() {
+        let old = TempDir::new().unwrap();
+        let new = TempDir::new().unwrap();
+        let state = state_for(&old.path().join("timelog.txt"));
+        let old_calls = watch(&state);
+        let new_path = new.path().join("other.txt");
+        state.lock().settings.log_file = Some(new_path.clone());
+        let new_calls = watch(&state);
+        // The old callback is gone.
+        assert_eq!(
+            old_calls.recv_timeout(ARRIVAL),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        fs::write(&new_path, "# new\n").unwrap();
+        new_calls.recv_timeout(ARRIVAL).expect("no call");
+    }
+
+    #[test]
+    fn a_folder_that_has_appeared_is_watched_on_the_next_try() {
+        // As after a first start which creates the log file in a new folder.
+        let directory = TempDir::new().unwrap();
+        let folder = directory.path().join("gtimelog");
+        let path = folder.join("timelog.txt");
+        let state = state_for(&path);
+        let without_folder = watch(&state);
+        assert_eq!(
+            without_folder.recv_timeout(ARRIVAL),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        fs::create_dir(&folder).unwrap();
+        let calls = watch(&state);
+        fs::write(&path, "# new\n").unwrap();
+        calls.recv_timeout(ARRIVAL).expect("no call");
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_watched_ends_watching_the_old_one() {
+        let directory = TempDir::new().unwrap();
+        let state = state_for(&directory.path().join("timelog.txt"));
+        let old_calls = watch(&state);
+        state.lock().settings.log_file = Some(directory.path().join("none/timelog.txt"));
+        let _calls = watch(&state);
+        assert_eq!(
+            old_calls.recv_timeout(ARRIVAL),
+            Err(RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]

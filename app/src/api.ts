@@ -27,6 +27,11 @@ export function addEntry(text: string): Promise<DayView> {
   return invoke('add_entry', { text })
 }
 
+/** Opens the log file in the program the system uses for it. */
+export function openInEditor(): Promise<void> {
+  return invoke('open_in_editor')
+}
+
 /** Calls `cb` when the log file has changed. Resolves to a function to stop. */
 export function onLogChanged(cb: () => void): Promise<() => void> {
   return listen('log-changed', () => cb())

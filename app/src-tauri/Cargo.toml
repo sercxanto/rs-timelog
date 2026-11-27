@@ -17,6 +17,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 chrono = { workspace = true, features = ["clock"] }
 dirs = "7"
+log = "0.4"
+# 0.8 leaves out the events for reading a file, which 0.7 passes on.
+notify-debouncer-mini = "0.8"
 serde.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

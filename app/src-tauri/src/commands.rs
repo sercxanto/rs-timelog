@@ -3,14 +3,15 @@
 use std::path::Path;
 
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 use timelog_core::{AppendError, virtual_day};
 use timelog_file::{AppendFileError, append_entry, read_log};
 
 use crate::dto::{CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState};
 use crate::state::{AppState, Config, with_system_env};
 use crate::view::build_day_view;
-use crate::{first_start, gtimelog_env};
+use crate::{first_start, gtimelog_env, watch_log_file};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
 // window. Each holds the lock on the state while it works on the log file, which
@@ -18,19 +19,26 @@ use crate::{first_start, gtimelog_env};
 
 /// Whether the first start is still to be completed, and what to show then.
 #[tauri::command(async)]
-pub fn get_startup_state(state: State<'_, AppState>) -> StartupState {
-    with_system_env(|env| {
+pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupState {
+    let startup = with_system_env(|env| {
         first_start::startup_state(&mut state.lock(), env, gtimelog_env::read_gsettings)
-    })
+    });
+    // A settings file that has appeared meanwhile may name another log file.
+    watch_log_file(&app);
+    startup
 }
 
 /// Saves the settings of the first start with the log file chosen.
 #[tauri::command(async)]
 pub fn complete_first_start(
+    app: AppHandle,
     state: State<'_, AppState>,
     choice: FirstStartChoice,
 ) -> Result<(), CommandError> {
-    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice))
+    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice))?;
+    // The chosen file, or its folder, may be another one or new.
+    watch_log_file(&app);
+    Ok(())
 }
 
 /// The view of `date` (`YYYY-MM-DD`), or of the current virtual day without one.
@@ -48,6 +56,40 @@ pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<DayView, Co
     let config = state.lock();
     // Asked for only now: waiting for the lock may have taken a while.
     add_entry_at(&config, &text, now())
+}
+
+/// Opens the log file in the program the system uses for it, without waiting for
+/// that program. The watcher notices what it changes.
+#[tauri::command(async)]
+pub fn open_in_editor(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
+    open_log_file(&state.log_path(), |path| {
+        app.opener()
+            .open_path(path, None::<&str>)
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// Hands the log file at `path` to `open`, if there is one.
+fn open_log_file(
+    path: &Path,
+    open: impl FnOnce(String) -> Result<(), String>,
+) -> Result<(), CommandError> {
+    let failed =
+        |why: String| CommandError::io(format!("Could not open {}: {why}", path.display()));
+    if !path
+        .try_exists()
+        .map_err(|error| failed(error.to_string()))?
+    {
+        return Err(CommandError::io(format!(
+            "Log file does not exist: {}",
+            path.display()
+        )));
+    }
+    // The opener takes text, which must not stand for another file.
+    let text = path
+        .to_str()
+        .ok_or_else(|| failed("the path is not valid Unicode".to_string()))?;
+    open(text.to_string()).map_err(failed)
 }
 
 /// The current local time.
@@ -297,6 +339,58 @@ mod tests {
         let start = format!("Could not save the entry to {}: ", path.display());
         assert!(error.message.starts_with(&start), "{}", error.message);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_log_file_is_opened_by_its_path() {
+        let (_directory, path) = log_file();
+        let mut opened = None;
+        open_log_file(&path, |given| {
+            opened = Some(given);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened.as_deref(), path.to_str());
+    }
+
+    #[test]
+    fn a_missing_log_file_is_not_opened() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        let error = open_log_file(&path, |_| panic!("asked to open it")).unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        assert_eq!(
+            error.message,
+            format!("Log file does not exist: {}", path.display())
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_opened_is_named_in_the_error() {
+        let (_directory, path) = log_file();
+        let error = open_log_file(&path, |_| Err("no program".to_string())).unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        assert_eq!(
+            error.message,
+            format!("Could not open {}: no program", path.display())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_log_file_whose_path_is_not_unicode_is_not_opened() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join(OsStr::from_bytes(b"log\xff.txt"));
+        fs::write(&path, LOG).unwrap();
+        // As text, the path would name another file.
+        let error = open_log_file(&path, |_| panic!("asked to open it")).unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        let start = format!("Could not open {}: ", path.display());
+        assert!(error.message.starts_with(&start), "{}", error.message);
     }
 
     #[test]

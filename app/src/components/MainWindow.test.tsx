@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import { addEntry, getDayView } from '../api'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { addEntry, getDayView, onLogChanged, onWindowFocus, openInEditor } from '../api'
+import type { DayEntryView } from '../bindings/DayEntryView'
 import type { DayView } from '../bindings/DayView'
-import { dayView } from '../testData'
+import { dayView, deferred } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
@@ -17,13 +18,33 @@ const sample = dayView({
   totals: { workMinutes: 120, slackMinutes: 20 },
 })
 
+/** The day before that of `sample`. */
+const yesterday = dayView({
+  date: '2026-11-25',
+  prevDate: '2026-11-24',
+  nextDate: '2026-11-26',
+  isToday: false,
+})
+
+/** Stand-ins for the functions which end the listening. */
+const stopLogChanged = vi.fn<() => void>()
+const stopWindowFocus = vi.fn<() => void>()
+
 /** Renders the window showing `view` and waits until it does. */
 async function setup(view: DayView = sample) {
   vi.mocked(getDayView).mockResolvedValue(view)
   const user = userEvent.setup()
-  render(<MainWindow />)
+  const { unmount } = render(<MainWindow />)
   await screen.findByRole('heading', { name: view.date })
-  return { user }
+  return { user, unmount }
+}
+
+/** Calls what the window has given to `listen`, as the Rust side would. */
+async function trigger(listen: typeof onLogChanged) {
+  // The window listens once, however often it is rendered.
+  expect(listen).toHaveBeenCalledOnce()
+  const [callback] = vi.mocked(listen).mock.calls[0]
+  await act(async () => callback())
 }
 
 /** The texts of the cells of every row of the entry list. */
@@ -39,6 +60,11 @@ function rows() {
 }
 
 describe('MainWindow', () => {
+  beforeEach(() => {
+    vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+    vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+  })
+
   it('asks for today at the start', async () => {
     await setup()
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
@@ -153,5 +179,197 @@ describe('MainWindow', () => {
     )
     // Asking for today again is still possible.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Today' }).disabled).toBe(false)
+  })
+
+  it.each([
+    ['refetches_on_log_changed', onLogChanged],
+    ['refetches_on_focus', onWindowFocus],
+  ])('%s', async (_name, listen) => {
+    const { user } = await setup()
+    vi.mocked(getDayView).mockResolvedValue(
+      dayView({
+        entries: [
+          { line: 1, time: '11:00', durationMinutes: 30, text: 'from outside', kind: 'work' },
+        ],
+      }),
+    )
+    await trigger(listen)
+    // Today is followed, also over midnight, so no date is named.
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(rows()).toEqual([['11:00', '0:30', 'from outside']])
+
+    vi.mocked(getDayView).mockResolvedValue(yesterday)
+    await user.click(screen.getByRole('button', { name: 'Previous day' }))
+    await trigger(listen)
+    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
+  })
+
+  it('keeps_the_typed_text_and_the_focus_over_a_reload', async () => {
+    const { user } = await setup()
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    await user.type(field, 'half typ')
+    vi.mocked(getDayView).mockResolvedValue(dayView())
+    await trigger(onLogChanged)
+    await trigger(onWindowFocus)
+    expect(rows()).toEqual([])
+    expect(field.value).toBe('half typ')
+    expect(document.activeElement).toBe(field)
+    expect(field.isConnected).toBe(true)
+  })
+
+  it('stops_listening_when_it_goes', async () => {
+    const { user, unmount } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(stopLogChanged).not.toHaveBeenCalled()
+    expect(stopWindowFocus).not.toHaveBeenCalled()
+    await act(async () => unmount())
+    expect(stopLogChanged).toHaveBeenCalledOnce()
+    expect(stopWindowFocus).toHaveBeenCalledOnce()
+  })
+
+  it('stops_listening_when_it_goes_before_the_listening_has_started', async () => {
+    const logChanged = deferred<() => void>()
+    const windowFocus = deferred<() => void>()
+    vi.mocked(onLogChanged).mockReturnValue(logChanged.promise)
+    vi.mocked(onWindowFocus).mockReturnValue(windowFocus.promise)
+    const { unmount } = await setup()
+    await act(async () => unmount())
+    expect(stopLogChanged).not.toHaveBeenCalled()
+    expect(stopWindowFocus).not.toHaveBeenCalled()
+    await act(async () => {
+      logChanged.resolve(stopLogChanged)
+      windowFocus.resolve(stopWindowFocus)
+    })
+    expect(stopLogChanged).toHaveBeenCalledOnce()
+    expect(stopWindowFocus).toHaveBeenCalledOnce()
+  })
+
+  it('reads_the_day_shown_again_on_the_reload_button', async () => {
+    const { user } = await setup()
+    const reload = screen.getByRole('button', { name: 'Reload' })
+    await user.click(reload)
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+
+    vi.mocked(getDayView).mockResolvedValue(yesterday)
+    await user.click(screen.getByRole('button', { name: 'Previous day' }))
+    await user.click(reload)
+    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
+  })
+
+  it('opens_the_log_file_in_the_editor', async () => {
+    const { user } = await setup()
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+    expect(openInEditor).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Open in editor' }))
+    expect(openInEditor).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says_why_the_log_file_cannot_be_opened_until_the_next_attempt', async () => {
+    const { user } = await setup()
+    const message = 'Log file does not exist: /logs/timelog.txt'
+    vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
+    const open = screen.getByRole('button', { name: 'Open in editor' })
+    await user.click(open)
+    expect(screen.getByRole('alert').textContent).toBe(message)
+    // The window may get the focus again soon after, which must not hide it.
+    // Every reload brings a new view.
+    vi.mocked(getDayView).mockResolvedValue(structuredClone(sample))
+    await trigger(onWindowFocus)
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('alert').textContent).toBe(message)
+
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+    await user.click(open)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('removes_the_editor_error_on_the_reload_button', async () => {
+    const { user } = await setup()
+    vi.mocked(openInEditor).mockRejectedValue({ kind: 'io', message: 'no such file' })
+    await user.click(screen.getByRole('button', { name: 'Open in editor' }))
+    expect(screen.getByRole('alert')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(getDayView).toHaveBeenCalledTimes(2)
+  })
+
+  describe('scrolling of the entry list', () => {
+    const later: DayEntryView = {
+      line: 6,
+      time: '10:00',
+      durationMinutes: 25,
+      text: 'Mail',
+      kind: 'work',
+    }
+
+    /** The window with a long list which the user has scrolled to `100`. */
+    async function scrolled() {
+      const { user } = await setup()
+      const list = screen.getByRole('table', { name: 'Entries' }).parentElement!
+      // There is no layout in jsdom.
+      Object.defineProperty(list, 'scrollHeight', { value: 500 })
+      Object.defineProperty(list, 'scrollTop', { value: 100, writable: true })
+      return { user, list }
+    }
+
+    /** Reloads the window, which then shows `view`. */
+    async function reloadWith(view: DayView) {
+      vi.mocked(getDayView).mockResolvedValue(view)
+      await act(async () => vi.mocked(onLogChanged).mock.calls[0][0]())
+    }
+
+    it('stays_where_it_is_when_nothing_has_changed', async () => {
+      const { list } = await scrolled()
+      await reloadWith(structuredClone(sample))
+      expect(list.scrollTop).toBe(100)
+    })
+
+    it('stays_where_it_is_when_only_earlier_entries_have_changed', async () => {
+      const { list } = await scrolled()
+      const added: DayEntryView = {
+        line: 3,
+        time: '08:00',
+        durationMinutes: null,
+        text: 'early',
+        kind: 'work',
+      }
+      // The lines below move down, and the former first entry gets a duration.
+      const [first, ...rest] = sample.entries.map((entry) => ({ ...entry, line: entry.line + 1 }))
+      await reloadWith({
+        ...sample,
+        entries: [added, { ...first, durationMinutes: 30 }, ...rest],
+      })
+      expect(rows()).toHaveLength(4)
+      expect(list.scrollTop).toBe(100)
+    })
+
+    it.each([
+      ['another_entry_at_the_end', [...sample.entries, later]],
+      // The same text at the same time, a moment later.
+      [
+        'the_last_entry_twice',
+        [...sample.entries, { ...sample.entries[2], line: 6, durationMinutes: 0 }],
+      ],
+      ['a_changed_text', [...sample.entries.slice(0, 2), { ...sample.entries[2], text: 'Tee **' }]],
+      ['a_changed_time', [...sample.entries.slice(0, 2), { ...sample.entries[2], time: '09:40' }]],
+      ['the_last_entry_gone', sample.entries.slice(0, 2)],
+    ])('goes_to_the_end_for_%s', async (_name, entries) => {
+      const { list } = await scrolled()
+      await reloadWith({ ...sample, entries })
+      expect(list.scrollTop).toBe(500)
+    })
+
+    it('goes_to_the_end_for_another_day', async () => {
+      const { user, list } = await scrolled()
+      // Even if its last entry looks the same.
+      vi.mocked(getDayView).mockResolvedValue({ ...yesterday, entries: sample.entries })
+      await user.click(screen.getByRole('button', { name: 'Previous day' }))
+      expect(list.scrollTop).toBe(500)
+    })
   })
 })
