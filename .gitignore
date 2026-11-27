@@ -2,3 +2,4 @@ target/
 app/node_modules/
 app/dist/
 tests/compat/.cache/
+app/src-tauri/gen/

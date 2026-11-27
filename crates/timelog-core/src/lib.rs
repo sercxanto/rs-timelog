@@ -14,8 +14,8 @@ pub use entry::{Entry, EntryKind, SplitEntry, classify, split_entry};
 pub use gtimelog_import::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings, parse_gtimelogrc};
 pub use parse::{Diagnostic, DiagnosticKind, LineEnding, ParsedLog, parse_log};
 pub use paths::{
-    Env, GtimelogDirs, LOG_FILE_NAME, RC_FILE_NAME, default_new_log_path, gtimelog_dirs,
-    known_log_locations,
+    Env, GtimelogDirs, LOG_FILE_NAME, RC_FILE_NAME, default_new_log_path, expand_tilde,
+    gtimelog_dirs, known_log_locations,
 };
 pub use settings::{DetailLevel, ReportStyle, Settings, SettingsError};
 pub use time::{

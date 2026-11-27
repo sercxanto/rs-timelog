@@ -1,0 +1,5 @@
+[env]
+# Where `cargo test` writes the TypeScript types of the app's commands.
+TS_RS_EXPORT_DIR = { value = "app/src/bindings", relative = true }
+# The commands send JSON, so 64-bit integers arrive as numbers, not as bigint.
+TS_RS_LARGE_INT = "number"

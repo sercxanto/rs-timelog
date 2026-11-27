@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- A plain clock face showing about four o'clock. -->
+  <circle cx="512" cy="512" r="440" fill="#ffffff" stroke="#1d5fb4" stroke-width="104" />
+  <g fill="none" stroke="#1f2933" stroke-linecap="round">
+    <path stroke-width="40" d="M512 176v56M848 512h-56M512 848v-56M176 512h56" />
+    <path stroke-width="72" d="M512 512V320" />
+    <path stroke-width="72" d="M512 512l156 90" />
+  </g>
+  <circle cx="512" cy="512" r="56" fill="#1f2933" />
+</svg>

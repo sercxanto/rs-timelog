@@ -106,7 +106,7 @@ fn dir_from_var(env: &Env, name: &str) -> Option<PathBuf> {
 
 /// Replaces a leading `~` component with the home directory, like Python's
 /// `expanduser`. Anything else, including `~user`, stays as it is.
-fn expand_tilde(path: &Path, home: &Path) -> PathBuf {
+pub fn expand_tilde(path: &Path, home: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         // Joining an empty path would add a trailing separator.
         Ok(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),

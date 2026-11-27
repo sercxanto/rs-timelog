@@ -1,0 +1,169 @@
+:root {
+  --background: #ffffff;
+  --text: #1f2933;
+  --muted: #6b7280;
+  --line: #d1d5db;
+  --warning: #fdf0c3;
+  --error: #fbdcdc;
+
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--background);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1e1f22;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #3f4147;
+    --warning: #52430f;
+    --error: #5c2424;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+/* The list takes the room the other parts leave and scrolls on its own. */
+.main-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.day-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.day-navigation h1 {
+  min-width: 8em;
+  margin: 0;
+  font-size: 1.1rem;
+  text-align: center;
+}
+
+.banner {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.banner-warning {
+  background: var(--warning);
+}
+
+.banner-error {
+  background: var(--error);
+}
+
+/* Long messages and lists must not push the entry field out of the window. */
+.main-window > .banner {
+  flex-shrink: 0;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+.diagnostics {
+  white-space: normal;
+}
+
+.diagnostics summary {
+  cursor: pointer;
+}
+
+.diagnostics p {
+  margin: 0.4rem 0 0;
+}
+
+.diagnostics ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.25rem;
+}
+
+/* Monospaced, so that the marks below a faulty line of a file stay in place. */
+.banner code {
+  white-space: pre-wrap;
+}
+
+.entry-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.25rem 0.75rem;
+}
+
+.entry-list table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.entry-list td {
+  padding: 0.15rem 0.5rem 0.15rem 0;
+  vertical-align: top;
+}
+
+.entry-time,
+.entry-duration {
+  width: 1%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.entry-list .entry-duration {
+  padding-right: 1.25rem;
+  text-align: right;
+}
+
+.entry-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entry-slack,
+.entry-ignored {
+  color: var(--muted);
+}
+
+.entry-ignored .entry-text {
+  font-style: italic;
+}
+
+.entry-input-row {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.entry-input-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0.5rem;
+}
+
+.entry-input .banner {
+  border-top: 1px solid var(--line);
+}
+
+.totals {
+  display: flex;
+  gap: 1.5rem;
+  min-height: 1.5em;
+  padding: 0.4rem 0.75rem;
+  border-top: 1px solid var(--line);
+}
