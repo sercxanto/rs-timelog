@@ -1,0 +1,232 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Stops at the first failure, in pipes too, and is the same on every system.
+    shell: bash
+
+env:
+  # What Tauri needs to build on Ubuntu.
+  LINUX_PACKAGES: >-
+    libwebkit2gtk-4.1-dev
+    libayatana-appindicator3-dev
+    librsvg2-dev
+    libxdo-dev
+    libssl-dev
+    patchelf
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      # The app embeds the built user interface when it is compiled.
+      - name: Build the user interface
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The tests write the bindings. Starting without them also reveals files
+      # of types that no longer exist.
+      - name: Remove the generated bindings
+        if: runner.os == 'Linux'
+        run: rm -r app/src/bindings
+      - run: cargo test --workspace
+      - name: Check that the committed bindings are current
+        if: runner.os == 'Linux'
+        # Unlike `git diff`, `git status` also lists files that are not tracked.
+        run: |
+          changes=$(git status --porcelain --untracked-files=all -- app/src/bindings)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            git diff -- app/src/bindings
+            echo "::error::app/src/bindings is out of date: run 'cargo test' and commit the result."
+            exit 1
+          fi
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
+
+  gtimelog-compat:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p timelog-cli
+      # Downloads gtimelog from PyPI and compares with it.
+      - run: tests/compat/run.sh target/debug/rs-timelog-cli
+
+  bundle:
+    name: bundle (${{ matrix.os }})
+    needs: [rust, frontend, gtimelog-compat]
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu runner keeps the glibc requirement of the Linux
+        # packages low.
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Add the targets of the universal macOS binary
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the npm packages
+        working-directory: app
+        run: npm ci
+      - name: Read the version
+        # jq on Windows ends its lines with CRLF.
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "rs-timelog") | .version' |
+            tr -d '\r')
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build the Linux packages
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: npm run tauri build -- --bundles deb,appimage
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: npm run tauri build -- --bundles nsis
+      - name: Build the macOS packages
+        if: runner.os == 'macOS'
+        working-directory: app
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+      # Naming every file makes the job fail if one of them is not as expected.
+      - name: Collect the files
+        run: |
+          mkdir dist
+          case "$RUNNER_OS" in
+            Linux)
+              bundles=target/release/bundle
+              cp "$bundles/deb/rs-timelog_${VERSION}_amd64.deb" dist/
+              cp "$bundles/appimage/rs-timelog_${VERSION}_amd64.AppImage" dist/
+              ;;
+            Windows)
+              cp "target/release/bundle/nsis/rs-timelog_${VERSION}_x64-setup.exe" dist/
+              cp target/release/rs-timelog.exe "dist/rs-timelog_${VERSION}_x64-portable.exe"
+              ;;
+            macOS)
+              bundles=target/universal-apple-darwin/release/bundle
+              cp "$bundles/dmg/rs-timelog_${VERSION}_universal.dmg" dist/
+              ditto -c -k --keepParent "$bundles/macos/rs-timelog.app" \
+                "dist/rs-timelog_${VERSION}_universal.app.zip"
+              ;;
+            *)
+              echo "::error::No files known for $RUNNER_OS."
+              exit 1
+              ;;
+          esac
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rs-timelog-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag against the version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "rs-timelog") | .version')
+          test -n "$version"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG does not match the version in Cargo.toml, expected v$version."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rs-timelog-*
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(
+            "dist/rs-timelog_${VERSION}_amd64.deb"
+            "dist/rs-timelog_${VERSION}_amd64.AppImage"
+            "dist/rs-timelog_${VERSION}_x64-setup.exe"
+            "dist/rs-timelog_${VERSION}_x64-portable.exe"
+            "dist/rs-timelog_${VERSION}_universal.dmg"
+            "dist/rs-timelog_${VERSION}_universal.app.zip"
+          )
+          ls -l "${files[@]}"
+          gh release create "$TAG" --title "rs-timelog $VERSION" --generate-notes "${files[@]}"

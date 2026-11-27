@@ -1,6 +1,8 @@
+# The same line endings on every system, also with core.autocrlf, which Git on
+# Windows often has set. Prettier expects them, and bash cannot run a script
+# with CRLF line endings.
+* text=auto eol=lf
+
 # The compatibility test depends on the exact bytes of its log files, line
 # endings included.
 tests/compat/fixtures/*.txt -text
-
-# bash cannot run a script with CRLF line endings.
-tests/compat/run.sh text eol=lf
