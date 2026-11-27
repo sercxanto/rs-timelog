@@ -1,0 +1,207 @@
+//! `rs-timelog-cli`: prints the totals of a log file, to compare them with
+//! those of gtimelog, and appends entries to it.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use clap::{Args, Parser, Subcommand};
+use serde_json::{Value, json};
+use timelog_core::{
+    DEFAULT_VIRTUAL_MIDNIGHT, DiagnosticKind, Env, LOG_FILE_NAME, Totals, Window, format_hhmm,
+    gtimelog_dirs, parse_hhmm, parse_timestamp, timed_entries, totals, virtual_day,
+};
+use timelog_file::{append_entry, read_log};
+
+/// Totals and new entries for a gtimelog log file.
+#[derive(Parser)]
+#[command(name = "rs-timelog-cli")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print the totals of a day, its week and its month
+    Totals {
+        #[command(flatten)]
+        log: LogArgs,
+        /// Day to report [default: today, according to the virtual midnight]
+        #[arg(long, value_name = "YYYY-MM-DD", value_parser = date_arg)]
+        date: Option<NaiveDate>,
+        /// Print JSON instead of a table
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append an entry to the log file
+    Append {
+        #[command(flatten)]
+        log: LogArgs,
+        /// End of the activity [default: now, in local time]
+        #[arg(long, value_name = "YYYY-MM-DD HH:MM", value_parser = timestamp_arg)]
+        at: Option<NaiveDateTime>,
+        /// Text of the entry
+        text: String,
+    },
+}
+
+/// The options every command has.
+#[derive(Args)]
+struct LogArgs {
+    /// Log file [default: the timelog.txt gtimelog would use]
+    #[arg(long, value_name = "PATH")]
+    file: Option<PathBuf>,
+    /// Time of day at which a new day starts [default: 02:00]
+    #[arg(long, value_name = "HH:MM", value_parser = time_of_day_arg)]
+    virtual_midnight: Option<NaiveTime>,
+}
+
+impl LogArgs {
+    fn path(&self) -> Result<PathBuf, String> {
+        self.file.clone().map_or_else(default_log_path, Ok)
+    }
+
+    fn virtual_midnight(&self) -> NaiveTime {
+        self.virtual_midnight.unwrap_or(DEFAULT_VIRTUAL_MIDNIGHT)
+    }
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), String> {
+    match command {
+        Command::Totals { log, date, json } => {
+            let vm = log.virtual_midnight();
+            let date = date.unwrap_or_else(|| virtual_day(now(), vm));
+            print_totals(&log.path()?, date, vm, json)
+        }
+        Command::Append { log, at, text } => {
+            let path = log.path()?;
+            let at = at.unwrap_or_else(now);
+            append_entry(&path, at, &text, log.virtual_midnight())
+                .map_err(|error| format!("cannot append to {}: {error}", path.display()))
+        }
+    }
+}
+
+/// Prints the totals around `date`, and the diagnostics of the file to stderr.
+fn print_totals(path: &Path, date: NaiveDate, vm: NaiveTime, as_json: bool) -> Result<(), String> {
+    let cannot_read = |error: io::Error| format!("cannot read {}: {error}", path.display());
+    // `read_log` takes a missing file for an empty one.
+    if !path.try_exists().map_err(cannot_read)? {
+        return Err(format!("file not found: {}", path.display()));
+    }
+    let log = read_log(path).map_err(cannot_read)?;
+    for found in &log.diagnostics {
+        let kind = kind_name(found.kind);
+        eprintln!("line {}: {kind}: {}", found.line, found.text);
+    }
+
+    let sum = |window| totals(&timed_entries(&log.entries, window, vm));
+    let day = sum(Window::day(date, vm));
+    let week = sum(Window::week(date, vm));
+    let month = sum(Window::month(date, vm));
+    let file = path.display().to_string();
+    let vm = format_hhmm(vm);
+
+    if as_json {
+        let diagnostics: Vec<Value> = log
+            .diagnostics
+            .iter()
+            .map(|found| json!({ "line": found.line, "kind": kind_name(found.kind) }))
+            .collect();
+        let report = json!({
+            "file": file,
+            "date": date.to_string(),
+            "virtual_midnight": vm,
+            "day": totals_json(day),
+            "week": totals_json(week),
+            "month": totals_json(month),
+            "diagnostics": diagnostics,
+        });
+        println!("{report}");
+    } else {
+        println!("File:             {file}");
+        println!("Date:             {date}");
+        println!("Virtual midnight: {vm}");
+        println!();
+        print_row("", "Work", "Slacking");
+        for (period, sums) in [("Day", day), ("Week", week), ("Month", month)] {
+            print_row(
+                period,
+                &hours_and_minutes(sums.work_minutes()),
+                &hours_and_minutes(sums.slack_minutes()),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn print_row(period: &str, work: &str, slack: &str) {
+    println!("{period:<5}{work:>8}{slack:>10}");
+}
+
+/// Formats a number of minutes, which must not be negative, as `H:MM`.
+fn hours_and_minutes(minutes: i64) -> String {
+    format!("{}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn totals_json(sums: Totals) -> Value {
+    json!({
+        "work_minutes": sums.work_minutes(),
+        "slack_minutes": sums.slack_minutes(),
+    })
+}
+
+/// The name of a kind of diagnostic in the output.
+fn kind_name(kind: DiagnosticKind) -> &'static str {
+    match kind {
+        DiagnosticKind::InvalidLine => "invalid-line",
+        DiagnosticKind::OutOfOrder => "out-of-order",
+        DiagnosticKind::InvalidUtf8 => "invalid-utf8",
+        DiagnosticKind::ByteOrderMark => "byte-order-mark",
+    }
+}
+
+/// The current local time.
+fn now() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+/// The log file gtimelog would use.
+fn default_log_path() -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or("cannot find the home directory, please use --file")?;
+    let env = Env {
+        var: &|name| std::env::var_os(name),
+        home: &home,
+        is_dir: &Path::is_dir,
+    };
+    Ok(gtimelog_dirs(&env).data_dir.join(LOG_FILE_NAME))
+}
+
+fn date_arg(value: &str) -> Result<NaiveDate, &'static str> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        // The years a log file can name. Near chrono's own limits, computing
+        // the windows would panic.
+        .filter(|date| (1..=9999).contains(&date.year()))
+        .ok_or("expected a date YYYY-MM-DD in the years 1 to 9999")
+}
+
+fn timestamp_arg(value: &str) -> Result<NaiveDateTime, &'static str> {
+    parse_timestamp(value).ok_or("expected a time YYYY-MM-DD HH:MM")
+}
+
+fn time_of_day_arg(value: &str) -> Result<NaiveTime, &'static str> {
+    parse_hhmm(value).ok_or("expected a time of day HH:MM")
+}
