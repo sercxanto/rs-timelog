@@ -2,18 +2,22 @@
 
 pub mod append;
 pub mod entry;
+pub mod gtimelog_import;
 pub mod parse;
 pub mod paths;
+pub mod settings;
 pub mod time;
 pub mod timeline;
 
 pub use append::{AppendError, append_text, platform_line_ending};
 pub use entry::{Entry, EntryKind, SplitEntry, classify, split_entry};
+pub use gtimelog_import::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings, parse_gtimelogrc};
 pub use parse::{Diagnostic, DiagnosticKind, LineEnding, ParsedLog, parse_log};
 pub use paths::{
     Env, GtimelogDirs, LOG_FILE_NAME, RC_FILE_NAME, default_new_log_path, gtimelog_dirs,
     known_log_locations,
 };
+pub use settings::{DetailLevel, ReportStyle, Settings, SettingsError};
 pub use time::{
     DEFAULT_VIRTUAL_MIDNIGHT, Window, format_hhmm, format_timestamp, parse_hhmm, parse_timestamp,
     virtual_day,
