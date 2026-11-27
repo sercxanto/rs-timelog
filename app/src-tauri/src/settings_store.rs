@@ -5,10 +5,13 @@
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 use timelog_core::Settings;
+
+/// How many symbolic links in a row are followed, as many as Linux does.
+const MAX_LINKS: usize = 40;
 
 /// What reading the settings file gave.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,16 +37,18 @@ pub fn load(path: &Path) -> SettingsLoad {
     }
 }
 
-/// Writes the settings file at `path`, creating missing directories.
+/// Writes the settings file at `path`, creating missing directories. If `path`
+/// is a symbolic link, the file it leads to is written and the link stays.
 ///
-/// The settings are written to a temporary file next to it, which then takes
-/// its place. So the file is complete at any time.
+/// The settings are written to a temporary file next to that file, which then
+/// takes its place. So the file is complete at any time.
 ///
 /// # Errors
 ///
 /// Fails if a directory or the file cannot be written. An existing file is then
 /// left as it is.
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+    let path = &link_target(path)?;
     // A bare file name has the empty path as its parent.
     let directory = path
         .parent()
@@ -58,6 +63,25 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     Ok(())
 }
 
+/// The file that writing to `path` goes to: `path` itself, or what it leads to
+/// if it is a symbolic link. That file need not exist yet.
+fn link_target(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=MAX_LINKS {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_symlink() => {
+                let target = fs::read_link(&path)?;
+                // A relative target starts at the directory of its link.
+                path = path.parent().unwrap_or(Path::new("")).join(target);
+            }
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("too many levels of symbolic links"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -67,7 +91,7 @@ mod tests {
     use super::*;
 
     /// A temporary directory with a settings file containing `content`.
-    fn settings_file(content: &[u8]) -> (TempDir, std::path::PathBuf) {
+    fn settings_file(content: &[u8]) -> (TempDir, PathBuf) {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("settings.toml");
         fs::write(&path, content).unwrap();
@@ -168,6 +192,65 @@ mod tests {
         assert_eq!(load(&path), SettingsLoad::Loaded(changed()));
         // No temporary file is left behind.
         assert_eq!(names(directory.path()), ["old.toml", "settings.toml"]);
+    }
+
+    /// Tests of a settings file that is a symbolic link.
+    #[cfg(unix)]
+    mod linked {
+        use std::os::unix::fs::symlink;
+
+        use super::*;
+
+        /// Whether `path` is still a symbolic link to `target`.
+        fn links_to(path: &Path, target: &str) -> bool {
+            fs::read_link(path).is_ok_and(|found| found == Path::new(target))
+        }
+
+        #[test]
+        fn save_writes_to_the_target_and_keeps_the_link() {
+            let (directory, path) = settings_file(b"hours = 1\n");
+            let link = directory.path().join("link.toml");
+            symlink(&path, &link).unwrap();
+            save(&link, &changed()).unwrap();
+            assert!(links_to(&link, path.to_str().unwrap()));
+            assert_eq!(load(&path), SettingsLoad::Loaded(changed()));
+            assert_eq!(names(directory.path()), ["link.toml", "settings.toml"]);
+        }
+
+        #[test]
+        fn a_chain_of_relative_links_is_followed_to_a_target_still_missing() {
+            let directory = TempDir::new().unwrap();
+            let config = directory.path().join("config");
+            fs::create_dir(&config).unwrap();
+            // Relative targets start at the directory of their link.
+            let first = config.join("settings.toml");
+            let second = config.join("second.toml");
+            symlink("second.toml", &first).unwrap();
+            symlink("../dotfiles/settings.toml", &second).unwrap();
+            assert_eq!(load(&first), SettingsLoad::Missing);
+
+            save(&first, &changed()).unwrap();
+
+            assert!(links_to(&first, "second.toml"));
+            assert!(links_to(&second, "../dotfiles/settings.toml"));
+            let target = directory.path().join("dotfiles/settings.toml");
+            assert!(target.symlink_metadata().unwrap().is_file());
+            assert_eq!(load(&first), SettingsLoad::Loaded(changed()));
+            assert_eq!(names(&config), ["second.toml", "settings.toml"]);
+        }
+
+        #[test]
+        fn links_in_a_circle_are_an_error_and_stay() {
+            let directory = TempDir::new().unwrap();
+            let first = directory.path().join("a.toml");
+            let second = directory.path().join("b.toml");
+            symlink("b.toml", &first).unwrap();
+            symlink("a.toml", &second).unwrap();
+            assert!(save(&first, &changed()).is_err());
+            assert!(links_to(&first, "b.toml"));
+            assert!(links_to(&second, "a.toml"));
+            assert_eq!(names(directory.path()), ["a.toml", "b.toml"]);
+        }
     }
 
     #[test]

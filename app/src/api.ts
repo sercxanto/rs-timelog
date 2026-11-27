@@ -4,6 +4,18 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { DayView } from './bindings/DayView'
+import type { FirstStartChoice } from './bindings/FirstStartChoice'
+import type { StartupState } from './bindings/StartupState'
+
+/** Whether the first start is still to be completed, and what to show then. */
+export function getStartupState(): Promise<StartupState> {
+  return invoke('get_startup_state')
+}
+
+/** Saves the settings of the first start with the log file chosen. */
+export function completeFirstStart(choice: FirstStartChoice): Promise<void> {
+  return invoke('complete_first_start', { choice })
+}
 
 /** The view of the day `date` (`YYYY-MM-DD`), without one that of today. */
 export function getDayView(date?: string): Promise<DayView> {

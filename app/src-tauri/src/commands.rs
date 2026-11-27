@@ -7,13 +7,31 @@ use tauri::State;
 use timelog_core::{AppendError, virtual_day};
 use timelog_file::{AppendFileError, append_entry, read_log};
 
-use crate::dto::{CommandError, CommandErrorKind, DayView};
-use crate::state::{AppState, Config};
+use crate::dto::{CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState};
+use crate::state::{AppState, Config, with_system_env};
 use crate::view::build_day_view;
+use crate::{first_start, gtimelog_env};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
 // window. Each holds the lock on the state while it works on the log file, which
 // keeps two of them from appending at the same time.
+
+/// Whether the first start is still to be completed, and what to show then.
+#[tauri::command(async)]
+pub fn get_startup_state(state: State<'_, AppState>) -> StartupState {
+    with_system_env(|env| {
+        first_start::startup_state(&mut state.lock(), env, gtimelog_env::read_gsettings)
+    })
+}
+
+/// Saves the settings of the first start with the log file chosen.
+#[tauri::command(async)]
+pub fn complete_first_start(
+    state: State<'_, AppState>,
+    choice: FirstStartChoice,
+) -> Result<(), CommandError> {
+    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice))
+}
 
 /// The view of `date` (`YYYY-MM-DD`), or of the current virtual day without one.
 #[tauri::command(async)]
@@ -67,7 +85,7 @@ fn read_view(
     today: NaiveDate,
 ) -> Result<DayView, CommandError> {
     let log = read_log(path)
-        .map_err(|error| io_error(format!("Could not read {}: {error}", path.display())))?;
+        .map_err(|error| CommandError::io(format!("Could not read {}: {error}", path.display())))?;
     Ok(build_day_view(
         &log,
         date,
@@ -85,7 +103,7 @@ fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
         // The years a log file can name. Near chrono's own limits, building
         // the view would panic.
         .filter(|date| (1..=9999).contains(&date.year()))
-        .ok_or_else(|| io_error(format!("not a date: {text:?}")))
+        .ok_or_else(|| CommandError::io(format!("not a date: {text:?}")))
 }
 
 fn append_error(path: &Path, error: AppendFileError) -> CommandError {
@@ -98,17 +116,10 @@ fn append_error(path: &Path, error: AppendFileError) -> CommandError {
             message: error.to_string(),
         },
         // After a failed write some of the entry may be in the file.
-        AppendFileError::Io(error) => io_error(format!(
+        AppendFileError::Io(error) => CommandError::io(format!(
             "Could not save the entry to {}: {error} (check the file before trying again)",
             path.display()
         )),
-    }
-}
-
-fn io_error(message: String) -> CommandError {
-    CommandError {
-        kind: CommandErrorKind::Io,
-        message,
     }
 }
 
@@ -141,6 +152,7 @@ mod tests {
             },
             settings_path: PathBuf::from("settings.toml"),
             settings_error: None,
+            first_start: None,
         }
     }
 

@@ -4,7 +4,7 @@
 //! The user interface only displays them, so everything it shows is computed
 //! here already.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Everything the main window shows about one virtual day.
@@ -90,6 +90,64 @@ pub enum DiagnosticKindView {
     ByteOrderMark,
 }
 
+/// What the user interface shows when the app starts.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum StartupState {
+    /// There are no settings yet: the user is to choose the log file.
+    FirstStart { info: FirstStartInfo },
+    /// The main window.
+    Ready,
+}
+
+/// What the dialog of the first start shows.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FirstStartInfo {
+    /// The log files of gtimelog that exist, the preferred one first.
+    pub candidates: Vec<String>,
+    /// Where to create a log file if there is none to use.
+    pub default_new_path: String,
+    /// Where the settings come from.
+    pub import_source: ImportSourceView,
+    /// The file the settings come from, if they come from one.
+    pub import_path: Option<String>,
+    /// The settings taken over, by the names of gtimelog.
+    pub imported_keys: Vec<String>,
+    /// Hours of work to reach per day.
+    pub hours: f64,
+    /// Hours to be present per day.
+    pub office_hours: f64,
+    /// Time of day at which a new day starts, as `HH:MM`.
+    pub virtual_midnight: String,
+}
+
+/// Where the settings of the first start come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ImportSourceView {
+    /// The GSettings of gtimelog.
+    GSettings,
+    /// The old settings file of gtimelog.
+    Gtimelogrc,
+    /// Nothing of gtimelog was found.
+    Defaults,
+}
+
+/// The log file the user has chosen in the first start.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum FirstStartChoice {
+    /// A file that is there already.
+    UseExisting { path: String },
+    /// A file to create. If there is one already, it is used as it is.
+    CreateNew { path: String },
+}
+
 /// Why a command failed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +156,16 @@ pub struct CommandError {
     pub kind: CommandErrorKind,
     /// Says what happened, ready to be shown.
     pub message: String,
+}
+
+impl CommandError {
+    /// A failure of the sort [`CommandErrorKind::Io`].
+    pub fn io(message: impl Into<String>) -> Self {
+        Self {
+            kind: CommandErrorKind::Io,
+            message: message.into(),
+        }
+    }
 }
 
 /// The sort of failure of a command.

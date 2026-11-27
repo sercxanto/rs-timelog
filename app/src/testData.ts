@@ -1,6 +1,7 @@
 /** Views as the Rust side sends them, for tests. */
 
 import type { DayView } from './bindings/DayView'
+import type { FirstStartInfo } from './bindings/FirstStartInfo'
 
 /** The view of a day without entries, which is today, changed by `changes`. */
 export function dayView(changes: Partial<DayView> = {}): DayView {
@@ -14,6 +15,21 @@ export function dayView(changes: Partial<DayView> = {}): DayView {
     totals: { workMinutes: 0, slackMinutes: 0 },
     diagnostics: [],
     settingsError: null,
+    ...changes,
+  }
+}
+
+/** A first start without any trace of gtimelog, changed by `changes`. */
+export function firstStartInfo(changes: Partial<FirstStartInfo> = {}): FirstStartInfo {
+  return {
+    candidates: [],
+    defaultNewPath: '/home/u/.local/share/gtimelog/timelog.txt',
+    importSource: 'defaults',
+    importPath: null,
+    importedKeys: [],
+    hours: 8,
+    officeHours: 9,
+    virtualMidnight: '02:00',
     ...changes,
   }
 }

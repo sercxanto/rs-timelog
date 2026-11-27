@@ -1,5 +1,30 @@
+import { useEffect, useState } from 'react'
+import { getStartupState } from './api'
+import type { StartupState } from './bindings/StartupState'
+import { FirstStart } from './components/FirstStart'
 import { MainWindow } from './components/MainWindow'
+import { errorMessage } from './format'
 
+/** The dialog of the first start or the main window. */
 export function App() {
+  const [startup, setStartup] = useState<StartupState | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    getStartupState().then(setStartup, (failure) => setError(errorMessage(failure)))
+  }, [])
+
+  if (error) {
+    return (
+      <p role="alert" className="banner banner-error">
+        {error}
+      </p>
+    )
+  }
+  // The main window reads the log file, which the user may still have to choose.
+  if (!startup) return null
+  if (startup.kind === 'firstStart') {
+    return <FirstStart info={startup.info} onDone={() => setStartup({ kind: 'ready' })} />
+  }
   return <MainWindow />
 }

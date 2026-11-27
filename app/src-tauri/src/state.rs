@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use timelog_core::{Env, LOG_FILE_NAME, Settings, expand_tilde, gtimelog_dirs};
+use timelog_core::{Env, GtimelogValues, LOG_FILE_NAME, Settings, expand_tilde, gtimelog_dirs};
 
+use crate::first_start::{StartupKind, startup_state_for};
 use crate::settings_store::{self, SettingsLoad};
 
 /// The settings in use.
@@ -15,13 +16,19 @@ pub struct Config {
     pub settings_path: PathBuf,
     /// Why the settings file cannot be used, if it cannot.
     pub settings_error: Option<String>,
+    /// Set while the first start has not been completed: the settings taken
+    /// from gtimelog, which are saved then.
+    pub first_start: Option<GtimelogValues>,
 }
 
 impl Config {
     /// Reads the settings file at `settings_path`, which is never written here.
     /// Without a usable file the default settings are used.
     pub fn load(settings_path: PathBuf) -> Self {
-        let (settings, settings_error) = match settings_store::load(&settings_path) {
+        let load = settings_store::load(&settings_path);
+        let first_start =
+            (startup_state_for(&load) == StartupKind::FirstStart).then(GtimelogValues::default);
+        let (settings, settings_error) = match load {
             SettingsLoad::Loaded(settings) => (settings, None),
             SettingsLoad::Missing => (Settings::default(), None),
             SettingsLoad::Invalid(why) => (Settings::default(), Some(why)),
@@ -30,21 +37,27 @@ impl Config {
             settings,
             settings_path,
             settings_error,
+            first_start,
         }
     }
 
     /// The log file: the one of the settings, or else the one gtimelog uses.
     pub fn log_path(&self) -> PathBuf {
-        // Without a home directory, which a desktop session always has, the
-        // paths below it become relative ones.
-        let home = dirs::home_dir().unwrap_or_default();
-        let env = Env {
-            var: &|name| std::env::var_os(name),
-            home: &home,
-            is_dir: &Path::is_dir,
-        };
-        resolve_log_path(&self.settings, &env)
+        with_system_env(|env| resolve_log_path(&self.settings, env))
     }
+}
+
+/// Calls `f` with what finding the files of gtimelog needs to know about this
+/// system.
+pub fn with_system_env<T>(f: impl FnOnce(&Env) -> T) -> T {
+    // Without a home directory, which a desktop session always has, the paths
+    // below it become relative ones.
+    let home = dirs::home_dir().unwrap_or_default();
+    f(&Env {
+        var: &|name| std::env::var_os(name),
+        home: &home,
+        is_dir: &Path::is_dir,
+    })
 }
 
 /// The log file `settings` name, or else the one gtimelog uses in `env`.
@@ -159,6 +172,20 @@ mod tests {
         assert_eq!(config.log_path(), Path::new("/data/log.txt"));
         // The shared state answers alike.
         assert_eq!(AppState::new(config).log_path(), Path::new("/data/log.txt"));
+    }
+
+    #[test]
+    fn only_a_missing_settings_file_makes_a_first_start() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("settings.toml");
+        assert_eq!(
+            Config::load(path.clone()).first_start,
+            Some(GtimelogValues::default())
+        );
+        for content in ["hours = 5\n", "hours = \"x\"\n"] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(Config::load(path.clone()).first_start, None, "{content:?}");
+        }
     }
 
     #[test]

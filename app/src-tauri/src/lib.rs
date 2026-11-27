@@ -2,6 +2,8 @@
 
 pub mod commands;
 pub mod dto;
+pub mod first_start;
+pub mod gtimelog_env;
 pub mod settings_store;
 pub mod state;
 pub mod view;
@@ -24,6 +26,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_startup_state,
+            commands::complete_first_start,
             commands::get_day_view,
             commands::add_entry
         ])
