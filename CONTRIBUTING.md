@@ -1,0 +1,218 @@
+# Contributing to rs-timelog
+
+This is the contributor guide, for people and for coding agents. What the program does for its
+users is described in the [README](README.md).
+
+## Design documents
+
+They are written in German.
+
+- [Design of version 1](docs/superpowers/specs/2026-11-26-rs-timelog-design.md): binding. Section
+  12 lists the four stages.
+- [Briefing](rs-timelog-briefing.md): part of the design. Its section "Fakten zu gtimelog" is the
+  binding description of the behaviour to reproduce. Where the two differ, the design wins.
+- [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md). Each stage gets its
+  own plan.
+
+## Ground rules
+
+- **When in doubt, behave like gtimelog 0.12.** Deviate only where the design says so.
+- **Clean room.** gtimelog is licensed under the GPL-2, rs-timelog under the Apache License 2.0.
+  Never copy code or test data from gtimelog into this repository. You may read its
+  `src/gtimelog/timelog.py` to learn how it behaves, then implement that behaviour in your own
+  words. Write test fixtures yourself. The compatibility test downloads gtimelog at run time as a
+  reference; the download is never committed or shipped.
+- The user interface only displays. Totals, durations, dates and everything else it shows are
+  computed in Rust. It does no date arithmetic; formatting minutes as `H:MM` is fine.
+- Code, identifiers, comments and new documentation are in English. Commit messages are in English
+  too and follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## Rules for the log file
+
+gtimelog must always be able to read the file, and nothing may be lost unnoticed. A change that
+breaks one of these rules is a bug.
+
+- **Append only.** The file is changed by writing at its end, and in no other way: no truncating,
+  rewriting or replacing, not even to repair something.
+- **Read it afresh** directly before every append, because other programs change it too. What gets
+  appended is computed from that state.
+- Append in append mode, as one buffer in one `write_all`. If the last line has no terminator, add
+  one first. A blank line comes before the first entry of a new virtual day.
+- **Keep the line endings** of the file (those of its first terminated line). A file without any
+  gets the platform's: CRLF on Windows, LF elsewhere.
+- Write UTF-8 without a byte order mark.
+- **Tolerate** a byte order mark, invalid UTF-8 (shown with replacement characters) and mixed line
+  endings when reading.
+- **Report, do not hide.** Invalid lines do not count, as in gtimelog, and unsorted entries are
+  sorted by time. Both become diagnostics with line numbers, as do invalid UTF-8 and a byte order
+  mark. Blank lines and `#` comments are not invalid.
+- No new syntax in the file. Timestamps are local time as `YYYY-MM-DD HH:MM`, without seconds or
+  time zone.
+
+All access to the contents of the log file goes through `timelog-file`.
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `crates/timelog-core` | Domain logic: parsing and diagnostics, virtual midnight, durations and totals, the text to append, gtimelog's paths, the settings format, the import of gtimelog's settings. No Tauri and no I/O; the current time, the environment and file contents are passed in. |
+| `crates/timelog-file` | Reads the log file, appends to it and creates it. |
+| `crates/timelog-cli` | `rs-timelog-cli`: prints totals and appends entries. Used to compare with gtimelog. |
+| `app/src-tauri` | The Tauri shell, crate `rs-timelog`: commands, the data sent to the interface, settings file, first start, `gsettings` calls, file watching, opening the editor. |
+| `app/src` | The user interface, React and TypeScript, built with Vite. |
+| `app/src/bindings` | TypeScript types generated from Rust. Do not edit. |
+| `tests/compat` | Compatibility test against gtimelog. |
+| `.devcontainer` | Development container. |
+| `.github` | CI workflow and Dependabot configuration. |
+
+## Development environment
+
+The dev container in `.devcontainer/` has everything needed to build for Linux and to cross-check
+Windows. Its build output goes to `$CARGO_TARGET_DIR`, not to `./target`.
+
+Without it you need:
+
+- Rust 1.91 or newer, with `rustfmt` and `clippy`
+- Node.js `^22.22.2`, `^24.15.0` or 26 and newer
+- the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/); the CI installs
+  those listed as `LINUX_PACKAGES` in [ci.yml](.github/workflows/ci.yml) on Ubuntu
+- Python 3 for the compatibility test
+
+macOS packages cannot be built in the dev container; use the CI or a Mac.
+
+## Build, test and lint
+
+Commands are run from the repository root unless they change the folder themselves. Install the
+npm packages first and build the interface, which the app embeds:
+
+```sh
+(cd app && npm ci && npm run build)
+```
+
+Rust:
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+User interface:
+
+```sh
+(cd app && npm run lint)
+(cd app && npm run format:check)
+(cd app && npm run typecheck)
+(cd app && npm test)
+```
+
+To format:
+
+```sh
+cargo fmt
+(cd app && npx prettier --write .)
+```
+
+All of these must pass, and test output must be free of warnings. Git checks out every file with LF
+line endings (see `.gitattributes`); the log files in `tests/compat/fixtures` keep their exact
+bytes.
+
+## TypeScript bindings
+
+The types in `app/src-tauri/src/dto.rs` are exported to `app/src/bindings` by
+[ts-rs](https://github.com/Aleph-Alpha/ts-rs) when the tests run. The export is configured in
+`.cargo/config.toml`, so run cargo inside the repository. Commit the result with the change that
+caused it; the CI fails if the committed files are out of date.
+
+After removing or renaming a type, regenerate from scratch so that no stale file stays behind:
+
+```sh
+rm -r app/src/bindings
+cargo test -p rs-timelog
+```
+
+## Compatibility test
+
+```sh
+cargo build -p timelog-cli
+tests/compat/run.sh "${CARGO_TARGET_DIR:-target}/debug/rs-timelog-cli"
+```
+
+It needs network access to pypi.org. It downloads gtimelog 0.12.0, checks it against the checksum
+PyPI publishes and puts `timelog.py` into the git-ignored `tests/compat/.cache/`. For the log files
+in `tests/compat/fixtures` it compares the day, week and month totals of both programs, and checks
+what gtimelog reads after `rs-timelog-cli` has appended entries. Run it after any change to
+parsing, totals or appending.
+
+## Running the app
+
+The app uses the settings and the log file of the user who runs it. To try changes without
+touching real data, give it a temporary home folder. In the dev container:
+
+```sh
+(
+  sandbox=$(mktemp -d)
+  env -u GTIMELOG_HOME HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" \
+    XDG_DATA_HOME="$sandbox/data" cargo tauri dev
+)
+```
+
+The window appears on the container's desktop: open <http://localhost:6080> (noVNC, password
+`vscode`). Stop the app with Ctrl+C. Plain `cargo tauri dev` runs it with the container user's
+files. Both need the npm packages installed.
+
+Outside the dev container, `(cd app && npm run tauri dev)` starts it with your own files. The
+temporary home above is not meant for that case: rustup, for example, looks for its toolchains
+below `HOME`.
+
+## Packages
+
+In the dev container, this builds the `.deb` and the AppImage for the architecture of the machine
+into `$CARGO_TARGET_DIR/release/bundle/`:
+
+```sh
+cargo tauri build
+```
+
+Local packages are for testing. Official ones come from the CI only.
+
+## Windows cross-check
+
+The dev container can compile for Windows x86_64 with
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin), but cannot run the result. cargo-xwin
+downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
+
+```sh
+cargo xwin clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo xwin test --workspace --no-run --target x86_64-pc-windows-msvc
+cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
+```
+
+The last command builds the NSIS installer and the `.exe`. Linker warnings `LNK4099` about missing
+debug files come from the downloaded SDK. Keep the manifest that `app/src-tauri/build.rs` embeds in
+the app and its test programs: without it they do not start on Windows.
+
+## CI and releases
+
+The [workflow](.github/workflows/ci.yml) runs on every push and pull request: formatting, Clippy
+and the Rust tests on Linux, Windows and macOS, the checks of the user interface, the
+compatibility test, and then the packages for all three systems, uploaded as artifacts of the run.
+Dependabot proposes updates of Cargo and npm packages and of the actions weekly.
+
+A release is made by a tag:
+
+1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, the only place where it is
+   written. Then update `Cargo.lock`:
+
+   ```sh
+   cargo update --workspace
+   ```
+
+2. Commit both files and get the commit into `main`.
+3. Tag that commit `v<version>`, for example `v1.2.3` for version `1.2.3`, and push the tag.
+
+The workflow then builds the packages and creates a GitHub release with generated notes and the
+files listed in the [README](README.md#installation). It fails if tag and version differ, or if one
+of the files is missing. Their names are written out in the workflow, so change them there and in
+the README together.
