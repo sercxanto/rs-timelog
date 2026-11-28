@@ -176,8 +176,11 @@ fn append_error(path: &Path, error: AppendFileError) -> CommandError {
             },
             message: error.to_string(),
         },
-        // After a failed write some of the entry may be in the file.
-        AppendFileError::Io(error) => CommandError::io(format!(
+        // Provisional: task 10 tells the cases apart. After a failed write or
+        // sync some of the entry may be in the file.
+        AppendFileError::Io(error)
+        | AppendFileError::Write { error, .. }
+        | AppendFileError::NotSynced(error) => CommandError::io(format!(
             "Could not save the entry to {}: {error} (check the file before trying again)",
             path.display()
         )),

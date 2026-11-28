@@ -8,7 +8,8 @@ use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use tempfile::tempdir;
 use timelog_core::{AppendError, DEFAULT_VIRTUAL_MIDNIGHT, parse_log, platform_line_ending};
 use timelog_file::{
-    AppendFileError, LogFileStatus, append_entry, create_log_file, log_file_status, read_log,
+    AppendFileError, LogFileStatus, WriteOutcome, append_entry, create_log_file, log_file_status,
+    read_log,
 };
 
 /// A time in November 2026.
@@ -251,6 +252,15 @@ fn append_file_errors_describe_their_cause() {
 
     let io = AppendFileError::Io(std::io::Error::other("disk on fire"));
     assert_eq!(io.to_string(), "disk on fire");
+
+    let write = AppendFileError::Write {
+        error: std::io::Error::other("disk full"),
+        outcome: WriteOutcome::Partial,
+    };
+    assert_eq!(write.to_string(), "disk full");
+
+    let not_synced = AppendFileError::NotSynced(std::io::Error::other("sync failed"));
+    assert_eq!(not_synced.to_string(), "sync failed");
 }
 
 #[test]
