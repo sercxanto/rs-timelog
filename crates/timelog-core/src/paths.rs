@@ -59,18 +59,12 @@ pub fn gtimelog_dirs(env: &Env) -> GtimelogDirs {
 /// The places where an existing log file may be, in the order of preference.
 ///
 /// The first one is where gtimelog looks, see [`gtimelog_dirs`]. It is
-/// followed by the log files in `$GTIMELOG_HOME` (unless empty), in
-/// `~/.gtimelog` and in the XDG data directory. Each is listed once. Whether
-/// they exist is not checked.
+/// followed by the log files in `~/.gtimelog` and in the XDG data directory.
+/// Each is listed once. Whether they exist is not checked.
 pub fn known_log_locations(env: &Env) -> Vec<PathBuf> {
-    let dirs = [
-        Some(gtimelog_dirs(env).data_dir),
-        gtimelog_home(env),
-        Some(old_dir(env)),
-        Some(xdg_data_dir(env)),
-    ];
+    let dirs = [gtimelog_dirs(env).data_dir, old_dir(env), xdg_data_dir(env)];
     let mut locations = Vec::new();
-    for dir in dirs.into_iter().flatten() {
+    for dir in dirs {
         let location = dir.join(LOG_FILE_NAME);
         if !locations.contains(&location) {
             locations.push(location);

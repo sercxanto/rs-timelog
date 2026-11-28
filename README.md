@@ -145,7 +145,8 @@ You can also:
 
 rs-timelog needs an absolute path. If a variable names a relative folder, for example
 `GTIMELOG_HOME=logs`, using or creating a file there from the list fails with a message. Pick a file
-with **Choose other file…** instead.
+with **Choose other file…** instead; if there is none in that folder yet, create an empty
+`timelog.txt` there first.
 
 **macOS:** apps started from the Dock or Finder do not see environment variables set in your shell,
 such as `GTIMELOG_HOME` or `XDG_DATA_HOME`, so the dialog does not know a folder named by one of

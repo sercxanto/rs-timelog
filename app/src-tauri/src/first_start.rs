@@ -196,9 +196,7 @@ fn read_rc(path: &Path) -> Option<String> {
 fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     // The user interface gets paths as text, with what is not Unicode replaced.
     // Such a text names another file than the one offered.
-    let mut offered = known_log_locations(env);
-    offered.push(default_new_log_path(env));
-    if offered
+    if known_log_locations(env)
         .iter()
         .any(|path| path.to_str().is_none() && path.to_string_lossy() == chosen)
     {
