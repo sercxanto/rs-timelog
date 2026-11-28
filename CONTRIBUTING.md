@@ -36,11 +36,14 @@ breaks one of these rules is a bug.
   rewriting or replacing, not even to repair something.
 - **Read it afresh** directly before every append, because other programs change it too. What gets
   appended is computed from that state.
+- **Never guess the file.** If an unusable settings file may name a log file that cannot be told
+  from it, the app refuses to append anywhere.
 - Append in append mode, as one buffer in one `write_all`. If the last line has no terminator, add
   one first. A blank line comes before the first entry of a new virtual day.
 - **Keep the line endings** of the file (those of its first terminated line). A file without any
   gets the platform's: CRLF on Windows, LF elsewhere.
-- Write UTF-8 without a byte order mark.
+- Write UTF-8 without a byte order mark. A file starting with a UTF-16 byte order mark is not
+  appended to.
 - **Tolerate** a byte order mark, invalid UTF-8 (shown with replacement characters) and mixed line
   endings when reading.
 - **Report, do not hide.** Invalid lines do not count, as in gtimelog, and unsorted entries are
@@ -118,6 +121,11 @@ All of these must pass, and test output must be free of warnings. Git checks out
 line endings (see `.gitattributes`); the log files in `tests/compat/fixtures` keep their exact
 bytes.
 
+The Tauri crates and the npm packages belonging to them have to be on the same minor version:
+`tauri` and `@tauri-apps/api`, and each `tauri-plugin-*` and its `@tauri-apps/plugin-*`.
+`tauri build` fails otherwise. Dependabot opens separate pull requests for Cargo and npm, so bump
+both sides together in one change.
+
 ## TypeScript bindings
 
 The types in `app/src-tauri/src/dto.rs` are exported to `app/src/bindings` by
@@ -139,11 +147,11 @@ cargo build -p timelog-cli
 tests/compat/run.sh "${CARGO_TARGET_DIR:-target}/debug/rs-timelog-cli"
 ```
 
-It needs network access to pypi.org. It downloads gtimelog 0.12.0, checks it against the checksum
-PyPI publishes and puts `timelog.py` into the git-ignored `tests/compat/.cache/`. For the log files
-in `tests/compat/fixtures` it compares the day, week and month totals of both programs, and checks
-what gtimelog reads after `rs-timelog-cli` has appended entries. Run it after any change to
-parsing, totals or appending.
+It needs network access to pypi.org and files.pythonhosted.org. It downloads gtimelog 0.12.0,
+checks it against the checksum PyPI publishes and puts `timelog.py` into the git-ignored
+`tests/compat/.cache/`. For the log files in `tests/compat/fixtures` it compares the day, week and
+month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
+entries. Run it after any change to parsing, totals or appending.
 
 ## Running the app
 
@@ -198,6 +206,8 @@ the app and its test programs: without it they do not start on Windows.
 The [workflow](.github/workflows/ci.yml) runs on every push and pull request: formatting, Clippy
 and the Rust tests on Linux, Windows and macOS, the checks of the user interface, the
 compatibility test, and then the packages for all three systems, uploaded as artifacts of the run.
+`rs-timelog-cli` is built there too and uploaded as separate artifacts, `rs-timelog-cli-<runner>`.
+Cargo runs with `--locked`, so commit `Cargo.lock` along with every change of dependencies.
 Dependabot proposes updates of Cargo and npm packages and of the actions weekly.
 
 A release is made by a tag:
@@ -213,6 +223,7 @@ A release is made by a tag:
 3. Tag that commit `v<version>`, for example `v1.2.3` for version `1.2.3`, and push the tag.
 
 The workflow then builds the packages and creates a GitHub release with generated notes and the
-files listed in the [README](README.md#installation). It fails if tag and version differ, or if one
-of the files is missing. Their names are written out in the workflow, so change them there and in
-the README together.
+files listed in the [README](README.md#installation), without the command line tool. It fails if
+tag and version differ, or if one of the files is missing. The names of these files and of those of
+the command line tool are written out in the workflow, so change them there and in the README
+together.

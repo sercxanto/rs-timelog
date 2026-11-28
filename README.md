@@ -28,7 +28,10 @@ What works:
   slacking. You can go to other days.
 - Typing a text and pressing Enter (or **Add**) appends an entry ending now. `**` in the text marks
   slacking, `***` marks an entry that counts towards neither total.
-- rs-timelog changes the log file only by appending to its end.
+- An entry is a single line. Pasting or dropping text with a line break between its parts into the
+  field inserts nothing and says why. Line breaks at the start or end of such text do no harm.
+- rs-timelog changes the log file only by appending to its end. It does not append to a file saved
+  as UTF-16 (one starting with a UTF-16 byte order mark): save such a file as UTF-8 first.
 - Lines that are not entries, entries out of order, invalid UTF-8 and a byte order mark are
   reported with their line numbers. Blank lines and comments starting with `#` are fine.
 - The file is read again when it changes, when the window gets the focus and on **Reload**.
@@ -42,12 +45,14 @@ Not there yet:
 - **Time corrections.** `10:30 Mail`, `-15 Mail` or `+5 Mail` are not interpreted: the whole text
   is saved as it is, with the current time.
 - Auto-completion
-- Editing entries in rs-timelog, including the last one
 - Grouped and category views, week and month views, search, reports
 - Remaining work time and the week summary in the window
 - Tray icon, autostart, a settings dialog
 - Translations (the interface is English only)
 - Limiting rs-timelog to one running instance
+
+Not planned for version 1: editing entries in rs-timelog, including the last one. Correct them in
+your editor.
 
 ## Installation
 
@@ -65,6 +70,7 @@ artifacts.
 | Linux (x86_64) | `rs-timelog_<version>_amd64.AppImage` | runs without installation |
 
 The packages are not signed with a publisher certificate, so Windows and macOS warn about them.
+The [command line tool](#comparing-totals-with-gtimelog) is not among these files.
 
 ### Windows
 
@@ -82,16 +88,25 @@ Open the disk image and drag rs-timelog to Applications, or unzip the `.app.zip`
 where you want it.
 
 The app is not signed with an Apple certificate and not notarized; it only carries an ad-hoc
-signature. From macOS 15 on, open it once, close the warning, then go to **System Settings →
-Privacy & Security** and choose **Open Anyway**.
+signature.
+
+- From macOS 15 on, open it once, close the warning, then go to **System Settings →
+  Privacy & Security** and choose **Open Anyway**.
+- On older versions, Control-click the app, choose **Open**, then confirm with **Open**.
 
 ### Linux
 
 The CI builds these files on Ubuntu 22.04, so they are meant for that release or newer
 distributions.
 
-- **`.deb` (recommended):** install it with your software installer or with `apt`. The app then
-  appears in the application menu and can be pinned to the dock.
+- **`.deb` (recommended):** install it with your software installer, or in the folder of the file
+  with `apt`:
+
+  ```sh
+  sudo apt install ./rs-timelog_<version>_amd64.deb
+  ```
+
+  The app then appears in the application menu and can be pinned to the dock.
 - **AppImage:** make the file executable and start it:
 
   ```sh
@@ -168,8 +183,8 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | --- | --- | --- | --- |
 | `log-file` | not set | path of the log file | yes |
 | `virtual-midnight` | `"02:00"` | time at which a new day starts, `"HH:MM"` in quotes | yes |
-| `hours` | `8.0` | hours of work per day, 0 to 24 | no, only shown at the first start |
-| `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24 | no, only shown at the first start |
+| `hours` | `8.0` | hours of work per day, 0 to 24 | no, stored for later |
+| `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24 | no, stored for later |
 | `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` | no, stored for later |
 | `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` | no, stored for later |
 | `report-style` | `"plain"` | `"plain"` or `"categorized"` | no, stored for later |
@@ -178,6 +193,9 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | `language` | not set | language of the interface | no, stored for later |
 | `autostart` | `false` | start at login, `true` or `false` | no, stored for later |
 | `close-to-tray` | `false` | keep running in the tray when closed, `true` or `false` | no, stored for later |
+
+The work and office hours that the first-start dialog shows are the ones taken over from gtimelog
+(or the defaults). They do not come from `settings.toml`, which does not exist yet then.
 
 Example:
 
@@ -195,25 +213,87 @@ log-file = 'C:\Users\you\timelog\timelog.txt'
 - Use an absolute path for `log-file`, or one starting with `~/` for your home folder. Without
   `log-file`, or with an empty one, rs-timelog uses the one place gtimelog would use (see
   [Log file](#log-file)).
+- If the log file does not exist, the window says so, and the first entry creates it. If its folder
+  does not exist either, the window says so and adding entries fails: rs-timelog does not create
+  the folder. (Only the [first start](#log-file) creates folders, along with a new log file.)
 - **Unknown and misspelled keys are ignored without a message.** Write them exactly as above:
   gtimelog's `virtual_midnight` or `gtk-completion` have no effect here.
-- **If the file is invalid** (a syntax error, or a value of the wrong type or outside the allowed
-  ones), rs-timelog ignores all of it and uses the defaults, **including the default log file**.
-  New entries then go there, which may not be your log. The window shows a warning; fix the file
-  and restart before adding entries. rs-timelog leaves the invalid file as it is.
+
+### Invalid settings file
+
+The file is invalid if it has a syntax error, or a value of the wrong type or outside the allowed
+ones. rs-timelog then leaves it as it is, shows a warning which names the log file in use, and
+**uses the defaults for all settings except `log-file`**:
+
+- **The `log-file` entry can still be read** (the rest of the file is the problem): that log file is
+  used.
+- **There is no `log-file` entry** (commented lines do not count): the default log file is used, as
+  with a valid file without one.
+- **There is a `log-file` entry that cannot be read,** for example a Windows path in double quotes
+  or a value that is not text, or **the settings file cannot be read at all** (for example because
+  it is not saved as UTF-8): the window shows the default log file, but **adding entries is
+  disabled**. Nothing is written to any log file.
+
+Adding is also disabled if rs-timelog cannot be sure which entry is meant, for example with two
+`log-file` lines, or one below a `[section]` header. Fix the file and restart rs-timelog.
 
 ## Comparing totals with gtimelog
 
 `rs-timelog-cli` prints the totals of a day, its week (Monday to Sunday) and its calendar month,
 so you can check them against what gtimelog reports for the same periods. It is not part of the
-packages. To build and install it, you need a current stable [Rust](https://rustup.rs/) toolchain;
-run this in a copy of this repository:
+packages or of releases.
+
+### Getting the tool
+
+The CI is set up to build it for every system and to attach it to each run as an artifact of its
+own. Open a run on the repository's GitHub Actions page and download the artifact for your system.
+This needs a GitHub account, and GitHub deletes artifacts after a while (by default 90 days). The
+download is a zip file which holds:
+
+| System | Artifact | File |
+| --- | --- | --- |
+| Linux (x86_64) | `rs-timelog-cli-ubuntu-22.04` | `rs-timelog-cli_<version>_linux_x86_64.tar.gz` |
+| Windows (x64) | `rs-timelog-cli-windows-latest` | `rs-timelog-cli_<version>_x64.exe` |
+| macOS (Apple Silicon and Intel) | `rs-timelog-cli-macos-latest` | `rs-timelog-cli_<version>_macos_universal.tar.gz` |
+
+It is a command line program: run it in a terminal.
+
+- **Linux** (Ubuntu 22.04 or newer distributions): unpack it, which gives an executable file.
+
+  ```sh
+  tar -xzf rs-timelog-cli_<version>_linux_x86_64.tar.gz
+  ./rs-timelog-cli totals
+  ```
+
+- **macOS** (these steps are untried): unpack it and run it. The tool is not signed with an Apple
+  certificate. If macOS refuses to run it, remove the quarantine mark that downloads get, with the
+  `xattr` command.
+
+  ```sh
+  tar -xzf rs-timelog-cli_<version>_macos_universal.tar.gz
+  xattr -d com.apple.quarantine rs-timelog-cli   # only if macOS refuses to run it
+  ./rs-timelog-cli totals
+  ```
+
+- **Windows** (these steps are untried): in PowerShell, in the folder of the file. If Windows blocks
+  the downloaded file, `Unblock-File` removes the block; if SmartScreen stops it, choose **More
+  info**, then **Run anyway**.
+
+  ```powershell
+  Unblock-File .\rs-timelog-cli_<version>_x64.exe
+  .\rs-timelog-cli_<version>_x64.exe totals
+  ```
+
+Instead, you can build and install it yourself. You need a current stable
+[Rust](https://rustup.rs/) toolchain; run this in a copy of this repository:
 
 ```sh
 cargo install --locked --path crates/timelog-cli
 ```
 
-Then:
+### Using it
+
+The examples call it `rs-timelog-cli`; use the name and path of your file.
 
 ```sh
 rs-timelog-cli totals --date 2026-11-26
@@ -238,8 +318,8 @@ rs-timelog-cli totals --date 2026-11-26 --file path/to/timelog.txt --virtual-mid
 ```
 
 - Week and month cover the whole week and month, including days after `--date`.
-- Without `--date` it reports today. Write the year with four digits: `26-11-26` is read as the
-  year 26 and gives zeros.
+- Without `--date` it reports today. `--date` takes the form `YYYY-MM-DD` only: `26-11-26` and
+  `2026-1-5` are rejected.
 - Suspicious lines are listed on standard error. `--json` prints JSON.
 - For a file with a byte order mark or invalid UTF-8, results can differ: gtimelog 0.12 drops the
   first line after a byte order mark and cannot read invalid UTF-8, rs-timelog reads both.
