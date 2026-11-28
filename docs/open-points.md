@@ -19,7 +19,7 @@ The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942
 | What | How to find out |
 | --- | --- |
 | macOS: dropping text on the input field. On the owner's Mac (2026-11-28) the app was built and ran, picked up changes made in an editor, refused pasted text of two lines, its file dialog worked, the totals of a sample log were right and the Rust tests passed. | a Mac |
-| macOS: starting the app from the DMG or the zip of the CI, its ad-hoc signature, the Gatekeeper steps in the README | a Mac |
+| macOS: the **Open Anyway** and Control-click steps in the README. On the owner's Mac (2026-11-28) macOS called a downloaded CI build damaged; it started once the quarantine mark was removed. | a Mac |
 | Windows: the installer, the portable app and `rs-timelog-cli` start (only the tests have run there) | Windows |
 | Windows: dropping text on the input field probably does nothing, because Tauri's `dragDropEnabled` is on by default | Windows |
 | Windows and macOS: the README steps for `rs-timelog-cli` | those systems |
@@ -65,6 +65,9 @@ a single instance, focus behaviour and end-to-end tests. In addition:
 
 ## Before the first release
 
+- macOS calls a downloaded build damaged, although its signature is consistent with its contents.
+  Notarising needs an Apple certificate, which version 1 does without. Check the macOS steps in
+  the README with a release download.
 - AppImage: the editor and `gsettings` inherit the AppImage's library settings
   (`LD_LIBRARY_PATH`, `GIO_MODULE_DIR`, `XDG_DATA_DIRS`). The editor may not start, and the import
   may silently skip GSettings. Rated a release blocker candidate.

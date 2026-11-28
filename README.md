@@ -94,6 +94,17 @@ signature.
   Privacy & Security** and choose **Open Anyway**.
 - On older versions, Control-click the app, choose **Open**, then confirm with **Open**.
 
+macOS may instead call the downloaded app damaged. In that case remove the quarantine mark that
+downloads get, in a terminal (adjust the path if the app is not in Applications), then open the app
+again:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/rs-timelog.app
+```
+
+This switches the check off for the app, so do it only for a download from this project's GitHub
+pages.
+
 ### Linux
 
 The CI builds these files on Ubuntu 22.04, so they are meant for that release or newer
