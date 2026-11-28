@@ -206,12 +206,17 @@ the app and its test programs: without it they do not start on Windows.
 
 ## CI and releases
 
-The [workflow](.github/workflows/ci.yml) runs on every push and pull request: formatting, Clippy
-and the Rust tests on Linux, Windows and macOS, the checks of the user interface, the
-compatibility test, and then the packages for all three systems, uploaded as artifacts of the run.
-`rs-timelog-cli` is built there too and uploaded as separate artifacts, `rs-timelog-cli-<runner>`.
-Cargo runs with `--locked`, so commit `Cargo.lock` along with every change of dependencies.
-Dependabot proposes updates of Cargo and npm packages and of the actions weekly.
+The [workflow](.github/workflows/ci.yml) runs on pull requests, on pushes to `main` and on
+version tags: formatting, Clippy and the Rust tests on Linux, Windows and macOS, the checks of the
+user interface, the compatibility test, and then the packages for all three systems, uploaded as
+artifacts of the run. `rs-timelog-cli` is built there too and uploaded as separate artifacts,
+`rs-timelog-cli-<runner>`. Cargo runs with `--locked`, so commit `Cargo.lock` along with every
+change of dependencies. Dependabot proposes updates of Cargo and npm packages and of the actions
+weekly.
+
+Pushes and pull requests that change nothing but documentation (Markdown files, `docs/`,
+`LICENSE`) start no run; tags always do. A branch pushed without a pull request is not tested: open
+a draft pull request for that.
 
 A release is made by a tag:
 

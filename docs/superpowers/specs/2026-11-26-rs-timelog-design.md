@@ -246,14 +246,15 @@ Typischer Ablauf beim Auftraggeber: Er klickt auf das angeheftete Symbol im Dock
   - **Windows x86_64:** NSIS-Installer, der WebView2 bei Bedarf nachlädt (Tauri-Standard „downloadBootstrapper“), dazu eine portable `.exe`. Kein MSI. **(Builder-Entscheidung)**
   - **Linux x86_64:** `.deb` als Installer (im Dock anheftbar), dazu eine AppImage als Variante ohne Installation. Gebaut wird auf dem ältesten unterstützten Ubuntu-Runner, damit die glibc-Anforderung niedrig bleibt.
   - **macOS:** `.dmg` als Installer, dazu `.app` als ZIP. Als Universal Binary für Apple Silicon und Intel. **(Builder-Entscheidung)**
-- **macOS-Signatur:** Pakete aus der CI bekommen eine **Ad-hoc-Signatur** (`signingIdentity: "-"`). macOS zeigt dann „Trotzdem öffnen“ in den Systemeinstellungen statt „beschädigt“. Eine Notarisierung und ein Apple-Zertifikat gibt es nicht.
+- **macOS-Signatur:** Pakete aus der CI bekommen eine **Ad-hoc-Signatur** (`signingIdentity: "-"`). Eine Notarisierung und ein Apple-Zertifikat gibt es nicht. macOS kann eine heruntergeladene App deshalb trotz der Signatur als „beschädigt“ bezeichnen, so geschehen auf dem Mac des Auftraggebers am 2026-11-28. Dann hilft es, die Quarantäne-Markierung des Downloads zu entfernen (`xattr -dr com.apple.quarantine`).
 - **README** für Nutzer:
   - Installation je System
-  - Warnungen von SmartScreen und Gatekeeper und wie man sie umgeht (seit macOS 15 über Systemeinstellungen → Datenschutz & Sicherheit)
+  - Warnungen von SmartScreen und Gatekeeper und wie man sie umgeht (seit macOS 15 über Systemeinstellungen → Datenschutz & Sicherheit, bei der Meldung „beschädigt“ durch Entfernen der Quarantäne-Markierung)
   - AppImage ins Dock bzw. Menü einbinden, z. B. mit „Gear Lever“
   - Hinweis auf WebView2 bei der portablen Exe
   - ein Satz zum Unterschied zu `rtimelog`, das ein inkompatibles Format nutzt
-- **CI** (GitHub Actions) bei jedem Push und Pull Request auf Linux, Windows und macOS:
+- **CI** (GitHub Actions) auf Linux, Windows und macOS:
+  - Auslöser sind Pull Requests, Pushes auf `main` und Versions-Tags. Pushes und Pull Requests, die nur Dokumentation ändern (Markdown-Dateien, `docs/`, `LICENSE`), lösen keinen Lauf aus; Tags lösen immer einen aus. Vom Auftraggeber am 2026-11-28 so entschieden.
   - Lint, Tests und Build aller Pakete
   - Die Pakete werden als Artefakte hochgeladen. Das sind die Testversionen jeder Etappe.
   - Der Kompatibilitätstest gegen gtimelog und die Ende-zu-Ende-Tests laufen wie in Abschnitt 10 beschrieben.

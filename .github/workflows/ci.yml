@@ -1,10 +1,14 @@
 name: CI
 
 on:
+  # Changes of documentation alone start no run. Tags always do: GitHub does not
+  # apply path filters to them.
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
 
 permissions:
   contents: read
