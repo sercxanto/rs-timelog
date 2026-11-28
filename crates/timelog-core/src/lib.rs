@@ -4,6 +4,7 @@ pub mod append;
 pub mod completion;
 pub mod correction;
 pub mod entry;
+pub mod footer;
 pub mod gtimelog_import;
 pub mod parse;
 pub mod paths;
@@ -15,6 +16,7 @@ pub use append::{AppendError, append_text, platform_line_ending};
 pub use completion::{COMPLETION_LIMIT, Completion, HistoryStep, Suggestion};
 pub use correction::{Corrected, apply_correction, split_correction_prefix};
 pub use entry::{Entry, EntryKind, SplitEntry, classify, split_entry};
+pub use footer::{AtOffice, Footer, FooterSettings, TimeLeft, footer};
 pub use gtimelog_import::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings, parse_gtimelogrc};
 pub use parse::{Diagnostic, DiagnosticKind, LineEnding, ParsedLog, parse_log};
 pub use paths::{
