@@ -31,11 +31,19 @@ pub struct GtimelogDirs {
     pub config_dir: PathBuf,
 }
 
-/// The directories gtimelog uses: `$GTIMELOG_HOME` for both, else
-/// `~/.gtimelog` for both if it is a directory, else the `gtimelog`
-/// directories below the XDG data and config homes.
+/// The directories gtimelog 0.12 uses.
+///
+/// If `$GTIMELOG_HOME` is set, it names the directory for both, and if it is
+/// empty, the `gtimelog` directories below the XDG data and config homes are
+/// used. If it is not set, `~/.gtimelog` is used for both if it is a directory,
+/// else the XDG ones.
 pub fn gtimelog_dirs(env: &Env) -> GtimelogDirs {
-    let shared = gtimelog_home(env).or_else(|| Some(old_dir(env)).filter(|dir| (env.is_dir)(dir)));
+    // Even an empty `$GTIMELOG_HOME` keeps `~/.gtimelog` out of the lookup.
+    let shared = if (env.var)("GTIMELOG_HOME").is_some() {
+        gtimelog_home(env)
+    } else {
+        Some(old_dir(env)).filter(|dir| (env.is_dir)(dir))
+    };
     match shared {
         Some(dir) => GtimelogDirs {
             data_dir: dir.clone(),
@@ -50,10 +58,13 @@ pub fn gtimelog_dirs(env: &Env) -> GtimelogDirs {
 
 /// The places where an existing log file may be, in the order of preference.
 ///
-/// These are the log files in `$GTIMELOG_HOME`, in `~/.gtimelog` and in the
-/// XDG data directory, each listed once. Whether they exist is not checked.
+/// The first one is where gtimelog looks, see [`gtimelog_dirs`]. It is
+/// followed by the log files in `$GTIMELOG_HOME` (unless empty), in
+/// `~/.gtimelog` and in the XDG data directory. Each is listed once. Whether
+/// they exist is not checked.
 pub fn known_log_locations(env: &Env) -> Vec<PathBuf> {
     let dirs = [
+        Some(gtimelog_dirs(env).data_dir),
         gtimelog_home(env),
         Some(old_dir(env)),
         Some(xdg_data_dir(env)),
@@ -68,14 +79,15 @@ pub fn known_log_locations(env: &Env) -> Vec<PathBuf> {
     locations
 }
 
-/// Where to create a new log file: in the XDG data directory, which comes last
-/// in gtimelog's search order. A gtimelog installed later finds the file there
-/// unless `$GTIMELOG_HOME` or `~/.gtimelog` direct it elsewhere.
+/// Where to create a new log file: where gtimelog looks for it, so that it
+/// finds the file, also if it is installed later.
+///
+/// The path is relative if the variable that names the directory is.
 pub fn default_new_log_path(env: &Env) -> PathBuf {
-    xdg_data_dir(env).join(LOG_FILE_NAME)
+    gtimelog_dirs(env).data_dir.join(LOG_FILE_NAME)
 }
 
-/// `$GTIMELOG_HOME`, if set.
+/// The directory `$GTIMELOG_HOME` names, if it is set and not empty.
 fn gtimelog_home(env: &Env) -> Option<PathBuf> {
     dir_from_var(env, "GTIMELOG_HOME")
 }
@@ -172,13 +184,23 @@ mod tests {
 
     #[test]
     fn old_directory_is_used_without_gtimelog_home() {
-        for vars in [&XDG[..], &[("GTIMELOG_HOME", ""), XDG[0], XDG[1]]] {
-            assert_eq!(
-                with_env(vars, &["/h/.gtimelog"], gtimelog_dirs),
-                dirs("/h/.gtimelog", "/h/.gtimelog"),
-                "{vars:?}"
-            );
-        }
+        assert_eq!(
+            with_env(&XDG, &["/h/.gtimelog"], gtimelog_dirs),
+            dirs("/h/.gtimelog", "/h/.gtimelog")
+        );
+    }
+
+    #[test]
+    fn empty_gtimelog_home_gives_the_xdg_directories_despite_the_old_one() {
+        let empty = ("GTIMELOG_HOME", "");
+        assert_eq!(
+            with_env(&[empty, XDG[0], XDG[1]], &["/h/.gtimelog"], gtimelog_dirs),
+            dirs("/x/d/gtimelog", "/x/c/gtimelog")
+        );
+        assert_eq!(
+            with_env(&[empty], &["/h/.gtimelog"], gtimelog_dirs),
+            dirs("/h/.local/share/gtimelog", "/h/.config/gtimelog")
+        );
     }
 
     #[test]
@@ -216,25 +238,45 @@ mod tests {
 
     #[test]
     fn known_locations_are_listed_in_search_order_whether_they_exist_or_not() {
+        for existing in [&[][..], &["/h/.gtimelog"]] {
+            assert_eq!(
+                with_env(&[("GTIMELOG_HOME", "/g")], existing, known_log_locations),
+                paths(&[
+                    "/g/timelog.txt",
+                    "/h/.gtimelog/timelog.txt",
+                    "/h/.local/share/gtimelog/timelog.txt",
+                ]),
+                "{existing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn known_locations_start_with_the_xdg_one_without_the_old_directory() {
+        for vars in [&[XDG[0]][..], &[("GTIMELOG_HOME", ""), XDG[0]]] {
+            assert_eq!(
+                with_env(vars, &[], known_log_locations),
+                paths(&["/x/d/gtimelog/timelog.txt", "/h/.gtimelog/timelog.txt"]),
+                "{vars:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn known_locations_start_with_the_old_directory_if_it_is_there() {
         assert_eq!(
-            with_env(&[("GTIMELOG_HOME", "/g")], &[], known_log_locations),
-            paths(&[
-                "/g/timelog.txt",
-                "/h/.gtimelog/timelog.txt",
-                "/h/.local/share/gtimelog/timelog.txt",
-            ])
+            with_env(&[XDG[0]], &["/h/.gtimelog"], known_log_locations),
+            paths(&["/h/.gtimelog/timelog.txt", "/x/d/gtimelog/timelog.txt"])
         );
     }
 
     #[test]
-    fn known_locations_without_gtimelog_home() {
-        for vars in [&[XDG[0]][..], &[("GTIMELOG_HOME", ""), XDG[0]]] {
-            assert_eq!(
-                with_env(vars, &[], known_log_locations),
-                paths(&["/h/.gtimelog/timelog.txt", "/x/d/gtimelog/timelog.txt"]),
-                "{vars:?}"
-            );
-        }
+    fn known_locations_with_empty_gtimelog_home_start_with_the_xdg_one() {
+        let vars = [("GTIMELOG_HOME", ""), XDG[0]];
+        assert_eq!(
+            with_env(&vars, &["/h/.gtimelog"], known_log_locations),
+            paths(&["/x/d/gtimelog/timelog.txt", "/h/.gtimelog/timelog.txt"])
+        );
     }
 
     #[test]
@@ -264,15 +306,40 @@ mod tests {
         );
     }
 
+    /// The variables, the existing directories and the expected new log file.
+    type NewLogCase<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str], &'a str);
+
     #[test]
-    fn new_log_goes_to_the_xdg_data_directory_despite_the_old_one() {
-        assert_eq!(
-            with_env(&[], &["/h/.gtimelog"], default_new_log_path),
-            Path::new("/h/.local/share/gtimelog/timelog.txt")
-        );
-        assert_eq!(
-            with_env(&XDG, &["/h/.gtimelog"], default_new_log_path),
-            Path::new("/x/d/gtimelog/timelog.txt")
-        );
+    fn new_log_goes_to_the_data_directory_gtimelog_would_use() {
+        let old: &[&str] = &["/h/.gtimelog"];
+        let cases: [NewLogCase; 7] = [
+            // Nothing set.
+            (&[], &[], "/h/.local/share/gtimelog/timelog.txt"),
+            (&XDG, &[], "/x/d/gtimelog/timelog.txt"),
+            // The old directory is there.
+            (&[], old, "/h/.gtimelog/timelog.txt"),
+            (&XDG, old, "/h/.gtimelog/timelog.txt"),
+            // `$GTIMELOG_HOME` wins, whether its directory is there or not.
+            (
+                &[("GTIMELOG_HOME", "~/tl"), XDG[0]],
+                old,
+                "/h/tl/timelog.txt",
+            ),
+            // Even a relative one: there is no other place to fall back to.
+            (&[("GTIMELOG_HOME", "tl")], old, "tl/timelog.txt"),
+            // Set but empty.
+            (
+                &[("GTIMELOG_HOME", ""), XDG[0]],
+                old,
+                "/x/d/gtimelog/timelog.txt",
+            ),
+        ];
+        for (vars, existing, expected) in cases {
+            assert_eq!(
+                with_env(vars, existing, default_new_log_path),
+                Path::new(expected),
+                "{vars:?} {existing:?}"
+            );
+        }
     }
 }

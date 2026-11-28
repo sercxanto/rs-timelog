@@ -242,6 +242,7 @@ fn create_unless_there(path: &Path) -> Result<(), CommandError> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::ffi::OsString;
 
     use chrono::NaiveTime;
     use tempfile::TempDir;
@@ -300,14 +301,24 @@ mod tests {
 
         /// Calls `f` with the home directory and no environment variables.
         fn env<T>(&self, f: impl FnOnce(&Env) -> T) -> T {
+            self.env_with(&[], f)
+        }
+
+        /// Calls `f` with the home directory and the environment variables
+        /// `vars`.
+        fn env_with<T>(&self, vars: &[(&str, &str)], f: impl FnOnce(&Env) -> T) -> T {
             f(&Env {
-                var: &|_| None,
+                var: &|name| {
+                    vars.iter()
+                        .find(|(known, _)| *known == name)
+                        .map(|(_, value)| OsString::from(value))
+                },
                 home: &self.path("home"),
                 is_dir: &Path::is_dir,
             })
         }
 
-        /// Where a new log file goes.
+        /// Where a new log file goes without `~/.gtimelog` and variables.
         fn default_log(&self) -> PathBuf {
             self.path("home/.local/share/gtimelog/timelog.txt")
         }
@@ -318,7 +329,17 @@ mod tests {
             config: &mut Config,
             gsettings: Option<GtimelogValues>,
         ) -> FirstStartInfo {
-            match self.env(|env| startup_state(config, env, || gsettings)) {
+            self.first_start_with(&[], config, gsettings)
+        }
+
+        /// [`Self::first_start`] with the environment variables `vars`.
+        fn first_start_with(
+            &self,
+            vars: &[(&str, &str)],
+            config: &mut Config,
+            gsettings: Option<GtimelogValues>,
+        ) -> FirstStartInfo {
+            match self.env_with(vars, |env| startup_state(config, env, || gsettings)) {
                 StartupState::FirstStart { info } => info,
                 StartupState::Ready => panic!("not a first start"),
             }
@@ -504,13 +525,104 @@ mod tests {
         let info = system.first_start(&mut system.config(), None);
 
         assert_eq!(info.candidates, [text(&old), text(&xdg)]);
-        assert_eq!(info.default_new_path, text(&system.default_log()));
+        // A candidate, so the dialog does not offer to create it.
+        assert_eq!(info.default_new_path, text(&old));
         assert_eq!(info.import_source, ImportSourceView::Gtimelogrc);
         assert_eq!(info.import_path, Some(text(&rc)));
         assert_eq!(info.imported_keys, ["hours", "virtual-midnight"]);
         assert_eq!((info.hours, info.office_hours), (7.5, 9.0));
         assert_eq!(info.virtual_midnight, "03:30");
         assert_eq!(system.tree(), before);
+    }
+
+    #[test]
+    fn with_an_empty_gtimelog_home_the_xdg_files_come_first() {
+        let system = System::new();
+        let old = system.write("home/.gtimelog/timelog.txt", LOG);
+        let xdg = system.write("home/.local/share/gtimelog/timelog.txt", LOG);
+        system.write("home/.gtimelog/gtimelogrc", "[gtimelog]\nhours = 1\n");
+        let rc = system.write("home/.config/gtimelog/gtimelogrc", RC);
+        let vars = [("GTIMELOG_HOME", "")];
+
+        let info = system.first_start_with(&vars, &mut system.config(), None);
+
+        assert_eq!(info.candidates, [text(&xdg), text(&old)]);
+        assert_eq!(info.default_new_path, text(&xdg));
+        assert_eq!(info.import_path, Some(text(&rc)));
+        assert_eq!(info.hours, 7.5);
+    }
+
+    #[test]
+    fn the_file_in_gtimelog_home_is_offered_first_and_not_for_creation() {
+        let system = System::new();
+        let old = system.write("home/.gtimelog/timelog.txt", LOG);
+        let own = system.write("own/timelog.txt", LOG);
+        let home = text(&system.path("own"));
+
+        let info = system.first_start_with(&[("GTIMELOG_HOME", &home)], &mut system.config(), None);
+
+        assert_eq!(info.candidates, [text(&own), text(&old)]);
+        assert_eq!(info.default_new_path, text(&own));
+    }
+
+    #[test]
+    fn a_new_log_file_is_created_in_a_gtimelog_home_that_is_missing() {
+        let system = System::new();
+        let old = system.write("home/.gtimelog/timelog.txt", LOG);
+        let home = text(&system.path("not/there/yet"));
+        let vars = [("GTIMELOG_HOME", home.as_str())];
+        let log = system.path("not/there/yet/timelog.txt");
+        let mut config = system.config();
+
+        let info = system.first_start_with(&vars, &mut config, None);
+        // The file that is there is preselected, the new one is offered too.
+        assert_eq!(info.candidates, [text(&old)]);
+        assert_eq!(info.default_new_path, text(&log));
+        assert!(!system.path("not").exists());
+
+        let choice = FirstStartChoice::CreateNew {
+            path: info.default_new_path,
+        };
+        system
+            .env_with(&vars, |env| complete(&mut config, env, &choice))
+            .unwrap();
+
+        assert_eq!(fs::read(&log).unwrap(), b"");
+        assert_eq!(saved(&config).log_file, Some(log));
+        assert_eq!(fs::read_to_string(old).unwrap(), LOG);
+    }
+
+    #[test]
+    fn with_a_relative_gtimelog_home_another_file_has_to_be_chosen() {
+        let system = System::new();
+        let other = system.write("elsewhere.txt", LOG);
+        let vars = [("GTIMELOG_HOME", "relative-gtimelog-home")];
+        let mut config = system.config();
+
+        let info = system.first_start_with(&vars, &mut config, None);
+        // No other place stands in for it.
+        let relative = text(&Path::new("relative-gtimelog-home").join("timelog.txt"));
+        assert!(info.candidates.is_empty(), "{:?}", info.candidates);
+        assert_eq!(info.default_new_path, relative);
+
+        let choice = FirstStartChoice::CreateNew {
+            path: info.default_new_path,
+        };
+        let before = system.tree();
+        let error = system
+            .env_with(&vars, |env| complete(&mut config, env, &choice))
+            .unwrap_err();
+        assert_eq!(error.message, format!("Not an absolute path: {relative:?}"));
+        assert_eq!(system.tree(), before);
+        // Nor below the working directory.
+        assert!(!Path::new("relative-gtimelog-home").exists());
+
+        system
+            .env_with(&vars, |env| {
+                complete(&mut config, env, &use_existing(&other))
+            })
+            .unwrap();
+        assert_eq!(saved(&config).log_file, Some(other));
     }
 
     #[test]
@@ -766,7 +878,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_path_that_is_not_unicode_is_refused_rather_than_saved_changed() {
-        use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
 
         let system = System::new();

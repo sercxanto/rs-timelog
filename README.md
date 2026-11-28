@@ -123,31 +123,34 @@ As long as rs-timelog has no settings file, it starts with a dialog.
 
 ### Log file
 
-rs-timelog looks for an existing `timelog.txt` in these places, on every system. `~` is your home
-folder (on Windows your user profile folder).
+gtimelog keeps its `timelog.txt` in one folder, which rs-timelog determines the way gtimelog 0.12
+does, on every system. `~` is your home folder (on Windows your user profile folder).
 
-1. `$GTIMELOG_HOME/timelog.txt`, if the variable `GTIMELOG_HOME` is set
-2. `~/.gtimelog/timelog.txt`
-3. `$XDG_DATA_HOME/gtimelog/timelog.txt`, or `~/.local/share/gtimelog/timelog.txt` if
-   `XDG_DATA_HOME` is not set
+- If the variable `GTIMELOG_HOME` is set and not empty, it is the folder the variable names.
+- If `GTIMELOG_HOME` is not set and the folder `~/.gtimelog` exists, it is `~/.gtimelog`.
+- Otherwise, which includes a `GTIMELOG_HOME` that is set but empty, it is the XDG folder:
+  `$XDG_DATA_HOME/gtimelog`, or `~/.local/share/gtimelog` if `XDG_DATA_HOME` is not set or empty.
 
-The files found are offered in this order, with the first one preselected. gtimelog itself uses
-only one of the places: `$GTIMELOG_HOME` if set, otherwise `~/.gtimelog` if that folder exists,
-otherwise the third. Check that the selected file is the one you use.
+The dialog offers the `timelog.txt` found in this folder first, followed by those found in
+`~/.gtimelog` and in the XDG folder, as far as these are other folders. The first file offered is
+preselected. If gtimelog's folder holds no file, the offered ones are not those your gtimelog
+uses, so check the selection.
 
 You can also:
 
 - pick any existing file with **Choose other file…**
-- select **Create new file at …**, which is preselected if nothing was found. It is not shown if
-  that file already exists.
+- select **Create new file at …**, which creates `timelog.txt` in gtimelog's folder, along with the
+  folder if it is missing. gtimelog finds the file there, also if you install it later. This choice
+  is preselected if nothing was found, and not shown if that file already exists.
 
-**If you use `GTIMELOG_HOME` or `~/.gtimelog` with gtimelog:** a new file is always created at the
-third place, where your gtimelog does not look. If you do not have a log file yet and want to
-share one, create an empty `timelog.txt` in the folder gtimelog uses and choose that file.
+rs-timelog needs an absolute path. If a variable names a relative folder, for example
+`GTIMELOG_HOME=logs`, using or creating a file there from the list fails with a message. Pick a file
+with **Choose other file…** instead.
 
 **macOS:** apps started from the Dock or Finder do not see environment variables set in your shell,
-such as `GTIMELOG_HOME` or `XDG_DATA_HOME`. If your log file is in a folder named by one of them,
-pick it with **Choose other file…**.
+such as `GTIMELOG_HOME` or `XDG_DATA_HOME`, so the dialog does not know a folder named by one of
+them. Pick your file there with **Choose other file…**; if there is none yet, create an empty
+`timelog.txt` in that folder first.
 
 ### Settings taken over from gtimelog
 
@@ -155,8 +158,8 @@ rs-timelog reads gtimelog's settings once and never writes to them. It uses the 
 
 1. gtimelog's GSettings (`org.gtimelog`), read with the `gsettings` program, if gtimelog has
    stored its settings there
-2. the file `gtimelogrc` in `$GTIMELOG_HOME` if set, otherwise in `~/.gtimelog` if that folder
-   exists, otherwise in `$XDG_CONFIG_HOME/gtimelog` or `~/.config/gtimelog`
+2. the file `gtimelogrc` in the folder chosen as for the [log file](#log-file), except that the
+   XDG folder is `$XDG_CONFIG_HOME/gtimelog`, or `~/.config/gtimelog`
 3. the defaults
 
 The dialog says where the settings come from and which ones are taken over, and shows the work

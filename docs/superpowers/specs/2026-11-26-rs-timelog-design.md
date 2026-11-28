@@ -115,11 +115,12 @@ Ziel ist, dass gtimelog die Datei immer weiter lesen kann und nie etwas unbemerk
 - **Editor:** Die App öffnet die Datei mit dem Standardprogramm des Systems und wartet nicht darauf. Änderungen erkennt die Dateiüberwachung.
 - **Pfad der Datei**
   - Gesucht wird wie bei gtimelog auf allen Systemen: `$GTIMELOG_HOME`, dann `~/.gtimelog/` (falls vorhanden), sonst `$XDG_DATA_HOME/gtimelog/` bzw. `~/.local/share/gtimelog/`. Der Dateiname ist `timelog.txt`.
+  - Leere Variablen: Ist `GTIMELOG_HOME` gesetzt, aber leer, gilt wie bei gtimelog 0.12 der XDG-Ort, und `~/.gtimelog/` wird nicht berücksichtigt. Eine leere XDG-Variable zählt als nicht gesetzt.
   - In den Einstellungen lässt sich ein eigener Pfad festlegen.
 - **Erster Start**
   - Ab Etappe 1 kann man im Dialog des ersten Starts auch eine beliebige Datei auswählen. Hintergrund: Unter macOS sieht eine App, die über das Dock gestartet wird, keine Umgebungsvariablen aus der Shell, also auch kein `$GTIMELOG_HOME`. **(Builder-Entscheidung)**
   - Findet die App an den bekannten Orten eine vorhandene Datei, schlägt sie diese vor.
-  - Sonst bietet sie an, eine neue Datei am Standardort anzulegen, nämlich am letzten Ort der gtimelog-Suchreihenfolge. So findet auch ein später installiertes gtimelog die Datei. **(Builder-Entscheidung)**
+  - Sonst bietet sie an, eine neue Datei am Standardort anzulegen, nämlich dort, wo die Suche von gtimelog selbst nachsehen würde. So findet auch ein später installiertes gtimelog die Datei. **(Builder-Entscheidung)**, vom Auftraggeber am 2026-11-28 bestätigt.
 - **Sommer- und Winterzeit** werden naiv behandelt wie in gtimelog: lokale Uhrzeit ohne Zeitzone.
 
 ## 7. Hauptfenster und Bedienung
