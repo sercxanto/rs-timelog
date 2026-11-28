@@ -65,6 +65,10 @@ input {
   overflow-wrap: anywhere;
 }
 
+.banner p {
+  margin: 0;
+}
+
 .banner-warning {
   background: var(--warning);
 }

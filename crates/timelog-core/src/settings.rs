@@ -20,6 +20,9 @@ const HOURS_RANGE: RangeInclusive<f64> = 0.0..=24.0;
 /// The values `log_order` may have.
 const LOG_ORDERS: [&str; 4] = ["start-time", "name", "duration", "task-list"];
 
+/// The key of the log file in a settings file.
+const LOG_FILE_KEY: &str = "log-file";
+
 /// How much detail the main window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -128,6 +131,96 @@ impl fmt::Display for SettingsError {
 }
 
 impl Error for SettingsError {}
+
+/// What a settings file says about the log file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogFileEntry {
+    /// There is no `log-file` entry.
+    Absent,
+    /// The entry names this path, as written.
+    Path(PathBuf),
+    /// There is an entry, or may be one, but what it names cannot be told.
+    Unreadable,
+}
+
+/// What the contents of a settings file, which [`Settings::from_toml`] cannot
+/// use, still say about the log file.
+///
+/// Entries would go to the wrong file if this overlooked or misread the one of
+/// the user, so in case of doubt it is [`LogFileEntry::Unreadable`]. In TOML
+/// only the key at the top counts. Otherwise its line is read by itself.
+pub fn salvage_log_file(content: &str) -> LogFileEntry {
+    // No TOML, but maybe UTF-16, in which an entry would be overlooked.
+    if content.contains('\0') {
+        return LogFileEntry::Unreadable;
+    }
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    match toml::from_str::<toml::Table>(content) {
+        Ok(table) => match table.get(LOG_FILE_KEY) {
+            Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
+            Some(_) => LogFileEntry::Unreadable,
+            // Say below a `[section]` header: not the setting, but maybe meant.
+            None if table.values().any(has_log_file_key) => LogFileEntry::Unreadable,
+            None => LogFileEntry::Absent,
+        },
+        Err(_) => salvage_from_lines(content),
+    }
+}
+
+/// Whether there is a `log-file` key anywhere inside `value`.
+fn has_log_file_key(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Table(table) => {
+            table.contains_key(LOG_FILE_KEY) || table.values().any(has_log_file_key)
+        }
+        toml::Value::Array(array) => array.iter().any(has_log_file_key),
+        _ => false,
+    }
+}
+
+/// [`salvage_log_file`] for contents which are not TOML as a whole.
+fn salvage_from_lines(content: &str) -> LogFileEntry {
+    // A lone CR ends no line in TOML, but must not hide an entry here.
+    let lines: Vec<&str> = content.split(['\n', '\r']).map(str::trim_start).collect();
+    let mut entries = (0..lines.len()).filter(|&at| is_log_file_entry(lines[at]));
+    let Some(at) = entries.next() else {
+        return LogFileEntry::Absent;
+    };
+    // After a table header or the start of a text over several lines, the line
+    // may not be the setting.
+    let may_be_nested = lines[..at]
+        .iter()
+        .any(|line| line.starts_with('[') || line.contains("\"\"\"") || line.contains("'''"));
+    if may_be_nested || entries.next().is_some() {
+        return LogFileEntry::Unreadable;
+    }
+    let value = toml::from_str::<toml::Table>(lines[at])
+        .ok()
+        .and_then(|mut table| table.remove(LOG_FILE_KEY));
+    match value {
+        Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
+        _ => LogFileEntry::Unreadable,
+    }
+}
+
+/// Whether `line`, which has no leading whitespace, holds a `log-file` entry,
+/// readable or not. Comment lines do not.
+fn is_log_file_entry(line: &str) -> bool {
+    let in_a_key = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !line.starts_with('#')
+        && line.match_indices(LOG_FILE_KEY).any(|(at, key)| {
+            let (before, after) = (&line[..at], &line[at + key.len()..]);
+            if before.ends_with(in_a_key) || after.starts_with(in_a_key) {
+                return false;
+            }
+            // At the start of the line, or else followed by `=`.
+            before.chars().all(|c| matches!(c, '"' | '\'' | '['))
+                || after
+                    .trim_start_matches(['"', '\''])
+                    .trim_start()
+                    .starts_with('=')
+        })
+}
 
 /// `hours`, if it is a possible number of hours per day.
 pub(crate) fn valid_hours(hours: f64) -> Option<f64> {
@@ -379,6 +472,7 @@ close-to-tray = true
             format!("[{}a]", "a.".repeat(depth)),
         ] {
             error(&toml);
+            assert_eq!(salvage_log_file(&toml), LogFileEntry::Absent);
         }
     }
 
@@ -391,6 +485,143 @@ close-to-tray = true
                 "{toml}"
             );
         }
+    }
+
+    /// What is salvaged from `content`, which must not be a usable file.
+    fn salvaged(content: &str) -> LogFileEntry {
+        assert!(
+            Settings::from_toml(content).is_err(),
+            "{content:?} is a usable settings file"
+        );
+        salvage_log_file(content)
+    }
+
+    fn named(path: &str) -> LogFileEntry {
+        LogFileEntry::Path(PathBuf::from(path))
+    }
+
+    #[test]
+    fn the_log_file_is_read_from_toml_with_a_value_that_is_rejected() {
+        for content in [
+            "log-file = \"/data/log.txt\"\nhours = 30\n",
+            "hours = 30\nlog-file = \"/data/log.txt\"",
+            // Without quotes this is a time of TOML, not the string expected.
+            "log-file = \"/data/log.txt\"\nvirtual-midnight = 03:00\n",
+            "\u{feff}log-file = \"/data/log.txt\"\r\nhours = 30\r\n",
+            "  log-file='/data/log.txt' # mine\nname = 1\n",
+            "\"log-file\" = \"/data/log.txt\"\nhours = \"7\"\n",
+            "log-file = \"/data/log.txt\"\nhours = 30\n[old]\nlog-file = \"/old.txt\"\n",
+        ] {
+            assert_eq!(salvaged(content), named("/data/log.txt"), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn the_log_file_line_is_read_from_a_file_with_a_syntax_error_elsewhere() {
+        for content in [
+            "log-file = \"/data/log.txt\"\nname = Max\n",
+            "name = Max\nlog-file = \"/data/log.txt\"",
+            "virtual-midnight = 3 o'clock\r\nlog-file = \"/data/log.txt\"\r\n",
+            "name = Max\rlog-file = \"/data/log.txt\"\r",
+            "\u{feff}log-file = \"/data/log.txt\"\nname = Max\n",
+            "\t log-file='/data/log.txt' # mine\n= 1\n",
+            "'log-file' = \"/data/log.txt\"\nname = Max\n",
+            "log-file = \"/data/log.txt\"\n# log-file = \"/old.txt\"\nname = Max\n",
+            // Neither another key nor a text speaking of it is an entry.
+            "old-log-file = \"/old.txt\"\nlog-files = 2\nname = \"log-file\"\n\
+             log-file = \"/data/log.txt\"\n[broken\n",
+            "log-file = \"/data/log.txt\"\nname = \"\"\"unterminated\n",
+        ] {
+            assert_eq!(salvaged(content), named("/data/log.txt"), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn the_salvaged_path_is_the_one_written() {
+        // Empty and tilde are handled like those of a usable file, by the caller.
+        assert_eq!(salvaged("log-file = \"\"\nhours = 30"), named(""));
+        assert_eq!(
+            salvaged("log-file = \"~/t.txt\"\nname = Max"),
+            named("~/t.txt")
+        );
+        assert_eq!(
+            salvaged("log-file = 'C:\\Users\\you\\t.txt'\nname = Max"),
+            named("C:\\Users\\you\\t.txt")
+        );
+    }
+
+    #[test]
+    fn without_a_log_file_entry_there_is_none() {
+        for content in [
+            "hours = 30",
+            "virtual-midnight = 03:00",
+            "name = Max",
+            "# log-file = \"/data/log.txt\"\nhours = 30",
+            "  #log-file = \"/data/log.txt\"\nname = Max",
+            "log_file = \"/data/log.txt\"\nhours = 30",
+            "log_file = \"/data/log.txt\"\nname = Max",
+            "log-files = \"/data/log.txt\"\nname = Max",
+            "old-log-file = \"/data/log.txt\"\nname = Max",
+            "name = \"my log-file\"\nhours = 30",
+            "name = \"my log-file\"\nhours = x",
+        ] {
+            assert_eq!(salvaged(content), LogFileEntry::Absent, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_log_file_entry_that_cannot_be_read_is_unreadable() {
+        for content in [
+            // In double quotes the backslashes of a Windows path are escapes.
+            "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
+            "log-file = \"C:\\Users\\you\\timelog.txt\"\nhours = 8\n",
+            // Not a string.
+            "log-file = 5",
+            "log-file = true",
+            "log-file = [\"/data/log.txt\"]",
+            "log-file.path = \"/data/log.txt\"",
+            "[log-file]\npath = \"/data/log.txt\"",
+            "log-file = 5\nname = Max",
+            // Not TOML.
+            "log-file = /data/log.txt",
+            "log-file = \"/data/log.txt",
+            "log-file =",
+            "log-file",
+            "log-file \"/data/log.txt\"",
+            "log-file: \"/data/log.txt\"",
+            "\"log-file\" \"/data/log.txt\"",
+            "; log-file = \"/data/log.txt\"",
+            "hours = 8 log-file = \"/data/log.txt\"",
+            "log-file = \"\"\"\n/data/log.txt\"\"\"\nname = Max",
+            // Which of two is meant cannot be told.
+            "log-file = \"/a.txt\"\nlog-file = \"/b.txt\"",
+            "log-file = \"/a.txt\"\nname = Max\nlog-file = /b.txt",
+        ] {
+            assert_eq!(salvaged(content), LogFileEntry::Unreadable, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_may_not_be_the_setting_is_unreadable() {
+        for content in [
+            // Below a table header it is another key, but may be meant as ours.
+            "hours = 30\n[paths]\nlog-file = \"/data/log.txt\"",
+            "hours = 30\nold = { log-file = \"/data/log.txt\" }",
+            "hours = 30\n[[a]]\nlog-file = \"/data/log.txt\"",
+            "[paths]\nlog-file = \"/data/log.txt\"\nname = Max",
+            // It may be part of a text over several lines.
+            "name = \"\"\"\nlog-file = \"/data/log.txt\"\n\"\"\"\nhours = x",
+            "name = '''\nlog-file = \"/data/log.txt\"\n'''\nhours = x",
+        ] {
+            assert_eq!(salvaged(content), LogFileEntry::Unreadable, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn text_with_nul_characters_may_hide_an_entry() {
+        // UTF-16 without a byte order mark, which passes as UTF-8.
+        let content: String = "log-file = 'a'".chars().flat_map(|c| [c, '\0']).collect();
+        assert_eq!(salvaged(&content), LogFileEntry::Unreadable);
     }
 
     #[test]

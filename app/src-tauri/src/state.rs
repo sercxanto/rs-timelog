@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use timelog_core::{Env, GtimelogValues, LOG_FILE_NAME, Settings, expand_tilde, gtimelog_dirs};
+use timelog_core::{
+    Env, GtimelogValues, LOG_FILE_NAME, LogFileEntry, Settings, expand_tilde, gtimelog_dirs,
+};
 
 use crate::first_start::{StartupKind, startup_state_for};
 use crate::settings_store::{self, SettingsLoad};
@@ -17,6 +19,10 @@ pub struct Config {
     pub settings_path: PathBuf,
     /// Why the settings file cannot be used, if it cannot.
     pub settings_error: Option<String>,
+    /// Set if the settings file cannot be used and may name a log file which
+    /// cannot be told from it. The default one is shown then, but nothing must
+    /// be appended.
+    pub log_file_unknown: bool,
     /// Set while the first start has not been completed: the settings taken
     /// from gtimelog, which are saved then.
     pub first_start: Option<GtimelogValues>,
@@ -24,20 +30,31 @@ pub struct Config {
 
 impl Config {
     /// Reads the settings file at `settings_path`, which is never written here.
-    /// Without a usable file the default settings are used.
+    /// Without a usable file the default settings are used, except for a log
+    /// file which an unusable one still names.
     pub fn load(settings_path: PathBuf) -> Self {
-        let load = settings_store::load(&settings_path);
+        let (load, log_file) = settings_store::load_with_log_file(&settings_path);
         let first_start =
             (startup_state_for(&load) == StartupKind::FirstStart).then(GtimelogValues::default);
+        let mut log_file_unknown = false;
         let (settings, settings_error) = match load {
             SettingsLoad::Loaded(settings) => (settings, None),
             SettingsLoad::Missing => (Settings::default(), None),
-            SettingsLoad::Invalid(why) => (Settings::default(), Some(why)),
+            SettingsLoad::Invalid(why) => {
+                let mut settings = Settings::default();
+                match log_file {
+                    LogFileEntry::Path(path) => settings.log_file = Some(path),
+                    LogFileEntry::Absent => {}
+                    LogFileEntry::Unreadable => log_file_unknown = true,
+                }
+                (settings, Some(why))
+            }
         };
         Self {
             settings,
             settings_path,
             settings_error,
+            log_file_unknown,
             first_start,
         }
     }
@@ -300,19 +317,111 @@ mod tests {
         assert!(!path.exists());
     }
 
-    #[test]
-    fn an_invalid_settings_file_gives_the_defaults_and_stays_as_it_is() {
+    /// The configuration from a settings file with `content`, which cannot be
+    /// used and must stay as it is.
+    fn invalid(content: &str) -> Config {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("settings.toml");
-        let content = "log-file = \"/data/log.txt\"\nhours = \"x\"\n";
         fs::write(&path, content).unwrap();
         let config = Config::load(path.clone());
-        assert_eq!(config.settings, Settings::default());
+        assert!(config.settings_error.is_some(), "{content:?}");
+        assert_eq!(config.first_start, None, "{content:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        config
+    }
+
+    /// The log file in use without any settings.
+    fn default_log() -> PathBuf {
+        with_system_env(|env| resolve_log_path(&Settings::default(), env))
+    }
+
+    #[test]
+    fn an_invalid_settings_file_gives_the_defaults_except_for_the_log_file() {
+        let config = invalid("log-file = \"/data/log.txt\"\nname = \"Max\"\nhours = \"x\"\n");
+        assert_eq!(
+            config.settings,
+            Settings {
+                log_file: Some(PathBuf::from("/data/log.txt")),
+                ..Settings::default()
+            }
+        );
         assert!(
             config
                 .settings_error
                 .is_some_and(|error| error.contains("hours"))
         );
-        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
+
+    #[test]
+    fn the_log_file_that_can_still_be_read_is_used() {
+        for content in [
+            "log-file = \"/data/log.txt\"\nhours = 30\n",
+            "log-file = \"/data/log.txt\"\nvirtual-midnight = 03:00\n",
+            "virtual-midnight = 3 a.m.\nlog-file = \"/data/log.txt\"\n",
+            "name = Max\nlog-file = '/data/log.txt'\n",
+        ] {
+            let config = invalid(content);
+            assert_eq!(config.log_path(), Path::new("/data/log.txt"), "{content:?}");
+            assert!(!config.log_file_unknown, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_salvaged_log_file_gets_the_usual_handling() {
+        let config = invalid("log-file = \"~/logs/t.txt\"\nhours = 30\n");
+        let home = with_system_env(|env| env.home.to_path_buf());
+        assert_eq!(config.log_path(), home.join("logs/t.txt"));
+        assert!(!config.log_file_unknown);
+
+        let config = invalid("log-file = \"\"\nhours = 30\n");
+        assert_eq!(config.log_path(), default_log());
+        assert!(!config.log_file_unknown);
+    }
+
+    #[test]
+    fn with_a_log_file_entry_that_cannot_be_read_it_is_unknown() {
+        for content in [
+            "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
+            "log-file = 5\n",
+            "log-file = /data/log.txt\n",
+        ] {
+            let config = invalid(content);
+            assert!(config.log_file_unknown, "{content:?}");
+            // The default one is shown.
+            assert_eq!(config.settings, Settings::default(), "{content:?}");
+            assert_eq!(config.log_path(), default_log());
+        }
+    }
+
+    #[test]
+    fn with_a_settings_file_that_cannot_be_read_the_log_file_is_unknown() {
+        // A directory where the file should be cannot be read as a file.
+        let directory = TempDir::new().unwrap();
+        let config = Config::load(directory.path().to_path_buf());
+        assert!(config.settings_error.is_some());
+        assert!(config.log_file_unknown);
+        assert_eq!(config.log_path(), default_log());
+    }
+
+    #[test]
+    fn without_a_log_file_entry_the_default_log_is_the_configured_one() {
+        for content in [
+            "hours = 30\n",
+            "name = Max\n# log-file = \"/data/log.txt\"\n",
+            "# log-file = \"C:\\x\"\nhours = 30\n",
+        ] {
+            let config = invalid(content);
+            assert!(!config.log_file_unknown, "{content:?}");
+            assert_eq!(config.settings, Settings::default(), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_usable_or_missing_settings_file_leaves_no_doubt_about_the_log_file() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("settings.toml");
+        assert!(!Config::load(path.clone()).log_file_unknown);
+        fs::write(&path, "hours = 5\n").unwrap();
+        assert!(!Config::load(path).log_file_unknown);
     }
 }

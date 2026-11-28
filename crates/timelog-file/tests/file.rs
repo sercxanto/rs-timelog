@@ -7,7 +7,9 @@ use std::path::Path;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use tempfile::tempdir;
 use timelog_core::{AppendError, DEFAULT_VIRTUAL_MIDNIGHT, parse_log, platform_line_ending};
-use timelog_file::{AppendFileError, append_entry, create_log_file, read_log};
+use timelog_file::{
+    AppendFileError, LogFileStatus, append_entry, create_log_file, log_file_status, read_log,
+};
 
 /// A time in November 2026.
 fn dt(day: u32, hour: u32, minute: u32) -> NaiveDateTime {
@@ -129,16 +131,48 @@ fn append_uses_fresh_file_content() {
     );
 
     // Another program replaces the whole file, the way editors do: by renaming
-    // a new file over it. Its only entry is on the previous day.
+    // a new file over it. Its only entry is on the previous day, and its lines
+    // end differently, which the blank line and the new entry follow.
     let replacement = dir.path().join("replacement.txt");
-    fs::write(&replacement, b"2026-11-25 17:00: other\n").unwrap();
+    fs::write(&replacement, b"2026-11-25 17:00: other\r\n").unwrap();
     fs::rename(&replacement, &path).unwrap();
 
     append(&path, dt(26, 10, 0), "c").unwrap();
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"2026-11-25 17:00: other\n\n2026-11-26 10:00: c\n"
+        b"2026-11-25 17:00: other\r\n\r\n2026-11-26 10:00: c\r\n"
     );
+}
+
+/// `text` as UTF-16 with a byte order mark, as some Windows programs save it.
+fn utf16(text: &str, to_bytes: fn(u16) -> [u8; 2]) -> Vec<u8> {
+    std::iter::once(0xFEFF)
+        .chain(text.encode_utf16())
+        .flat_map(to_bytes)
+        .collect()
+}
+
+#[test]
+fn append_refuses_a_utf16_file_and_leaves_it_as_it_is() {
+    let text = "2026-11-25 17:00: a\r\n";
+    for (mark, original) in [
+        ([0xFF, 0xFE], utf16(text, u16::to_le_bytes)),
+        ([0xFE, 0xFF], utf16(text, u16::to_be_bytes)),
+        // Nothing but the byte order mark.
+        ([0xFF, 0xFE], vec![0xFF, 0xFE]),
+        ([0xFE, 0xFF], vec![0xFE, 0xFF]),
+    ] {
+        assert_eq!(original[..2], mark);
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("t.txt");
+        fs::write(&path, &original).unwrap();
+
+        let error = append(&path, dt(26, 9, 0), "b").expect_err("appended to UTF-16");
+
+        let message = error.to_string();
+        assert!(message.contains("UTF-16"), "{message}");
+        assert_eq!(fs::read(&path).unwrap(), original, "{mark:02X?}");
+    }
 }
 
 #[test]
@@ -219,4 +253,73 @@ fn create_log_file_makes_directories_and_refuses_existing() {
     let error = create_log_file(&path).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::AlreadyExists);
     assert_eq!(fs::read(&path).unwrap(), b"2026-11-26 08:30: a\n");
+}
+
+#[test]
+fn log_file_status_tells_file_and_folder_apart() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("logs");
+    let path = folder.join("t.txt");
+    let status = || log_file_status(&path).unwrap();
+
+    assert_eq!(status(), LogFileStatus::FolderMissing);
+    // Asking creates nothing.
+    assert!(!folder.exists());
+
+    fs::create_dir(&folder).unwrap();
+    assert_eq!(status(), LogFileStatus::Missing);
+    assert!(!path.exists());
+
+    // An empty file is there.
+    fs::write(&path, b"").unwrap();
+    assert_eq!(status(), LogFileStatus::Exists);
+}
+
+#[test]
+fn log_file_status_of_a_bare_file_name_looks_in_the_current_folder() {
+    // The tests run in the folder of the crate.
+    assert_eq!(
+        log_file_status(Path::new("Cargo.toml")).unwrap(),
+        LogFileStatus::Exists
+    );
+    assert_eq!(
+        log_file_status(Path::new("no-such-log.txt")).unwrap(),
+        LogFileStatus::Missing
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn log_file_status_of_a_link_is_that_of_the_file_it_leads_to() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("t.txt");
+    // Appending writes to the target of a link, so its folder is what counts.
+    symlink("second", &path).unwrap();
+    symlink("elsewhere/t.txt", dir.path().join("second")).unwrap();
+    let status = || log_file_status(&path).unwrap();
+
+    assert_eq!(status(), LogFileStatus::FolderMissing);
+    assert!(append(&path, dt(26, 9, 0), "a").is_err());
+
+    fs::create_dir(dir.path().join("elsewhere")).unwrap();
+    assert_eq!(status(), LogFileStatus::Missing);
+
+    append(&path, dt(26, 9, 0), "a").unwrap();
+    assert_eq!(status(), LogFileStatus::Exists);
+}
+
+#[cfg(unix)]
+#[test]
+fn log_file_status_reports_what_it_cannot_tell() {
+    use std::os::unix::fs::symlink;
+
+    // Links in a circle lead nowhere.
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    symlink("b", &path).unwrap();
+    symlink("a", dir.path().join("b")).unwrap();
+
+    assert!(log_file_status(&path).is_err());
 }

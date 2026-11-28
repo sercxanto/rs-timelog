@@ -17,7 +17,9 @@ pub use paths::{
     Env, GtimelogDirs, LOG_FILE_NAME, RC_FILE_NAME, default_new_log_path, expand_tilde,
     gtimelog_dirs, known_log_locations,
 };
-pub use settings::{DetailLevel, ReportStyle, Settings, SettingsError};
+pub use settings::{
+    DetailLevel, LogFileEntry, ReportStyle, Settings, SettingsError, salvage_log_file,
+};
 pub use time::{
     DEFAULT_VIRTUAL_MIDNIGHT, Window, format_hhmm, format_timestamp, parse_hhmm, parse_timestamp,
     virtual_day,

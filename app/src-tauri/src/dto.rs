@@ -22,6 +22,8 @@ pub struct DayView {
     pub is_today: bool,
     /// The log file the view was read from.
     pub log_path: String,
+    /// Whether that file is there.
+    pub log_file_status: LogFileStatusView,
     /// The entries of the day in the order of time.
     pub entries: Vec<DayEntryView>,
     /// The sums over the day.
@@ -30,6 +32,21 @@ pub struct DayView {
     pub diagnostics: Vec<DiagnosticView>,
     /// Why the settings file cannot be used, if it cannot.
     pub settings_error: Option<String>,
+    /// Whether new entries are refused, as the settings file cannot be used and
+    /// does not tell which log file to use.
+    pub adding_disabled: bool,
+}
+
+/// Whether the log file is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LogFileStatusView {
+    Exists,
+    /// There is no file yet; the first entry creates it.
+    Missing,
+    /// The folder for the file is not there, so no entry can be added.
+    FolderMissing,
 }
 
 /// One entry of a day.

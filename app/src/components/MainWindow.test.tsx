@@ -89,6 +89,7 @@ describe('MainWindow', () => {
   it('shows no banner when all is well', async () => {
     await setup()
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByText(/attention/)).toBeNull()
     expect(screen.queryByText(/Settings file/)).toBeNull()
   })
@@ -128,11 +129,81 @@ describe('MainWindow', () => {
     )
   })
 
-  it('warns about an invalid settings file', async () => {
+  /** The texts of the lines of a banner. */
+  function lines(banner: HTMLElement) {
+    return [...banner.children].map((line) => line.textContent)
+  }
+
+  it('warns about an invalid settings file and names the log file in use', async () => {
     await setup(dayView({ settingsError: '/config/settings.toml: expected a number' }))
-    expect(screen.getByRole('alert').textContent).toBe(
-      'Settings file is invalid – using defaults: /config/settings.toml: expected a number',
+    expect(lines(screen.getByRole('alert'))).toEqual([
+      'Settings file is invalid – using defaults.',
+      'Log file in use: /logs/timelog.txt',
+      '/config/settings.toml: expected a number',
+    ])
+  })
+
+  it('says that adding is disabled while the settings leave the log file open', async () => {
+    await setup(
+      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
     )
+    // Above the rest, so that a long error does not push it out of sight.
+    expect(lines(screen.getByRole('alert'))).toEqual([
+      'Settings file is invalid – using defaults.',
+      'Adding entries is disabled, because the settings file does not tell which log file to ' +
+        'use. Fix it and restart rs-timelog.',
+      'Log file in use: /logs/timelog.txt',
+      '/config/settings.toml: bad escape',
+    ])
+  })
+
+  it('keeps the text of a refused entry', async () => {
+    const { user } = await setup(
+      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
+    )
+    const message = 'The entry was not added, because of /config/settings.toml'
+    vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    await user.type(field, 'Mail{Enter}')
+    expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
+    expect(field.value).toBe('Mail')
+    expect(screen.getByText(message).getAttribute('role')).toBe('alert')
+  })
+
+  it('says that the first entry will create a missing log file', async () => {
+    await setup(dayView({ logFileStatus: 'missing' }))
+    expect(screen.getByRole('status').textContent).toBe(
+      'The log file does not exist yet: /logs/timelog.txt. The first entry will create it.',
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says that adding fails without the folder of the log file', async () => {
+    await setup(dayView({ logFileStatus: 'folderMissing' }))
+    expect(screen.getByRole('status').textContent).toBe(
+      'The folder of the log file does not exist: /logs/timelog.txt. Adding entries will fail: ' +
+        'rs-timelog does not create the folder.',
+    )
+  })
+
+  it('does not promise to create a missing log file while adding is disabled', async () => {
+    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad', addingDisabled: true }))
+    expect(screen.getByRole('status').textContent).toBe(
+      'The log file does not exist: /logs/timelog.txt.',
+    )
+  })
+
+  it('shows the notice about the log file along with the settings warning', async () => {
+    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad' }))
+    expect(screen.getByRole('status').textContent).toMatch(/first entry will create it/)
+    expect(screen.getByRole('alert')).toBeTruthy()
+  })
+
+  it('removes the notice once the first entry has created the log file', async () => {
+    const { user } = await setup(dayView({ logFileStatus: 'missing' }))
+    vi.mocked(addEntry).mockResolvedValue(dayView())
+    await user.type(screen.getByRole('textbox', { name: 'New entry' }), 'arrived{Enter}')
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('goes to the neighbouring days and back to today', async () => {

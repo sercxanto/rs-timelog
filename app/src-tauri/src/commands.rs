@@ -1,16 +1,17 @@
 //! The commands the user interface calls.
 
+use std::io;
 use std::path::Path;
 
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use timelog_core::{AppendError, virtual_day};
-use timelog_file::{AppendFileError, append_entry, read_log};
+use timelog_file::{AppendFileError, append_entry, log_file_status, read_log};
 
 use crate::dto::{CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState};
 use crate::state::{AppState, Config, with_system_env};
-use crate::view::build_day_view;
+use crate::view::{Source, build_day_view};
 use crate::{first_start, gtimelog_env, watch_log_file};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
@@ -110,8 +111,16 @@ fn day_view_at(
 }
 
 /// Appends an entry ending `now` to the log file and returns the view of the
-/// day it belongs to.
+/// day it belongs to. Nothing is written if the settings leave open which file
+/// that is.
 fn add_entry_at(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayView, CommandError> {
+    if config.log_file_unknown {
+        return Err(CommandError::io(format!(
+            "The entry was not added, because the settings file {} does not tell which log \
+             file to use. Fix that file and restart rs-timelog.",
+            config.settings_path.display()
+        )));
+    }
     let path = config.log_path();
     let vm = config.settings.virtual_midnight;
     append_entry(&path, now, text, vm).map_err(|error| append_error(&path, error))?;
@@ -126,15 +135,22 @@ fn read_view(
     date: NaiveDate,
     today: NaiveDate,
 ) -> Result<DayView, CommandError> {
-    let log = read_log(path)
-        .map_err(|error| CommandError::io(format!("Could not read {}: {error}", path.display())))?;
+    let unreadable =
+        |error: io::Error| CommandError::io(format!("Could not read {}: {error}", path.display()));
+    let log = read_log(path).map_err(unreadable)?;
+    // After reading: a file that cannot be read is an error, whatever its status.
+    let status = log_file_status(path).map_err(unreadable)?;
     Ok(build_day_view(
         &log,
         date,
         today,
         config.settings.virtual_midnight,
-        path,
-        config.settings_error.clone(),
+        Source {
+            log_path: path,
+            log_file_status: status,
+            settings_error: config.settings_error.clone(),
+            adding_disabled: config.log_file_unknown,
+        },
     ))
 }
 
@@ -150,6 +166,9 @@ fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
 
 fn append_error(path: &Path, error: AppendFileError) -> CommandError {
     match error {
+        AppendFileError::Utf16 => {
+            CommandError::io(format!("Nothing was added to {}: {error}", path.display()))
+        }
         AppendFileError::Text(error) => CommandError {
             kind: match error {
                 AppendError::EmptyText => CommandErrorKind::EmptyText,
@@ -175,6 +194,7 @@ mod tests {
     use timelog_core::Settings;
 
     use super::*;
+    use crate::dto::LogFileStatusView;
 
     const LOG: &str = "2026-11-26 08:30: arrived\n2026-11-26 09:15: Mail\n";
 
@@ -194,6 +214,7 @@ mod tests {
             },
             settings_path: PathBuf::from("settings.toml"),
             settings_error: None,
+            log_file_unknown: false,
             first_start: None,
         }
     }
@@ -277,7 +298,140 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         let view = day_view_at(&config(path.clone()), None, at(26, 12, 0)).unwrap();
         assert!(view.entries.is_empty());
+        assert_eq!(view.log_file_status, LogFileStatusView::Missing);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_view_says_that_the_folder_of_the_log_file_is_missing() {
+        let directory = TempDir::new().unwrap();
+        let folder = directory.path().join("none");
+        let config = config(folder.join("timelog.txt"));
+        let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+        assert!(view.entries.is_empty());
+        assert_eq!(view.log_file_status, LogFileStatusView::FolderMissing);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn the_view_says_that_the_log_file_is_there_also_after_creating_it() {
+        let (_directory, path) = log_file();
+        let view = day_view_at(&config(path), None, at(26, 12, 0)).unwrap();
+        assert_eq!(view.log_file_status, LogFileStatusView::Exists);
+
+        let directory = TempDir::new().unwrap();
+        let new = config(directory.path().join("timelog.txt"));
+        let view = add_entry_at(&new, "arrived", at(26, 10, 0)).unwrap();
+        assert_eq!(view.log_file_status, LogFileStatusView::Exists);
+    }
+
+    /// The configuration from a settings file with `content` in `directory`.
+    fn loaded(directory: &TempDir, content: &str) -> Config {
+        let path = directory.path().join("settings.toml");
+        fs::write(&path, content).unwrap();
+        Config::load(path)
+    }
+
+    /// The names of the files in a directory.
+    fn names(directory: &TempDir) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn adding_is_refused_if_the_settings_file_does_not_tell_the_log_file() {
+        let directory = TempDir::new().unwrap();
+        for content in [
+            "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
+            "log-file = 5\n",
+        ] {
+            for existing in [Some(LOG), None] {
+                let mut config = loaded(&directory, content);
+                // Stands in for the default log file, which the app shows then
+                // and which these tests must not touch.
+                let path = directory.path().join("timelog.txt");
+                config.settings.log_file = Some(path.clone());
+                if let Some(content) = existing {
+                    fs::write(&path, content).unwrap();
+                }
+                let before = names(&directory);
+
+                let error = add_entry_at(&config, "Mail", at(26, 10, 0)).unwrap_err();
+
+                assert_eq!(error.kind, CommandErrorKind::Io);
+                let settings = config.settings_path.display().to_string();
+                assert!(error.message.contains(&settings), "{}", error.message);
+                assert!(error.message.contains("not added"), "{}", error.message);
+                assert_eq!(fs::read_to_string(&path).ok().as_deref(), existing);
+                assert_eq!(names(&directory), before);
+                // The view is still there, and says so.
+                let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+                assert!(view.adding_disabled);
+                assert!(view.settings_error.is_some());
+                if existing.is_some() {
+                    fs::remove_file(path).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_invalid_settings_file_does_not_redirect_entries() {
+        let directory = TempDir::new().unwrap();
+        let (_log_directory, path) = log_file();
+        for (content, minute) in [
+            ("hours = 30\nlog-file = 'LOG'\n", 0),
+            ("virtual-midnight = 03:00\nlog-file = 'LOG'\n", 1),
+            ("name = Max\nlog-file = 'LOG'\n", 2),
+        ] {
+            let content = content.replace("LOG", path.to_str().unwrap());
+            let config = loaded(&directory, &content);
+            // Checked first: writing anywhere else must not even be tried.
+            assert_eq!(config.log_path(), path, "{content:?}");
+
+            let view = add_entry_at(&config, "Review", at(26, 10, minute)).unwrap();
+
+            assert!(!view.adding_disabled);
+            assert!(view.settings_error.is_some());
+            assert_eq!(view.log_path, path.to_str().unwrap());
+            let line = format!("2026-11-26 10:{minute:02}: Review\n");
+            assert!(fs::read_to_string(&path).unwrap().ends_with(&line));
+        }
+    }
+
+    #[test]
+    fn an_invalid_settings_file_without_a_log_file_entry_allows_adding() {
+        let directory = TempDir::new().unwrap();
+        let mut config = loaded(&directory, "hours = 30\n# log-file = \"C:\\x\"\n");
+        assert_eq!(config.settings.log_file, None);
+        // Stands in for the default log file.
+        let path = directory.path().join("timelog.txt");
+        config.settings.log_file = Some(path.clone());
+
+        let view = add_entry_at(&config, "arrived", at(26, 10, 0)).unwrap();
+
+        assert!(!view.adding_disabled);
+        assert_eq!(view.entries.len(), 1);
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn a_utf16_log_file_is_left_as_it_is_and_said_to_be_so() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        fs::write(&path, b"\xFF\xFEa\0").unwrap();
+
+        let error = add_entry_at(&config(path.clone()), "Mail", at(26, 10, 0)).unwrap_err();
+
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        let start = format!("Nothing was added to {}: ", path.display());
+        assert!(error.message.starts_with(&start), "{}", error.message);
+        assert!(error.message.contains("UTF-16"), "{}", error.message);
+        assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0");
     }
 
     #[test]
@@ -402,6 +556,12 @@ mod tests {
         assert_eq!(sent["prevDate"], "2026-11-25");
         assert_eq!(sent["isToday"], true);
         assert_eq!(sent["settingsError"], serde_json::Value::Null);
+        assert_eq!(sent["addingDisabled"], false);
+        assert_eq!(sent["logFileStatus"], "exists");
+        assert_eq!(
+            serde_json::to_value(LogFileStatusView::FolderMissing).unwrap(),
+            "folderMissing"
+        );
         assert_eq!(sent["totals"]["workMinutes"], 45);
         assert_eq!(
             sent["entries"][0]["durationMinutes"],

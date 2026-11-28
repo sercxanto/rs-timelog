@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
-use timelog_core::Settings;
+use timelog_core::{LogFileEntry, Settings, salvage_log_file};
 
 /// How many symbolic links in a row are followed, as many as Linux does.
 const MAX_LINKS: usize = 40;
@@ -26,14 +26,29 @@ pub enum SettingsLoad {
 
 /// Reads the settings file at `path`, which is left as it is in every case.
 pub fn load(path: &Path) -> SettingsLoad {
+    load_with_log_file(path).0
+}
+
+/// Like [`load`], and says what the file tells about the log file, which is of
+/// use even if the file cannot be used otherwise.
+pub fn load_with_log_file(path: &Path) -> (SettingsLoad, LogFileEntry) {
     let invalid = |why: &dyn Display| SettingsLoad::Invalid(format!("{}: {why}", path.display()));
     match fs::read_to_string(path) {
         Ok(content) => match Settings::from_toml(&content) {
-            Ok(settings) => SettingsLoad::Loaded(settings),
-            Err(error) => invalid(&error),
+            Ok(settings) => {
+                let entry = settings
+                    .log_file
+                    .clone()
+                    .map_or(LogFileEntry::Absent, LogFileEntry::Path);
+                (SettingsLoad::Loaded(settings), entry)
+            }
+            Err(error) => (invalid(&error), salvage_log_file(&content)),
         },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => SettingsLoad::Missing,
-        Err(error) => invalid(&error),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            (SettingsLoad::Missing, LogFileEntry::Absent)
+        }
+        // Whatever the file says about the log file is not known.
+        Err(error) => (invalid(&error), LogFileEntry::Unreadable),
     }
 }
 
@@ -170,6 +185,50 @@ mod tests {
             panic!("the directory was not reported as invalid");
         };
         assert!(message.contains(path.to_str().unwrap()), "{message}");
+    }
+
+    #[test]
+    fn says_what_the_file_tells_about_the_log_file() {
+        let named = || LogFileEntry::Path(PathBuf::from("/data/log.txt"));
+        for (content, usable, entry) in [
+            (&b"log-file = \"/data/log.txt\"\n"[..], true, named()),
+            (b"hours = 5\n", true, LogFileEntry::Absent),
+            (
+                b"log-file = \"/data/log.txt\"\nhours = 30\n",
+                false,
+                named(),
+            ),
+            (b"hours = 30\n", false, LogFileEntry::Absent),
+            (b"log-file = 5\n", false, LogFileEntry::Unreadable),
+            // A file that cannot be read as text, whatever its lines say.
+            (
+                b"log-file = \"/data/log.txt\"\nname = \"Zo\xEB\"\n",
+                false,
+                LogFileEntry::Unreadable,
+            ),
+            // UTF-16 with a byte order mark.
+            (b"\xFF\xFEh\0", false, LogFileEntry::Unreadable),
+        ] {
+            let (_directory, path) = settings_file(content);
+            let shown = String::from_utf8_lossy(content);
+            let (loaded, found) = load_with_log_file(&path);
+            assert_eq!(matches!(loaded, SettingsLoad::Loaded(_)), usable, "{shown}");
+            assert_eq!(loaded, load(&path), "{shown}");
+            assert_eq!(found, entry, "{shown}");
+            assert_eq!(fs::read(&path).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn a_missing_file_has_no_log_file_entry_an_unreadable_one_may() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("settings.toml");
+        assert_eq!(
+            load_with_log_file(&path),
+            (SettingsLoad::Missing, LogFileEntry::Absent)
+        );
+        fs::create_dir(&path).unwrap();
+        assert_eq!(load_with_log_file(&path).1, LogFileEntry::Unreadable);
     }
 
     #[test]

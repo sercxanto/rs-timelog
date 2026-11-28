@@ -7,13 +7,25 @@ use timelog_core::{
     Diagnostic, DiagnosticKind, EntryKind, ParsedLog, TimedEntry, Window, format_hhmm,
     timed_entries, totals,
 };
+use timelog_file::LogFileStatus;
 
 use crate::dto::{
-    DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView, TotalsView,
+    DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView, LogFileStatusView,
+    TotalsView,
 };
 
 /// How many characters of a line a diagnostic shows.
 const DIAGNOSTIC_TEXT_LIMIT: usize = 200;
+
+/// Where a view comes from, and what is wrong there apart from lines of the log.
+pub struct Source<'a> {
+    pub log_path: &'a Path,
+    pub log_file_status: LogFileStatus,
+    /// Why the settings file cannot be used, if it cannot.
+    pub settings_error: Option<String>,
+    /// Whether new entries are refused.
+    pub adding_disabled: bool,
+}
 
 /// The view of the virtual day `date`, `today` being the current one and `vm`
 /// the virtual midnight.
@@ -24,8 +36,7 @@ pub fn build_day_view(
     date: NaiveDate,
     today: NaiveDate,
     vm: NaiveTime,
-    log_path: &Path,
-    settings_error: Option<String>,
+    source: Source,
 ) -> DayView {
     let entries = timed_entries(&log.entries, Window::day(date, vm), vm);
     let sums = totals(&entries);
@@ -34,14 +45,20 @@ pub fn build_day_view(
         prev_date: (date - Days::new(1)).to_string(),
         next_date: (date + Days::new(1)).to_string(),
         is_today: date == today,
-        log_path: log_path.display().to_string(),
+        log_path: source.log_path.display().to_string(),
+        log_file_status: match source.log_file_status {
+            LogFileStatus::Exists => LogFileStatusView::Exists,
+            LogFileStatus::Missing => LogFileStatusView::Missing,
+            LogFileStatus::FolderMissing => LogFileStatusView::FolderMissing,
+        },
         entries: entries.into_iter().map(entry_view).collect(),
         totals: TotalsView {
             work_minutes: sums.work_minutes(),
             slack_minutes: sums.slack_minutes(),
         },
         diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
-        settings_error,
+        settings_error: source.settings_error,
+        adding_disabled: source.adding_disabled,
     }
 }
 
@@ -98,6 +115,16 @@ mod tests {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
     }
 
+    /// An existing log file, with nothing wrong around it.
+    fn source() -> Source<'static> {
+        Source {
+            log_path: Path::new("/logs/timelog.txt"),
+            log_file_status: LogFileStatus::Exists,
+            settings_error: None,
+            adding_disabled: false,
+        }
+    }
+
     /// The view of `log` for `date` as seen on the 26th, with the default
     /// virtual midnight.
     fn view_of(log: &str, date: NaiveDate) -> DayView {
@@ -106,8 +133,7 @@ mod tests {
             date,
             d(2026, 11, 26),
             NaiveTime::from_hms_opt(2, 0, 0).unwrap(),
-            Path::new("/logs/timelog.txt"),
-            None,
+            source(),
         )
     }
 
@@ -188,8 +214,7 @@ mod tests {
             d(2026, 11, 25),
             d(2026, 11, 26),
             NaiveTime::MIN,
-            Path::new("/logs/timelog.txt"),
-            None,
+            source(),
         );
         assert_eq!(midnight.entries.len(), 1);
     }
@@ -219,8 +244,7 @@ mod tests {
             d(2026, 1, 1),
             d(2026, 11, 26),
             NaiveTime::MIN,
-            Path::new("/logs/timelog.txt"),
-            None,
+            source(),
         );
         let found: Vec<_> = view.diagnostics.iter().map(|d| (d.line, d.kind)).collect();
         assert_eq!(
@@ -252,16 +276,52 @@ mod tests {
         assert_eq!(view_of(&short, d(2026, 11, 26)).diagnostics[0].text, short);
     }
 
-    #[test]
-    fn passes_the_settings_error_on() {
-        let view = build_day_view(
+    /// The view of an empty log from `source`.
+    fn view_from(source: Source) -> DayView {
+        build_day_view(
             &parse_log(b""),
             d(2026, 11, 26),
             d(2026, 11, 26),
             NaiveTime::MIN,
-            Path::new("/logs/timelog.txt"),
-            Some("broken".to_string()),
-        );
+            source,
+        )
+    }
+
+    #[test]
+    fn passes_the_settings_error_on() {
+        let view = view_from(Source {
+            settings_error: Some("broken".to_string()),
+            ..source()
+        });
         assert_eq!(view.settings_error.as_deref(), Some("broken"));
+        assert!(!view.adding_disabled);
+    }
+
+    #[test]
+    fn says_whether_adding_is_disabled() {
+        let view = view_from(Source {
+            adding_disabled: true,
+            ..source()
+        });
+        assert!(view.adding_disabled);
+        assert!(!view_from(source()).adding_disabled);
+    }
+
+    #[test]
+    fn says_whether_the_log_file_is_there() {
+        for (log_file_status, shown) in [
+            (LogFileStatus::Exists, LogFileStatusView::Exists),
+            (LogFileStatus::Missing, LogFileStatusView::Missing),
+            (
+                LogFileStatus::FolderMissing,
+                LogFileStatusView::FolderMissing,
+            ),
+        ] {
+            let view = view_from(Source {
+                log_file_status,
+                ..source()
+            });
+            assert_eq!(view.log_file_status, shown);
+        }
     }
 }

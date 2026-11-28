@@ -5,6 +5,8 @@ import { useDayView } from '../useDayView'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput } from './EntryInput'
 import { EntryList } from './EntryList'
+import { LogFileNotice } from './LogFileNotice'
+import { SettingsWarning } from './SettingsWarning'
 
 /** One day of the log: its entries, the field for new ones and the totals. */
 export function MainWindow() {
@@ -78,11 +80,8 @@ export function MainWindow() {
           {editorError}
         </p>
       )}
-      {view?.settingsError && (
-        <p role="alert" className="banner banner-warning">
-          Settings file is invalid – using defaults: <code>{view.settingsError}</code>
-        </p>
-      )}
+      {view && <SettingsWarning view={view} />}
+      {view && <LogFileNotice view={view} />}
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList date={view?.date} entries={view?.entries ?? []} />
       <EntryInput onSubmit={add} />

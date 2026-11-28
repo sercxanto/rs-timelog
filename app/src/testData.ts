@@ -11,10 +11,12 @@ export function dayView(changes: Partial<DayView> = {}): DayView {
     nextDate: '2026-11-27',
     isToday: true,
     logPath: '/logs/timelog.txt',
+    logFileStatus: 'exists',
     entries: [],
     totals: { workMinutes: 0, slackMinutes: 0 },
     diagnostics: [],
     settingsError: null,
+    addingDisabled: false,
     ...changes,
   }
 }
