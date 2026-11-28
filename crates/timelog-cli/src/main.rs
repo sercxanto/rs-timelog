@@ -190,11 +190,18 @@ fn default_log_path() -> Result<PathBuf, String> {
 }
 
 fn date_arg(value: &str) -> Result<NaiveDate, &'static str> {
-    NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .ok()
-        // The years a log file can name. Near chrono's own limits, computing
-        // the windows would panic.
-        .filter(|date| (1..=9999).contains(&date.year()))
+    // chrono also reads shorter and longer numbers, and would take the year of
+    // `26-11-26` for the year 26.
+    let shaped = value.len() == 10
+        && value.bytes().enumerate().all(|(at, byte)| match at {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
+    shaped
+        .then(|| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+        .flatten()
+        // The years a log file can name, which chrono's year 0 is none of.
+        .filter(|date| date.year() >= 1)
         .ok_or("expected a date YYYY-MM-DD in the years 1 to 9999")
 }
 
