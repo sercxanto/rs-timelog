@@ -1,7 +1,14 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addEntry, getDayView, onLogChanged, onWindowFocus, openInEditor } from '../api'
+import {
+  addEntry,
+  getDayView,
+  getSuggestions,
+  onLogChanged,
+  onWindowFocus,
+  openInEditor,
+} from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
 import type { DayView } from '../bindings/DayView'
 import { dayView, deferred } from '../testData'
@@ -63,6 +70,7 @@ describe('MainWindow', () => {
   beforeEach(() => {
     vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
     vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+    vi.mocked(getSuggestions).mockResolvedValue([])
   })
 
   it('asks for today at the start', async () => {
@@ -163,7 +171,7 @@ describe('MainWindow', () => {
     )
     const message = 'The entry was not added, because of /config/settings.toml'
     vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
-    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(field.value).toBe('Mail')
@@ -202,7 +210,7 @@ describe('MainWindow', () => {
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(dayView({ logFileStatus: 'missing' }))
     vi.mocked(addEntry).mockResolvedValue(dayView())
-    await user.type(screen.getByRole('textbox', { name: 'New entry' }), 'arrived{Enter}')
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
   })
 
@@ -233,7 +241,7 @@ describe('MainWindow', () => {
         totals: { workMinutes: 145, slackMinutes: 20 },
       }),
     )
-    await user.type(screen.getByRole('textbox', { name: 'New entry' }), 'Mail{Enter}')
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
     expect(screen.getByText('Work 2:25')).toBeTruthy()
@@ -279,7 +287,7 @@ describe('MainWindow', () => {
 
   it('keeps_the_typed_text_and_the_focus_over_a_reload', async () => {
     const { user } = await setup()
-    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'half typ')
     vi.mocked(getDayView).mockResolvedValue(dayView())
     await trigger(onLogChanged)

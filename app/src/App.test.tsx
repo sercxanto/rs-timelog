@@ -8,7 +8,7 @@ import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
 
-const entryField = () => screen.queryByRole('textbox', { name: 'New entry' })
+const entryField = () => screen.queryByRole('combobox', { name: 'New entry' })
 
 describe('App', () => {
   // What the main window listens to.

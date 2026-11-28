@@ -6,7 +6,7 @@ use std::path::Path;
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
-use timelog_core::{AppendError, virtual_day};
+use timelog_core::{AppendError, ParsedLog, virtual_day};
 use timelog_file::{AppendFileError, append_entry, log_file_status, read_log};
 
 use crate::dto::{CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState};
@@ -48,15 +48,13 @@ pub fn get_day_view(
     state: State<'_, AppState>,
     date: Option<String>,
 ) -> Result<DayView, CommandError> {
-    day_view_at(&state.lock(), date.as_deref(), now())
+    day_view_at(&state, date.as_deref(), now())
 }
 
 /// Appends an entry ending now and returns the view of today.
 #[tauri::command(async)]
 pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<DayView, CommandError> {
-    let config = state.lock();
-    // Asked for only now: waiting for the lock may have taken a while.
-    add_entry_at(&config, &text, now())
+    add_entry_at(&state, &text, now)
 }
 
 /// Opens the log file in the program the system uses for it, without waiting for
@@ -99,21 +97,33 @@ fn now() -> NaiveDateTime {
 }
 
 /// The view of `date` (`YYYY-MM-DD`), or of the current virtual day without
-/// one, as seen at `now`.
-fn day_view_at(
-    config: &Config,
+/// one, as seen at `now`. What is read is kept for the suggestions.
+pub(crate) fn day_view_at(
+    state: &AppState,
     date: Option<&str>,
     now: NaiveDateTime,
 ) -> Result<DayView, CommandError> {
+    let config = state.lock();
     let today = virtual_day(now, config.settings.virtual_midnight);
     let date = date.map_or(Ok(today), parse_date)?;
-    read_view(config, &config.log_path(), date, today)
+    let path = config.log_path();
+    let (view, log) = read_view(&config, &path, date, today)?;
+    state.store_log(path, log);
+    Ok(view)
 }
 
-/// Appends an entry ending `now` to the log file and returns the view of the
-/// day it belongs to. Nothing is written if the settings leave open which file
-/// that is.
-fn add_entry_at(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayView, CommandError> {
+/// Appends an entry ending at the time `now` gives to the log file and returns
+/// the view of the day it belongs to. What is read then is kept for the
+/// suggestions. Nothing is written if the settings leave open which file that
+/// is.
+pub(crate) fn add_entry_at(
+    state: &AppState,
+    text: &str,
+    now: impl FnOnce() -> NaiveDateTime,
+) -> Result<DayView, CommandError> {
+    let config = state.lock();
+    // Asked for only now: waiting for the lock may have taken a while.
+    let now = now();
     if config.log_file_unknown {
         return Err(CommandError::io(format!(
             "The entry was not added, because the settings file {} does not tell which log \
@@ -125,22 +135,24 @@ fn add_entry_at(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayVi
     let vm = config.settings.virtual_midnight;
     append_entry(&path, now, text, vm).map_err(|error| append_error(&path, error))?;
     let today = virtual_day(now, vm);
-    read_view(config, &path, today, today)
+    let (view, log) = read_view(&config, &path, today, today)?;
+    state.store_log(path, log);
+    Ok(view)
 }
 
-/// Reads the log file at `path` and builds the view of `date`.
+/// Reads the log file at `path` and builds the view of `date`. Returns what was
+/// read along with it.
 fn read_view(
     config: &Config,
     path: &Path,
     date: NaiveDate,
     today: NaiveDate,
-) -> Result<DayView, CommandError> {
-    let unreadable =
-        |error: io::Error| CommandError::io(format!("Could not read {}: {error}", path.display()));
+) -> Result<(DayView, ParsedLog), CommandError> {
+    let unreadable = |error| read_error(path, &error);
     let log = read_log(path).map_err(unreadable)?;
     // After reading: a file that cannot be read is an error, whatever its status.
     let status = log_file_status(path).map_err(unreadable)?;
-    Ok(build_day_view(
+    let view = build_day_view(
         &log,
         date,
         today,
@@ -151,7 +163,13 @@ fn read_view(
             settings_error: config.settings_error.clone(),
             adding_disabled: config.log_file_unknown,
         },
-    ))
+    );
+    Ok((view, log))
+}
+
+/// The failure to read the log file at `path`.
+pub(crate) fn read_error(path: &Path, error: &io::Error) -> CommandError {
+    CommandError::io(format!("Could not read {}: {error}", path.display()))
 }
 
 /// Reads a date `YYYY-MM-DD`.
@@ -222,6 +240,20 @@ mod tests {
         }
     }
 
+    /// The view [`day_view_at`] gives with the settings `config`.
+    fn view_of(
+        config: &Config,
+        date: Option<&str>,
+        now: NaiveDateTime,
+    ) -> Result<DayView, CommandError> {
+        day_view_at(&AppState::new(config.clone()), date, now)
+    }
+
+    /// What [`add_entry_at`] gives with the settings `config`, at `now`.
+    fn add_to(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayView, CommandError> {
+        add_entry_at(&AppState::new(config.clone()), text, || now)
+    }
+
     /// A temporary directory with a log file containing [`LOG`].
     fn log_file() -> (TempDir, PathBuf) {
         let directory = TempDir::new().unwrap();
@@ -234,12 +266,12 @@ mod tests {
     fn without_a_date_the_current_virtual_day_is_shown() {
         let (_directory, path) = log_file();
         // Before the virtual midnight it is still the 26th.
-        let view = day_view_at(&config(path.clone()), None, at(27, 1, 59)).unwrap();
+        let view = view_of(&config(path.clone()), None, at(27, 1, 59)).unwrap();
         assert_eq!(view.date, "2026-11-26");
         assert!(view.is_today);
         assert_eq!(view.entries.len(), 2);
         assert_eq!(view.log_path, path.to_str().unwrap());
-        let view = day_view_at(&config(path), None, at(27, 2, 0)).unwrap();
+        let view = view_of(&config(path), None, at(27, 2, 0)).unwrap();
         assert_eq!(view.date, "2026-11-27");
         assert!(view.entries.is_empty());
     }
@@ -249,7 +281,7 @@ mod tests {
         let (_directory, path) = log_file();
         let mut config = config(path);
         config.settings.virtual_midnight = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
-        let view = day_view_at(&config, None, at(27, 8, 59)).unwrap();
+        let view = view_of(&config, None, at(27, 8, 59)).unwrap();
         assert_eq!(view.date, "2026-11-26");
         // 08:30 now belongs to the 25th.
         assert_eq!(view.entries.len(), 1);
@@ -258,7 +290,7 @@ mod tests {
     #[test]
     fn shows_the_day_asked_for() {
         let (_directory, path) = log_file();
-        let view = day_view_at(&config(path), Some("2026-11-26"), at(28, 12, 0)).unwrap();
+        let view = view_of(&config(path), Some("2026-11-26"), at(28, 12, 0)).unwrap();
         assert_eq!(view.date, "2026-11-26");
         assert!(!view.is_today);
         assert_eq!(view.entries.len(), 2);
@@ -269,7 +301,7 @@ mod tests {
         let (_directory, path) = log_file();
         let mut config = config(path);
         config.settings_error = Some("broken".to_string());
-        let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+        let view = view_of(&config, None, at(26, 12, 0)).unwrap();
         assert_eq!(view.settings_error.as_deref(), Some("broken"));
     }
 
@@ -285,13 +317,13 @@ mod tests {
             // The last day chrono knows, which has no next one.
             "+262142-12-31",
         ] {
-            let error = day_view_at(&config, Some(date), at(26, 12, 0)).unwrap_err();
+            let error = view_of(&config, Some(date), at(26, 12, 0)).unwrap_err();
             assert_eq!(error.kind, CommandErrorKind::Io, "{date:?}");
             assert_eq!(error.message, format!("not a date: {date:?}"));
         }
         // The neighbours of the extreme days can still be computed.
         for date in ["0001-01-01", "9999-12-31"] {
-            assert!(day_view_at(&config, Some(date), at(26, 12, 0)).is_ok());
+            assert!(view_of(&config, Some(date), at(26, 12, 0)).is_ok());
         }
     }
 
@@ -299,7 +331,7 @@ mod tests {
     fn a_missing_log_file_shows_an_empty_day() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("timelog.txt");
-        let view = day_view_at(&config(path.clone()), None, at(26, 12, 0)).unwrap();
+        let view = view_of(&config(path.clone()), None, at(26, 12, 0)).unwrap();
         assert!(view.entries.is_empty());
         assert_eq!(view.log_file_status, LogFileStatusView::Missing);
         assert!(!path.exists());
@@ -310,7 +342,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let folder = directory.path().join("none");
         let config = config(folder.join("timelog.txt"));
-        let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+        let view = view_of(&config, None, at(26, 12, 0)).unwrap();
         assert!(view.entries.is_empty());
         assert_eq!(view.log_file_status, LogFileStatusView::FolderMissing);
         assert!(!folder.exists());
@@ -319,12 +351,12 @@ mod tests {
     #[test]
     fn the_view_says_that_the_log_file_is_there_also_after_creating_it() {
         let (_directory, path) = log_file();
-        let view = day_view_at(&config(path), None, at(26, 12, 0)).unwrap();
+        let view = view_of(&config(path), None, at(26, 12, 0)).unwrap();
         assert_eq!(view.log_file_status, LogFileStatusView::Exists);
 
         let directory = TempDir::new().unwrap();
         let new = config(directory.path().join("timelog.txt"));
-        let view = add_entry_at(&new, "arrived", at(26, 10, 0)).unwrap();
+        let view = add_to(&new, "arrived", at(26, 10, 0)).unwrap();
         assert_eq!(view.log_file_status, LogFileStatusView::Exists);
     }
 
@@ -363,7 +395,7 @@ mod tests {
                 }
                 let before = names(&directory);
 
-                let error = add_entry_at(&config, "Mail", at(26, 10, 0)).unwrap_err();
+                let error = add_to(&config, "Mail", at(26, 10, 0)).unwrap_err();
 
                 assert_eq!(error.kind, CommandErrorKind::Io);
                 let settings = config.settings_path.display().to_string();
@@ -372,7 +404,7 @@ mod tests {
                 assert_eq!(fs::read_to_string(&path).ok().as_deref(), existing);
                 assert_eq!(names(&directory), before);
                 // The view is still there, and says so.
-                let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+                let view = view_of(&config, None, at(26, 12, 0)).unwrap();
                 assert!(view.adding_disabled);
                 assert!(view.settings_error.is_some());
                 if existing.is_some() {
@@ -396,7 +428,7 @@ mod tests {
             // Checked first: writing anywhere else must not even be tried.
             assert_eq!(config.log_path(), path, "{content:?}");
 
-            let view = add_entry_at(&config, "Review", at(26, 10, minute)).unwrap();
+            let view = add_to(&config, "Review", at(26, 10, minute)).unwrap();
 
             assert!(!view.adding_disabled);
             assert!(view.settings_error.is_some());
@@ -415,7 +447,7 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         config.settings.log_file = Some(path.clone());
 
-        let view = add_entry_at(&config, "arrived", at(26, 10, 0)).unwrap();
+        let view = add_to(&config, "arrived", at(26, 10, 0)).unwrap();
 
         assert!(!view.adding_disabled);
         assert_eq!(view.entries.len(), 1);
@@ -428,7 +460,7 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         fs::write(&path, b"\xFF\xFEa\0").unwrap();
 
-        let error = add_entry_at(&config(path.clone()), "Mail", at(26, 10, 0)).unwrap_err();
+        let error = add_to(&config(path.clone()), "Mail", at(26, 10, 0)).unwrap_err();
 
         assert_eq!(error.kind, CommandErrorKind::Io);
         let start = format!("Nothing was added to {}: ", path.display());
@@ -442,7 +474,7 @@ mod tests {
         // A directory cannot be read as a file.
         let directory = TempDir::new().unwrap();
         let path = directory.path().to_path_buf();
-        let error = day_view_at(&config(path.clone()), None, at(26, 12, 0)).unwrap_err();
+        let error = view_of(&config(path.clone()), None, at(26, 12, 0)).unwrap_err();
         assert_eq!(error.kind, CommandErrorKind::Io);
         let start = format!("Could not read {}: ", path.display());
         assert!(error.message.starts_with(&start), "{}", error.message);
@@ -451,7 +483,7 @@ mod tests {
     #[test]
     fn an_entry_is_appended_and_the_view_of_today_returned() {
         let (_directory, path) = log_file();
-        let view = add_entry_at(&config(path.clone()), "  Review ", at(26, 10, 0)).unwrap();
+        let view = add_to(&config(path.clone()), "  Review ", at(26, 10, 0)).unwrap();
         // The file has LF line endings, which the new line follows on any system.
         assert_eq!(
             fs::read_to_string(path).unwrap(),
@@ -467,7 +499,7 @@ mod tests {
     #[test]
     fn today_is_the_virtual_day_of_the_new_entry() {
         let (_directory, path) = log_file();
-        let view = add_entry_at(&config(path), "late", at(27, 1, 0)).unwrap();
+        let view = add_to(&config(path), "late", at(27, 1, 0)).unwrap();
         assert_eq!(view.date, "2026-11-26");
         assert_eq!(view.entries.last().unwrap().time, "01:00");
     }
@@ -479,7 +511,7 @@ mod tests {
             ("   ", CommandErrorKind::EmptyText),
             ("a\nb", CommandErrorKind::ContainsLineBreak),
         ] {
-            let error = add_entry_at(&config(path.clone()), text, at(26, 10, 0)).unwrap_err();
+            let error = add_to(&config(path.clone()), text, at(26, 10, 0)).unwrap_err();
             assert_eq!(error.kind, kind, "{text:?}");
             assert!(!error.message.is_empty());
             assert_eq!(fs::read_to_string(&path).unwrap(), LOG);
@@ -491,11 +523,24 @@ mod tests {
         // The directory of a log file is not created.
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("none/timelog.txt");
-        let error = add_entry_at(&config(path.clone()), "a", at(26, 10, 0)).unwrap_err();
+        let error = add_to(&config(path.clone()), "a", at(26, 10, 0)).unwrap_err();
         assert_eq!(error.kind, CommandErrorKind::Io);
         let start = format!("Could not save the entry to {}: ", path.display());
         assert!(error.message.starts_with(&start), "{}", error.message);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn adding_an_entry_refreshes_the_cache() {
+        let (_directory, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+        add_entry_at(&state, "Review", || at(26, 10, 0)).unwrap();
+        // Read again, the file would give no candidates at all.
+        fs::remove_file(&path).unwrap();
+        let candidates = state
+            .with_log(&path, |cache| cache.completion.candidates().to_vec())
+            .unwrap();
+        assert_eq!(candidates, ["Review", "Mail", "arrived"]);
     }
 
     #[test]
@@ -554,7 +599,7 @@ mod tests {
     fn views_and_errors_are_sent_as_the_user_interface_expects_them() {
         let (_directory, path) = log_file();
         let config = config(path);
-        let view = day_view_at(&config, None, at(26, 12, 0)).unwrap();
+        let view = view_of(&config, None, at(26, 12, 0)).unwrap();
         let sent = serde_json::to_value(view).unwrap();
         assert_eq!(sent["prevDate"], "2026-11-25");
         assert_eq!(sent["isToday"], true);
@@ -571,7 +616,7 @@ mod tests {
             serde_json::Value::Null
         );
         assert_eq!(sent["entries"][1]["kind"], "work");
-        let error = add_entry_at(&config, "", at(26, 12, 0)).unwrap_err();
+        let error = add_to(&config, "", at(26, 12, 0)).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap()["kind"], "emptyText");
     }
 }

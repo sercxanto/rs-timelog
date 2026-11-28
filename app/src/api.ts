@@ -5,7 +5,9 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { DayView } from './bindings/DayView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
+import type { HistoryStepView } from './bindings/HistoryStepView'
 import type { StartupState } from './bindings/StartupState'
+import type { SuggestionView } from './bindings/SuggestionView'
 
 /** Whether the first start is still to be completed, and what to show then. */
 export function getStartupState(): Promise<StartupState> {
@@ -25,6 +27,23 @@ export function getDayView(date?: string): Promise<DayView> {
 /** Appends an entry ending now to the log file and returns the view of today. */
 export function addEntry(text: string): Promise<DayView> {
   return invoke('add_entry', { text })
+}
+
+/** The earlier entries that fit `text`, the most recent first. */
+export function getSuggestions(text: string): Promise<SuggestionView[]> {
+  return invoke('get_suggestions', { text })
+}
+
+/**
+ * Moves `delta` steps from `position` through the earlier entries starting with
+ * `typed`. Position 0 is `typed` itself.
+ */
+export function browseHistory(
+  typed: string,
+  position: number,
+  delta: number,
+): Promise<HistoryStepView> {
+  return invoke('browse_history', { typed, position, delta })
 }
 
 /** Opens the log file in the program the system uses for it. */

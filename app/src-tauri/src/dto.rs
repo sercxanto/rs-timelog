@@ -198,3 +198,26 @@ pub enum CommandErrorKind {
     /// entry text.
     Io,
 }
+
+/// One entry of the list of suggestions for what is typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SuggestionView {
+    /// What the field contains after choosing it: a time correction that was
+    /// typed, followed by the earlier entry.
+    pub text: String,
+    /// The earlier entry, as the list shows it.
+    pub label: String,
+}
+
+/// Where paging through the earlier entries has got to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistoryStepView {
+    /// The new position, 0 being the text as it was typed.
+    pub position: u32,
+    /// What the field shows now, `None` to restore the typed text.
+    pub text: Option<String>,
+}

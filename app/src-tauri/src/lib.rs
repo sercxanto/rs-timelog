@@ -4,6 +4,8 @@ pub mod commands;
 pub mod dto;
 pub mod first_start;
 pub mod gtimelog_env;
+pub mod input;
+pub mod log_cache;
 pub mod settings_store;
 pub mod state;
 pub mod view;
@@ -35,7 +37,9 @@ pub fn run() {
             commands::complete_first_start,
             commands::get_day_view,
             commands::add_entry,
-            commands::open_in_editor
+            commands::open_in_editor,
+            input::get_suggestions,
+            input::browse_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running rs-timelog");
