@@ -39,7 +39,7 @@ enum Command {
     Append {
         #[command(flatten)]
         log: LogArgs,
-        /// End of the activity [default: now, in local time]
+        /// Current time, from which a time correction at the start of the text counts [default: now, in local time]
         #[arg(long, value_name = "YYYY-MM-DD HH:MM", value_parser = timestamp_arg)]
         at: Option<NaiveDateTime>,
         /// Text of the entry

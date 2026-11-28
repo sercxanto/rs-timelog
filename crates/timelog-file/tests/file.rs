@@ -1,7 +1,7 @@
 //! The file access of rs-timelog against real files in temporary directories.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
@@ -190,6 +190,22 @@ fn append_passes_virtual_midnight_on() {
         fs::read(&path).unwrap(),
         b"2026-11-25 23:00: a\n\n2026-11-26 01:30: b\n"
     );
+}
+
+#[test]
+fn correction_uses_fresh_file_content() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("t.txt");
+    fs::write(&path, b"2026-11-26 09:15: Mail\n").unwrap();
+    // Another program appends after the file was last read by us.
+    let mut outside = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    outside.write_all(b"2026-11-26 09:40: outside\n").unwrap();
+    drop(outside);
+
+    append(&path, dt(26, 10, 0), "+10 x").unwrap();
+
+    let contents = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+    assert_eq!(contents.lines().last(), Some("2026-11-26 09:50: x"));
 }
 
 #[test]

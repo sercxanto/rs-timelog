@@ -1,6 +1,7 @@
 //! Domain logic of rs-timelog, independent of any user interface.
 
 pub mod append;
+pub mod correction;
 pub mod entry;
 pub mod gtimelog_import;
 pub mod parse;
@@ -10,6 +11,7 @@ pub mod time;
 pub mod timeline;
 
 pub use append::{AppendError, append_text, platform_line_ending};
+pub use correction::{Corrected, apply_correction, split_correction_prefix};
 pub use entry::{Entry, EntryKind, SplitEntry, classify, split_entry};
 pub use gtimelog_import::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings, parse_gtimelogrc};
 pub use parse::{Diagnostic, DiagnosticKind, LineEnding, ParsedLog, parse_log};
