@@ -1,11 +1,15 @@
 version: 2
 updates:
   # Each ecosystem gets one pull request a week for minor and patch updates.
-  # Major updates come one by one.
+  # Major updates come one by one. A new version is proposed once it has been
+  # out for a week, which leaves time to notice a broken or tampered release.
+  # Updates that fix a vulnerability do not wait.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       cargo-minor-and-patch:
         patterns: ['*']
@@ -15,6 +19,13 @@ updates:
     directory: /app
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet, so `npm ci` fails.
+      # Remove this once it does.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
     groups:
       npm-minor-and-patch:
         patterns: ['*']
@@ -24,6 +35,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions-minor-and-patch:
         patterns: ['*']
