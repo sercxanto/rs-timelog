@@ -55,14 +55,16 @@ jobs:
         run: |
           npm ci
           npm run build
+      # Takes no --locked: it only reads the sources.
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # --locked, here and below, fails rather than changing Cargo.lock.
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # The tests write the bindings. Starting without them also reveals files
       # of types that no longer exist.
       - name: Remove the generated bindings
         if: runner.os == 'Linux'
         run: rm -r app/src/bindings
-      - run: cargo test --workspace
+      - run: cargo test --locked --workspace
       - name: Check that the committed bindings are current
         if: runner.os == 'Linux'
         # Unlike `git diff`, `git status` also lists files that are not tracked.
@@ -102,7 +104,7 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p timelog-cli
+      - run: cargo build --locked -p timelog-cli
       # Downloads gtimelog from PyPI and compares with it.
       - run: tests/compat/run.sh target/debug/rs-timelog-cli
 
@@ -142,23 +144,24 @@ jobs:
       - name: Read the version
         # jq on Windows ends its lines with CRLF.
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
             jq -er '.packages[] | select(.name == "rs-timelog") | .version' |
             tr -d '\r')
           test -n "$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      # What follows the second `--` goes to cargo.
       - name: Build the Linux packages
         if: runner.os == 'Linux'
         working-directory: app
-        run: npm run tauri build -- --bundles deb,appimage
+        run: npm run tauri build -- --bundles deb,appimage -- --locked
       - name: Build the Windows installer
         if: runner.os == 'Windows'
         working-directory: app
-        run: npm run tauri build -- --bundles nsis
+        run: npm run tauri build -- --bundles nsis -- --locked
       - name: Build the macOS packages
         if: runner.os == 'macOS'
         working-directory: app
-        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg -- --locked
       # Naming every file makes the job fail if one of them is not as expected.
       - name: Collect the files
         run: |
@@ -190,6 +193,45 @@ jobs:
           name: rs-timelog-${{ matrix.os }}
           path: dist/
           if-no-files-found: error
+      # An artifact of its own: the command line tool is not part of releases.
+      - name: Build the command line tool
+        run: |
+          mkdir dist-cli
+          name="rs-timelog-cli_${VERSION}"
+          case "$RUNNER_OS" in
+            Linux)
+              cargo build --release --locked -p timelog-cli
+              # The archive keeps the executable bit, which an artifact loses.
+              tar -czf "dist-cli/${name}_linux_x86_64.tar.gz" -C target/release rs-timelog-cli
+              ;;
+            Windows)
+              # Nothing installs the Visual C++ runtime for it, so it is linked
+              # in. --target keeps the flag away from what runs during the build.
+              RUSTFLAGS="-C target-feature=+crt-static" \
+                cargo build --release --locked -p timelog-cli --target x86_64-pc-windows-msvc
+              cp target/x86_64-pc-windows-msvc/release/rs-timelog-cli.exe "dist-cli/${name}_x64.exe"
+              ;;
+            macOS)
+              for target in aarch64-apple-darwin x86_64-apple-darwin; do
+                cargo build --release --locked -p timelog-cli --target "$target"
+              done
+              mkdir universal
+              lipo -create -output universal/rs-timelog-cli \
+                target/aarch64-apple-darwin/release/rs-timelog-cli \
+                target/x86_64-apple-darwin/release/rs-timelog-cli
+              tar -czf "dist-cli/${name}_macos_universal.tar.gz" -C universal rs-timelog-cli
+              ;;
+            *)
+              echo "::error::No command line tool known for $RUNNER_OS."
+              exit 1
+              ;;
+          esac
+          ls -l dist-cli
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rs-timelog-cli-${{ matrix.os }}
+          path: dist-cli/
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -203,7 +245,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check the tag against the version
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
             jq -er '.packages[] | select(.name == "rs-timelog") | .version')
           test -n "$version"
           if [ "$TAG" != "v$version" ]; then
@@ -211,9 +253,11 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The artifacts of the app only, one for each system of the bundle job,
+      # not those of the command line tool (rs-timelog-cli-*).
       - uses: actions/download-artifact@v8
         with:
-          pattern: rs-timelog-*
+          pattern: rs-timelog-{ubuntu,windows,macos}-*
           path: dist
           merge-multiple: true
       - name: Create the release
