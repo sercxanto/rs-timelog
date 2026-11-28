@@ -14,6 +14,9 @@ They are written in German.
 - [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md). Each stage gets its
   own plan.
 
+[Open points](docs/open-points.md) lists what reviews have left open. Check it when planning a
+stage, and delete entries that are done.
+
 ## Ground rules
 
 - **When in doubt, behave like gtimelog 0.12.** Deviate only where the design says so.

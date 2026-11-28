@@ -19,8 +19,8 @@ incompatible format (`+project @task`).
 
 ## Status
 
-rs-timelog is at stage 1 of 4 and does much less than gtimelog. There is no release yet, and it
-has not been run on Windows or macOS yet.
+rs-timelog is at stage 1 of 4 and does much less than gtimelog. There is no release yet. On macOS
+it has only had a short trial, and it has not been run on Windows yet.
 
 What works:
 

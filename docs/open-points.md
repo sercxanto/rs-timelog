@@ -1,0 +1,133 @@
+# Open points after stage 1
+
+What the reviews of stage 1 left open, as of commit `239716b` (2026-11-28). Findings that have
+been fixed since are left out. Check this list when planning a stage, and delete entries that are
+done. "Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+
+## Stage 1 is merged but not finished
+
+By design section 12 a stage ends with installable test builds from the CI for all three systems.
+
+1. All CI jobs are green.
+2. The owner tests the builds and compares the totals of the real log file with gtimelog (success
+   criterion 2 in design section 2).
+3. A trial tag `v0.1.0` creates a release. It needs its own approval.
+
+The workflow file has not been checked by any validator: the permission system of the coding agent
+refused to run one.
+
+## Not verified yet
+
+| What | How to find out |
+| --- | --- |
+| Windows: `sync_all` on a handle opened for appending only. If it fails, every append reports an error after writing, which invites duplicates. Do not hand out Windows builds before this is proven. | Rust tests of `timelog-file` in CI |
+| macOS: dropping text on the input field. On the owner's Mac (2026-11-28) the app was built and ran, picked up changes made in an editor, refused pasted text of two lines, its file dialog worked, the totals of a sample log were right and the Rust tests passed. | a Mac |
+| macOS: DMG creation, ad-hoc signature, the Gatekeeper steps in the README | CI and a Mac |
+| Windows: dropping text on the input field probably does nothing, because Tauri's `dragDropEnabled` is on by default | Windows |
+| Windows and macOS: the README steps for `rs-timelog-cli` | those systems |
+| CI: action versions, artifact up- and download, `lipo`, static C runtime of the Windows CLI | first CI run |
+| Ubuntu: pinning the app of the `.deb` to the dock | a real desktop |
+| Linux with Wayland and NVIDIA: WebKitGTK may show a blank window (`WEBKIT_DISABLE_DMABUF_RENDERER`) | only if it happens |
+
+## Decisions for the owner
+
+- The runner `ubuntu-22.04` is announced to be removed on 2027-04-17. It determines the oldest
+  distribution the Linux packages run on, so a successor has to be chosen before then.
+- The `.deb` names `github` as maintainer, because `bundle.publisher` is not set.
+
+## Stage 2: input
+
+Already part of stage 2 by design section 12: auto-completion, time corrections, the full footer,
+a single instance, focus behaviour and end-to-end tests. In addition:
+
+- Enter that confirms an input method composition may submit the entry on WebKit.
+- After clicking a header button and returning to the window, the cursor is not back in the field.
+- A window showing today does not switch to the new day on its own (README, known limitations).
+- Pasting text that starts or ends with a line break next to existing text joins the words.
+- `MainWindow.tsx`: rejected `listen` calls are not caught; a change between the first load and the
+  registration of the listener is missed; the wiring is untested.
+- Appending succeeds but reading afterwards fails: the text stays, and trying again duplicates the
+  line. After a failed write or sync part of the entry may be in the file; the app only says to
+  check.
+- `EntryInput` removes the entered text by comparing the start of the field, so it cannot tell text
+  typed on from text replaced during the submit.
+- If the first reading of the day fails, an error about the settings file is not shown.
+- Invalid settings with a syntax error: a `log-file` key inside an inline table spread over several
+  lines is taken for the top-level one, and entries go to that file.
+
+## Before the first release
+
+- AppImage: the editor and `gsettings` inherit the AppImage's library settings
+  (`LD_LIBRARY_PATH`, `GIO_MODULE_DIR`, `XDG_DATA_DIRS`). The editor may not start, and the import
+  may silently skip GSettings. Rated a release blocker candidate.
+- CI: `gh release create` without `--verify-tag`; no `concurrency` or `timeout-minutes`; builds for
+  a tag use a restored cache; actions are pinned to tags, not to commits.
+
+## Stage 4: tray, settings, translations
+
+- macOS: closing the window quits the app. Design section 9 wants it to stay in the Dock.
+- Unknown keys in `settings.toml`, including gtimelog's spellings (`virtual_midnight`,
+  `gtk-completion`), are ignored without a message. So is a misspelled `log-file` or one below a
+  `[section]` header: the default log is used.
+- Error messages about settings are technical (e.g. for `hours = "7"`). A double-quoted Windows
+  path whose backslashes happen to be valid escapes names a garbled path.
+- Invalid settings: some broken files are refused although their log file could be told; nested
+  keys are treated differently in valid and invalid files; the banner says "using defaults" even
+  if the log file was taken from the file.
+- A relative `log-file` is resolved against the working directory.
+- `to_toml` can write values that `from_toml` rejects, if code sets them. A path that is not Unicode
+  would be saved lossily.
+- The settings file gets mode 0600. A settings file that is a dangling symbolic link counts as none.
+
+## Small points, for when the code is touched
+
+### First start and file handling
+
+- "Choose other file…" accepts any file, so the first entry may be appended to the wrong one.
+  Suggested: filter for `*.txt`, and confirm a non-empty file without entries.
+- The file dialog is not modal on Linux: the form stays usable while it is open.
+- The window stays blank while the first start reads GSettings (up to 5 s). A hanging `gsettings`
+  is never killed. On Windows a console window may flash.
+- A settings file appearing while the dialog is open needs a restart. Between the check and the
+  write there is a small race (`persist_noclobber` would close it).
+- `~otheruser` in `GTIMELOG_HOME` is not expanded, unlike in gtimelog.
+- The parent folder of a new log file is not synced to disk.
+- UTF-16 is recognised by its byte order mark only, and only when appending.
+
+### File watching and editor
+
+- No logger is set up, so `log::warn!` output is invisible.
+- A symbolic link to a file in another folder is not watched, and a folder that comes back is not
+  watched again (both in the README).
+- File names are compared case-sensitively, also on macOS and Windows.
+- A failing `xdg-open` is silent. A folder at the log path is handed to the opener.
+
+### Core and command line tool
+
+- `parse_timestamp` accepts ASCII digits only; Python's `int()` also takes `1_0` and other digits.
+- U+001C to U+001F between tags count as whitespace for gtimelog, not for rs-timelog.
+- A file with lone CR line endings loses the blank line before a new day (cosmetic).
+- Untested: indented lines in `parse.rs`. `timed_entries` assumes sorted input without a
+  `debug_assert`.
+- `time.rs`: the "double sign" case and the second multi-byte case do not test what they say, and a
+  comment is wrong; `python_int` checks sign and digits twice. `parse.rs` takes the length of a
+  terminator from its text. `platform_line_ending` has a tautological test.
+- The `gtimelogrc` reader differs from Python's on unusual files (`_` versus `-`, continuation
+  lines).
+- `rs-timelog-cli` panics when its output pipe is closed, and the help text repeats the default
+  virtual midnight by hand.
+
+### Tests and repository
+
+- Compatibility test: it only asks for days gtimelog knows; the checksum of the download comes from
+  PyPI at run time and is not pinned; a network failure ends in a traceback without a retry;
+  `run.sh` looks a bare program name up in `PATH`.
+- CONTRIBUTING gives no way to run the app outside the dev container without using one's own
+  files.
+- A test of unsaveable settings returns early, and so passes, when run as root.
+- `DiagnosticsBanner` counts lines in the interface, which should only display.
+- No separate content security policy for development (`devCsp`).
+- `tempfile` is declared in three crates instead of the workspace.
+- Dependabot opens separate pull requests for the Tauri crates and npm packages, which have to be
+  updated together (see CONTRIBUTING).
+- The comments in `.devcontainer/` are German.
