@@ -1,32 +1,30 @@
 # Open points after stage 1
 
-What the reviews of stage 1 left open, as of commit `239716b` (2026-11-28). Findings that have
-been fixed since are left out. Check this list when planning a stage, and delete entries that are
-done. "Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+What the reviews of stage 1 left open, as of 2026-11-28. Findings that have been fixed since are
+left out. Check this list when planning a stage, and delete entries that are done. "Design" means
+the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
 
 ## Stage 1 is merged but not finished
 
 By design section 12 a stage ends with installable test builds from the CI for all three systems.
+The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942458) (commit
+`dca8e0f`) built them, with all its jobs green. Still open:
 
-1. All CI jobs are green.
-2. The owner tests the builds and compares the totals of the real log file with gtimelog (success
+1. The owner tests the builds and compares the totals of the real log file with gtimelog (success
    criterion 2 in design section 2).
-3. A trial tag `v0.1.0` creates a release. It needs its own approval.
-
-The workflow file has not been checked by any validator: the permission system of the coding agent
-refused to run one.
+2. A trial tag `v0.1.0` creates a release. It needs its own approval.
 
 ## Not verified yet
 
 | What | How to find out |
 | --- | --- |
-| Windows: `sync_all` on a handle opened for appending only. If it fails, every append reports an error after writing, which invites duplicates. Do not hand out Windows builds before this is proven. | Rust tests of `timelog-file` in CI |
 | macOS: dropping text on the input field. On the owner's Mac (2026-11-28) the app was built and ran, picked up changes made in an editor, refused pasted text of two lines, its file dialog worked, the totals of a sample log were right and the Rust tests passed. | a Mac |
-| macOS: DMG creation, ad-hoc signature, the Gatekeeper steps in the README | CI and a Mac |
+| macOS: starting the app from the DMG or the zip of the CI, its ad-hoc signature, the Gatekeeper steps in the README | a Mac |
+| Windows: the installer, the portable app and `rs-timelog-cli` start (only the tests have run there) | Windows |
 | Windows: dropping text on the input field probably does nothing, because Tauri's `dragDropEnabled` is on by default | Windows |
 | Windows and macOS: the README steps for `rs-timelog-cli` | those systems |
-| CI: action versions, artifact up- and download, `lipo`, static C runtime of the Windows CLI | first CI run |
-| Ubuntu: pinning the app of the `.deb` to the dock | a real desktop |
+| CI: the release job, which downloads the artifacts and publishes them, only runs for a tag | the trial tag |
+| Ubuntu: the packages of the CI start, and the app of the `.deb` can be pinned to the dock | a real desktop |
 | Linux with Wayland and NVIDIA: WebKitGTK may show a blank window (`WEBKIT_DISABLE_DMABUF_RENDERER`) | only if it happens |
 
 ## Decisions for the owner
@@ -34,6 +32,16 @@ refused to run one.
 - The runner `ubuntu-22.04` is announced to be removed on 2027-04-17. It determines the oldest
   distribution the Linux packages run on, so a successor has to be chosen before then.
 - The `.deb` names `github` as maintainer, because `bundle.publisher` is not set.
+- CodeQL code scanning is not enabled. It is free for public repositories, but someone has to look
+  at its findings.
+
+## Known vulnerability
+
+[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g), medium:
+`glib::VariantStrIter` is unsound in `glib` before 0.20. The Linux build gets `glib` 0.18 through
+Tauri's GTK 3 libraries, which require that version; the Windows and macOS builds do not contain
+it. rs-timelog does not use `glib` itself. Whether Tauri calls the affected iterator has not been
+checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Stage 2: input
 
@@ -130,4 +138,6 @@ a single instance, focus behaviour and end-to-end tests. In addition:
 - `tempfile` is declared in three crates instead of the workspace.
 - Dependabot opens separate pull requests for the Tauri crates and npm packages, which have to be
   updated together (see CONTRIBUTING).
+- Dependabot skips major updates of TypeScript. Remove that entry from `dependabot.yml` once
+  `typescript-eslint` supports TypeScript 7.
 - The comments in `.devcontainer/` are German.
