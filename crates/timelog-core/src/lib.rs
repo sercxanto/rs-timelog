@@ -1,5 +1,6 @@
 //! Domain logic of rs-timelog, independent of any user interface.
 
+pub mod activity_view;
 pub mod append;
 pub mod completion;
 pub mod correction;
@@ -12,10 +13,13 @@ pub mod settings;
 pub mod time;
 pub mod timeline;
 
+pub use activity_view::{
+    ActivityGroup, ActivityRows, ActivityView, activity_view, category_groups, group_titles,
+};
 pub use append::{AppendError, append_text, platform_line_ending};
 pub use completion::{COMPLETION_LIMIT, Completion, HistoryStep, Suggestion};
 pub use correction::{Corrected, apply_correction, split_correction_prefix};
-pub use entry::{Entry, EntryKind, SplitEntry, classify, split_entry};
+pub use entry::{Entry, EntryKind, SplitEntry, classify, split_category, split_entry};
 pub use footer::{AtOffice, Footer, FooterSettings, TimeLeft, footer};
 pub use gtimelog_import::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings, parse_gtimelogrc};
 pub use parse::{Diagnostic, DiagnosticKind, LineEnding, ParsedLog, parse_log};
