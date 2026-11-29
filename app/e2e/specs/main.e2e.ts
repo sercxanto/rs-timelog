@@ -41,6 +41,14 @@ async function waitForAdded(end: string): Promise<void> {
 const suggestions = () => $('[role="listbox"][aria-label="Suggestions"]')
 
 describe('rs-timelog', () => {
+  // Unless the app shows the log file of the sandbox, no test runs, and none adds
+  // an entry to another file.
+  before(async () => {
+    await expect(entries().$$('tr')).toBeElementsArrayOfSize(entryLines().length)
+    await expect(entries()).toHaveText(expect.stringContaining('arrived'))
+    await expect(entries()).toHaveText(expect.stringContaining('Projekt Alpha: Review'))
+  })
+
   it('shows_the_entries_of_today', async () => {
     await expect(entries()).toHaveText(expect.stringContaining('Projekt Alpha: Review'))
   })

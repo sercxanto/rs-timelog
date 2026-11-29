@@ -79,10 +79,55 @@ export function createSandbox(): void {
   }
   // Twelve hours away from now, so that the day does not end during the tests.
   const midnight = String((new Date(now).getHours() + 12) % 24).padStart(2, '0')
-  fs.mkdirSync(configFolder, { recursive: true })
-  fs.writeFileSync(
-    path.join(configFolder, 'settings.toml'),
-    `log-file = '${logFile}'\nvirtual-midnight = "${midnight}:00"\n`,
-  )
+  writeSettings(configFolder, `log-file = '${logFile}'\nvirtual-midnight = "${midnight}:00"\n`)
   process.env[LOG_FILE_VARIABLE] = logFile
+}
+
+/**
+ * What `restoreSettings` has to undo: the settings file written, where the one it
+ * replaced was moved to, and the folder made for it.
+ */
+let written: { file: string; backup: string | null; folder: string | null } | null = null
+
+/**
+ * Writes `content` to the settings file in `folder`. A settings file already there,
+ * on Windows the user's own, is moved aside first and comes back with
+ * `restoreSettings`, which also runs when the process exits.
+ */
+function writeSettings(folder: string, content: string): void {
+  const file = path.join(folder, 'settings.toml')
+  const backup = `${file}.e2e-backup`
+  // Left behind by a run that could not restore it, it holds the user's settings.
+  if (fs.lstatSync(backup, { throwIfNoEntry: false })) {
+    throw new Error(`${backup} exists: move it back to ${file}, or remove it, first.`)
+  }
+  const madeFolder = fs.mkdirSync(folder, { recursive: true }) ?? null
+  const existing = fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined
+  if (existing) fs.renameSync(file, backup)
+  written = { file, backup: existing ? backup : null, folder: madeFolder }
+  process.once('exit', restoreSettings)
+  fs.writeFileSync(file, content, { flag: 'wx' })
+}
+
+/**
+ * Undoes what `createSandbox` did to the settings: puts back the settings file it
+ * moved aside, or else removes the one it wrote and the folder it made, if that is
+ * empty. Does nothing a second time.
+ */
+export function restoreSettings(): void {
+  if (!written) return
+  const { file, backup, folder } = written
+  written = null
+  if (backup) {
+    fs.renameSync(backup, file)
+    return
+  }
+  fs.rmSync(file, { force: true })
+  if (folder) {
+    try {
+      fs.rmdirSync(folder)
+    } catch {
+      // Not empty: the app has put files of its own there.
+    }
+  }
 }
