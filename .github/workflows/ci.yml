@@ -169,6 +169,39 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: app
         run: npm run e2e
+      # Tells whether the app starts at all and opens WebView2 with a debugging port.
+      - name: Diagnose a failed start of the app
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:GITHUB_WORKSPACE 'target\debug\rs-timelog.exe'
+          Write-Output "App: $app, exists: $(Test-Path $app)"
+          $out = Join-Path $env:RUNNER_TEMP 'app-stdout.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'app-stderr.txt'
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $env:RUST_BACKTRACE = '1'
+          $since = Get-Date
+          $process = Start-Process -FilePath $app -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Start-Sleep -Seconds 15
+          $process.Refresh()
+          if ($process.HasExited) {
+            Write-Output "The app ended within 15 s, exit code $($process.ExitCode)."
+          } else {
+            Write-Output "The app is still running after 15 s, main window: '$($process.MainWindowTitle)'."
+            $port = Test-NetConnection -ComputerName 127.0.0.1 -Port 9222 -WarningAction SilentlyContinue
+            Write-Output "Debugging port 9222 open: $($port.TcpTestSucceeded)"
+            Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+              Select-Object -First 3 -ExpandProperty CommandLine
+            Stop-Process -Id $process.Id -Force
+          }
+          Write-Output '--- stdout'; Get-Content $out -ErrorAction SilentlyContinue
+          Write-Output '--- stderr'; Get-Content $err -ErrorAction SilentlyContinue
+          Write-Output '--- application event log'
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3; StartTime = $since.AddMinutes(-10) } -ErrorAction SilentlyContinue |
+            Select-Object -First 20 TimeCreated, ProviderName, Message | Format-List
+          Write-Output '--- DevToolsActivePort files'
+          Get-ChildItem -Path $env:LOCALAPPDATA, $env:TEMP -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
 
   bundle:
     name: bundle (${{ matrix.os }})
