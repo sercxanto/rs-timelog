@@ -230,6 +230,12 @@ export function EntryInput({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // While a composition is active, its keys belong to the input method: the
+    // field handles none of them. Only the Enter must not reach the form either.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key === 'Enter') event.preventDefault()
+      return
+    }
     const last = suggestions.length - 1
     switch (event.key) {
       case 'ArrowDown':
@@ -245,12 +251,6 @@ export function EntryInput({
         close()
         break
       case 'Enter':
-        // The Enter that confirms a composition is not meant for the field, and
-        // must not reach the form either.
-        if (event.nativeEvent.isComposing || event.keyCode === 229) {
-          event.preventDefault()
-          return
-        }
         if (open && selected !== null) pick(selected)
         else void submit()
         break
@@ -291,7 +291,7 @@ export function EntryInput({
             aria-label="New entry"
             aria-autocomplete="list"
             aria-expanded={open}
-            aria-controls={listId}
+            aria-controls={open ? listId : undefined}
             aria-activedescendant={open && selected !== null ? `${listId}-${selected}` : undefined}
             autoComplete="off"
             value={text}

@@ -148,12 +148,17 @@ describe('MainWindow', () => {
           : footerView({ date, day: { workMinutes: 0, slackMinutes: 0 } }),
       ),
     )
-    const { user } = await setup()
-    vi.mocked(getDayView).mockResolvedValue(
-      dayView({ date: '2026-11-27', prevDate: '2026-11-26', nextDate: '2026-11-28' }),
-    )
-    await user.click(screen.getByRole('button', { name: 'Reload' }))
-    expect(screen.getByRole('heading').textContent).toBe('2026-11-27')
+    // The old day is read twice (see `setup`), then, as the footer says it is
+    // over, the new one.
+    vi.mocked(getDayView)
+      .mockResolvedValueOnce(sample)
+      .mockResolvedValueOnce(sample)
+      .mockResolvedValue(
+        dayView({ date: '2026-11-27', prevDate: '2026-11-26', nextDate: '2026-11-28' }),
+      )
+    render(<MainWindow settings={settingsStatus()} />)
+    // No click: the window reloads by itself.
+    expect(await screen.findByRole('heading', { name: '2026-11-27' })).toBeTruthy()
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
   })
 

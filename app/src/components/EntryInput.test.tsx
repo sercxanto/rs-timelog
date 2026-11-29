@@ -122,6 +122,24 @@ describe('EntryInput', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
   })
 
+  it('other_keys_of_a_composition_are_left_to_the_input_method', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    // Not prevented either, so that the input method gets them.
+    expect(fireEvent.keyDown(field, { key: 'ArrowDown', isComposing: true })).toBe(true)
+    expect(fireEvent.keyDown(field, { key: 'ArrowDown', keyCode: 229 })).toBe(true)
+    expect(fireEvent.keyDown(field, { key: 'PageUp', isComposing: true })).toBe(true)
+    expect(selectedOption()).toBeNull()
+    expect(browseHistory).not.toHaveBeenCalled()
+    // The list is still open: Escape of a composition does not close it.
+    expect(fireEvent.keyDown(field, { key: 'Escape', isComposing: true })).toBe(true)
+    expect(screen.queryByRole('listbox')).not.toBeNull()
+    // Without a composition the same key is handled.
+    await user.keyboard('{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Pause')
+  })
+
   it('clears_the_field_right_on_enter', async () => {
     const pending = deferred<void>()
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
@@ -207,6 +225,17 @@ describe('EntryInput', () => {
     expect(field.getAttribute('aria-autocomplete')).toBe('list')
     expect(field.getAttribute('aria-controls')).toBe((await suggestionList()).id)
     expect(field.getAttribute('aria-activedescendant')).toBeNull()
+  })
+
+  it('names_the_list_only_while_it_is_open', async () => {
+    const { user, field } = setup()
+    expect(field.getAttribute('aria-controls')).toBeNull()
+    await user.type(field, 'p')
+    await suggestionList()
+    expect(field.getAttribute('aria-controls')).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.getAttribute('aria-controls')).toBeNull()
   })
 
   it('down_and_enter_take_a_suggestion_without_submitting', async () => {

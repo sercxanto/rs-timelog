@@ -160,14 +160,20 @@ pub(crate) fn add_entry_at(
                 path.display()
             );
             // Both are to be told.
-            let problem = match not_synced {
-                Some(not_synced) => format!("{unread} {not_synced}"),
-                None => unread,
-            };
-            (None, Some(problem))
+            (None, Some(join_problems(unread, not_synced)))
         }
     };
     Ok(AddEntryResult { view, problem })
+}
+
+/// The problem to show when the entry was added but could not be read again
+/// (`unread`), and perhaps could not be confirmed to be on disk (`not_synced`).
+/// Neither text ends with a full stop.
+fn join_problems(unread: String, not_synced: Option<String>) -> String {
+    match not_synced {
+        Some(not_synced) => format!("{unread}. {not_synced}"),
+        None => unread,
+    }
 }
 
 /// Reads the log file at `path` with `read` and builds the view of `date`.
@@ -744,6 +750,21 @@ mod tests {
         let error = failure(AppendFileError::Utf16);
         assert_eq!(error.kind, CommandErrorKind::Io);
         assert!(error.message.starts_with("Nothing was added to /logs"));
+    }
+
+    #[test]
+    fn both_problems_of_an_added_entry_are_told_as_two_sentences() {
+        // `add_entry_at` appends with the real file system, which cannot be
+        // made to fail at the sync only: the composition is tested directly.
+        let path = Path::new("/logs/timelog.txt");
+        let unread = "The entry was added, but /logs/timelog.txt could not be read again: denied";
+        let not_synced = append_error(path, AppendFileError::NotSynced(denied())).unwrap();
+        assert!(!unread.ends_with('.') && !not_synced.ends_with('.'));
+        assert_eq!(
+            join_problems(unread.to_string(), Some(not_synced.clone())),
+            format!("{unread}. {not_synced}")
+        );
+        assert_eq!(join_problems(unread.to_string(), None), unread);
     }
 
     #[test]
