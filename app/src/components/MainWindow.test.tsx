@@ -1,10 +1,19 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addEntry, getDayView, onLogChanged, onWindowFocus, openInEditor } from '../api'
+import {
+  addEntry,
+  getDayView,
+  getFooter,
+  getSuggestions,
+  onLogChanged,
+  onWindowFocus,
+  openInEditor,
+} from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
 import type { DayView } from '../bindings/DayView'
-import { dayView, deferred } from '../testData'
+import type { SettingsStatusView } from '../bindings/SettingsStatusView'
+import { dayView, deferred, footerView, settingsStatus } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
@@ -15,7 +24,6 @@ const sample = dayView({
     { line: 4, time: '09:15', durationMinutes: 45, text: 'Projekt A: Review', kind: 'work' },
     { line: 5, time: '09:35', durationMinutes: 20, text: 'Kaffee **', kind: 'slack' },
   ],
-  totals: { workMinutes: 120, slackMinutes: 20 },
 })
 
 /** The day before that of `sample`. */
@@ -30,11 +38,15 @@ const yesterday = dayView({
 const stopLogChanged = vi.fn<() => void>()
 const stopWindowFocus = vi.fn<() => void>()
 
-/** Renders the window showing `view` and waits until it does. */
-async function setup(view: DayView = sample) {
+/**
+ * Renders the window showing `view` and waits until it does. Once listening has
+ * started the window reads the day a second time, which the counts of calls of
+ * `getDayView` in the tests include.
+ */
+async function setup(view: DayView = sample, settings: SettingsStatusView = settingsStatus()) {
   vi.mocked(getDayView).mockResolvedValue(view)
   const user = userEvent.setup()
-  const { unmount } = render(<MainWindow />)
+  const { unmount } = render(<MainWindow settings={settings} />)
   await screen.findByRole('heading', { name: view.date })
   return { user, unmount }
 }
@@ -63,6 +75,8 @@ describe('MainWindow', () => {
   beforeEach(() => {
     vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
     vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+    vi.mocked(getSuggestions).mockResolvedValue([])
+    vi.mocked(getFooter).mockResolvedValue(footerView())
   })
 
   it('asks for today at the start', async () => {
@@ -79,11 +93,80 @@ describe('MainWindow', () => {
     ])
   })
 
-  it('shows the totals of the day below', async () => {
+  it('shows the footer below', async () => {
     await setup()
-    const footer = screen.getByRole('contentinfo')
-    expect(within(footer).getByText('Work 2:00')).toBeTruthy()
-    expect(within(footer).getByText('Slacking 0:20')).toBeTruthy()
+    const footer = await screen.findByRole('contentinfo')
+    expect(within(footer).getByText('Work: 2:00 (10:30 this week, 5:15 per day)')).toBeTruthy()
+    expect(within(footer).getByText('Slacking: 0:20 (0:20 this week, 0:10 per day)')).toBeTruthy()
+    expect(within(footer).getByText('Time left: 5:35 (until 17:00)')).toBeTruthy()
+    expect(within(footer).getByText('At office: 2:45 (6:15 left)')).toBeTruthy()
+    expect(getFooter).toHaveBeenCalledWith('2026-11-26', '')
+  })
+
+  it('shows the time since the last entry next to the field', async () => {
+    await setup()
+    const since = await screen.findByLabelText('Time since the last entry')
+    expect(since.textContent).toBe('0:25')
+  })
+
+  it('shows no time since the last entry without one', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ sinceLastMinutes: null }))
+    await setup()
+    await screen.findByRole('contentinfo')
+    expect(screen.queryByLabelText('Time since the last entry')).toBeNull()
+  })
+
+  it('passes_the_typed_text_to_the_footer', async () => {
+    const { user } = await setup()
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'x **')
+    expect(getFooter).toHaveBeenLastCalledWith('2026-11-26', 'x **')
+  })
+
+  it('shows_no_footer_when_it_cannot_be_had', async () => {
+    vi.mocked(getFooter).mockRejectedValue({ kind: 'io', message: 'Could not read' })
+    await setup()
+    expect(screen.queryByRole('contentinfo')).toBeNull()
+    // The day view reports read errors, the footer does not.
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('switches_to_the_new_day_when_the_footer_says_so', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ isToday: false }))
+    await setup()
+    // The view stays the same, so no new footer arrives to ask again.
+    await act(async () => {})
+    await act(async () => {})
+    expect(getDayView).toHaveBeenCalledTimes(3)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('switches_to_the_new_day_and_shows_it', async () => {
+    vi.mocked(getFooter).mockImplementation((date) =>
+      Promise.resolve(
+        date === '2026-11-26'
+          ? footerView({ isToday: false })
+          : footerView({ date, day: { workMinutes: 0, slackMinutes: 0 } }),
+      ),
+    )
+    // The old day is read twice (see `setup`), then, as the footer says it is
+    // over, the new one.
+    vi.mocked(getDayView)
+      .mockResolvedValueOnce(sample)
+      .mockResolvedValueOnce(sample)
+      .mockResolvedValue(
+        dayView({ date: '2026-11-27', prevDate: '2026-11-26', nextDate: '2026-11-28' }),
+      )
+    render(<MainWindow settings={settingsStatus()} />)
+    // No click: the window reloads by itself.
+    expect(await screen.findByRole('heading', { name: '2026-11-27' })).toBeTruthy()
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('does_not_switch_while_showing_another_day', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ date: '2026-11-25', isToday: false }))
+    await setup(yesterday)
+    await act(async () => {})
+    expect(getDayView).toHaveBeenCalledTimes(2)
   })
 
   it('shows no banner when all is well', async () => {
@@ -135,7 +218,7 @@ describe('MainWindow', () => {
   }
 
   it('warns about an invalid settings file and names the log file in use', async () => {
-    await setup(dayView({ settingsError: '/config/settings.toml: expected a number' }))
+    await setup(sample, settingsStatus({ error: '/config/settings.toml: expected a number' }))
     expect(lines(screen.getByRole('alert'))).toEqual([
       'Settings file is invalid – using defaults.',
       'Log file in use: /logs/timelog.txt',
@@ -145,7 +228,8 @@ describe('MainWindow', () => {
 
   it('says that adding is disabled while the settings leave the log file open', async () => {
     await setup(
-      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
+      sample,
+      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
     )
     // Above the rest, so that a long error does not push it out of sight.
     expect(lines(screen.getByRole('alert'))).toEqual([
@@ -159,11 +243,12 @@ describe('MainWindow', () => {
 
   it('keeps the text of a refused entry', async () => {
     const { user } = await setup(
-      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
+      sample,
+      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
     )
     const message = 'The entry was not added, because of /config/settings.toml'
     vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
-    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(field.value).toBe('Mail')
@@ -187,22 +272,25 @@ describe('MainWindow', () => {
   })
 
   it('does not promise to create a missing log file while adding is disabled', async () => {
-    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad', addingDisabled: true }))
+    await setup(
+      dayView({ logFileStatus: 'missing' }),
+      settingsStatus({ error: 'bad', addingDisabled: true }),
+    )
     expect(screen.getByRole('status').textContent).toBe(
       'The log file does not exist: /logs/timelog.txt.',
     )
   })
 
   it('shows the notice about the log file along with the settings warning', async () => {
-    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad' }))
+    await setup(dayView({ logFileStatus: 'missing' }), settingsStatus({ error: 'bad' }))
     expect(screen.getByRole('status').textContent).toMatch(/first entry will create it/)
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(dayView({ logFileStatus: 'missing' }))
-    vi.mocked(addEntry).mockResolvedValue(dayView())
-    await user.type(screen.getByRole('textbox', { name: 'New entry' }), 'arrived{Enter}')
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), problem: null })
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
   })
 
@@ -214,7 +302,7 @@ describe('MainWindow', () => {
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-27')
     await user.click(screen.getByRole('button', { name: 'Today' }))
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
   })
 
   it('shows the day it went to', async () => {
@@ -227,16 +315,15 @@ describe('MainWindow', () => {
 
   it('shows the view returned for a new entry', async () => {
     const { user } = await setup()
-    vi.mocked(addEntry).mockResolvedValue(
-      dayView({
+    vi.mocked(addEntry).mockResolvedValue({
+      view: dayView({
         entries: [{ line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' }],
-        totals: { workMinutes: 145, slackMinutes: 20 },
       }),
-    )
-    await user.type(screen.getByRole('textbox', { name: 'New entry' }), 'Mail{Enter}')
+      problem: null,
+    })
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
-    expect(screen.getByText('Work 2:25')).toBeTruthy()
   })
 
   it('says why the log file cannot be shown', async () => {
@@ -244,12 +331,54 @@ describe('MainWindow', () => {
       kind: 'io',
       message: 'Could not read /logs/timelog.txt: denied',
     })
-    render(<MainWindow />)
+    render(<MainWindow settings={settingsStatus()} />)
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Could not read /logs/timelog.txt: denied',
     )
     // Asking for today again is still possible.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Today' }).disabled).toBe(false)
+  })
+
+  it('shows_the_settings_warning_also_when_the_day_cannot_be_read', async () => {
+    vi.mocked(getDayView).mockRejectedValue({
+      kind: 'io',
+      message: 'Could not read /logs/timelog.txt: denied',
+    })
+    render(
+      <MainWindow
+        settings={settingsStatus({
+          error: '/config/settings.toml: bad escape',
+          addingDisabled: true,
+        })}
+      />,
+    )
+    await screen.findByText('Could not read /logs/timelog.txt: denied')
+    const warning = screen.getByText('Settings file is invalid – using defaults.')
+    expect(warning.closest('[role="alert"]')?.textContent).toContain(
+      '/config/settings.toml: bad escape',
+    )
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+  })
+
+  it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {
+    const { user } = await setup()
+    const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
+    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field, 'Mail{Enter}')
+    expect(field.value).toBe('')
+    expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
+    // The day shown before stays.
+    expect(rows()).toHaveLength(3)
+    // The watcher notices the new entry and the day is read again: the problem
+    // stays all the same.
+    await trigger(onLogChanged)
+    expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
+    expect(rows()).toHaveLength(3)
+    // The next entry removes it.
+    vi.mocked(addEntry).mockResolvedValue({ view: sample, problem: null })
+    await user.type(field, 'Next{Enter}')
+    expect(screen.queryByText(problem)).toBeNull()
   })
 
   it.each([
@@ -266,20 +395,20 @@ describe('MainWindow', () => {
     )
     await trigger(listen)
     // Today is followed, also over midnight, so no date is named.
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
     expect(rows()).toEqual([['11:00', '0:30', 'from outside']])
 
     vi.mocked(getDayView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await trigger(listen)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
   })
 
   it('keeps_the_typed_text_and_the_focus_over_a_reload', async () => {
     const { user } = await setup()
-    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'half typ')
     vi.mocked(getDayView).mockResolvedValue(dayView())
     await trigger(onLogChanged)
@@ -317,17 +446,64 @@ describe('MainWindow', () => {
     expect(stopWindowFocus).toHaveBeenCalledOnce()
   })
 
+  it('focuses_the_entry_field_when_the_window_gets_the_focus', async () => {
+    await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    // A button which can take the focus by the keyboard.
+    const reload = screen.getByRole('button', { name: 'Reload' })
+    reload.focus()
+    expect(document.activeElement).toBe(reload)
+    await trigger(onWindowFocus)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('header_buttons_leave_the_focus_in_the_entry_field', async () => {
+    const { user } = await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+    for (const name of ['Previous day', 'Today', 'Reload', 'Open in editor']) {
+      await user.click(screen.getByRole('button', { name }))
+      expect(document.activeElement, name).toBe(field)
+    }
+  })
+
+  it('reads_the_day_again_once_listening_has_started', async () => {
+    const logChanged = deferred<() => void>()
+    const windowFocus = deferred<() => void>()
+    vi.mocked(onLogChanged).mockReturnValue(logChanged.promise)
+    vi.mocked(onWindowFocus).mockReturnValue(windowFocus.promise)
+    await setup()
+    // A change between the first reading and the listening would be lost.
+    expect(getDayView).toHaveBeenCalledOnce()
+    await act(async () => logChanged.resolve(stopLogChanged))
+    expect(getDayView).toHaveBeenCalledOnce()
+    await act(async () => windowFocus.resolve(stopWindowFocus))
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('says_when_changes_cannot_be_noticed', async () => {
+    vi.mocked(onLogChanged).mockRejectedValue({ kind: 'io', message: 'no event channel' })
+    await setup()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(
+      'Changes of the log file are not noticed by themselves: no event channel. Use Reload.',
+    )
+    // The rest keeps working, and the window is read again nevertheless.
+    expect(getDayView).toHaveBeenCalledTimes(2)
+  })
+
   it('reads_the_day_shown_again_on_the_reload_button', async () => {
     const { user } = await setup()
     const reload = screen.getByRole('button', { name: 'Reload' })
     await user.click(reload)
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
 
     vi.mocked(getDayView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await user.click(reload)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
   })
 
@@ -351,7 +527,7 @@ describe('MainWindow', () => {
     // Every reload brings a new view.
     vi.mocked(getDayView).mockResolvedValue(structuredClone(sample))
     await trigger(onWindowFocus)
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('alert').textContent).toBe(message)
 
     vi.mocked(openInEditor).mockResolvedValue(undefined)
@@ -366,7 +542,7 @@ describe('MainWindow', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Reload' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
   })
 
   describe('scrolling of the entry list', () => {

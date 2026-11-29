@@ -12,6 +12,10 @@ import { errorMessage } from './format'
 export function useDayView() {
   const [view, setView] = useState<DayView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // What is wrong with the last entry although it was added. Of its own, as
+  // reading the day again, which the entry itself causes, must not make it go
+  // away. The next entry does.
+  const [addProblem, setAddProblem] = useState<string | null>(null)
   // The day to reload, undefined for the current one.
   const wanted = useRef<string>(undefined)
   // Number of the latest request whose response may still be shown.
@@ -46,20 +50,29 @@ export function useDayView() {
     [reload],
   )
 
-  /** Adds an entry and shows today with it. Rejects if it cannot be added. */
+  /**
+   * Adds an entry and shows today with it. Rejects if it was not added, or may
+   * not have been. Resolves once it is in the file: a problem that remains, say
+   * that today could not be read again, ends up in `addProblem`.
+   */
   const add = useCallback(
     async (text: string) => {
       const choicesBefore = choices.current
-      const today = await addEntry(text)
+      setAddProblem(null)
+      const { view: today, problem } = await addEntry(text)
+      setAddProblem(problem)
       if (choices.current !== choicesBefore) {
         // The user has moved on meanwhile. Stay there, but read that day again,
         // as it may have been read before the entry was written.
         void reload()
         return
       }
-      // So may the responses still under way: they are outdated now.
-      latest.current += 1
-      apply(today)
+      if (today) {
+        // So may the responses still under way: they are outdated now.
+        latest.current += 1
+        apply(today)
+      }
+      // Without a view, the one shown stays.
     },
     [apply, reload],
   )
@@ -68,5 +81,5 @@ export function useDayView() {
     void reload()
   }, [reload])
 
-  return { view, error, show, reload, add }
+  return { view, error, addProblem, show, reload, add }
 }

@@ -2,7 +2,6 @@
 import type { DayEntryView } from "./DayEntryView";
 import type { DiagnosticView } from "./DiagnosticView";
 import type { LogFileStatusView } from "./LogFileStatusView";
-import type { TotalsView } from "./TotalsView";
 
 /**
  * Everything the main window shows about one virtual day.
@@ -37,19 +36,6 @@ logFileStatus: LogFileStatusView,
  */
 entries: Array<DayEntryView>, 
 /**
- * The sums over the day.
- */
-totals: TotalsView, 
-/**
  * Findings about the whole log file, not only about this day.
  */
-diagnostics: Array<DiagnosticView>, 
-/**
- * Why the settings file cannot be used, if it cannot.
- */
-settingsError: string | null, 
-/**
- * Whether new entries are refused, as the settings file cannot be used and
- * does not tell which log file to use.
- */
-addingDisabled: boolean, };
+diagnostics: Array<DiagnosticView>, };

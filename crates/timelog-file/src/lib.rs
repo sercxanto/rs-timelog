@@ -23,8 +23,29 @@ pub enum AppendFileError {
     Text(AppendError),
     /// The file starts with a UTF-16 byte order mark; nothing was written.
     Utf16,
-    /// The file could not be read or written.
+    /// The file could not be read or opened; nothing was written.
     Io(io::Error),
+    /// Writing to the file failed. `outcome` says how much of the entry got in.
+    Write {
+        /// The error of the write.
+        error: io::Error,
+        /// What the file looked like when read again afterwards.
+        outcome: WriteOutcome,
+    },
+    /// The whole entry was written, but syncing it to the disk failed.
+    NotSynced(io::Error),
+}
+
+/// How much of an entry is in the file after a write failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// The file has the length it had before: nothing of the entry got in.
+    NothingWritten,
+    /// The file grew by a prefix of the appended text, which may be all of it.
+    Partial,
+    /// It cannot be told, say because the file could not be read again or
+    /// something else has changed it meanwhile.
+    Unknown,
 }
 
 impl fmt::Display for AppendFileError {
@@ -35,7 +56,7 @@ impl fmt::Display for AppendFileError {
                 "the file is UTF-16 text (it starts with a UTF-16 byte order mark), \
                  but entries can only be appended to UTF-8 text",
             ),
-            Self::Io(error) => error.fmt(f),
+            Self::Io(error) | Self::NotSynced(error) | Self::Write { error, .. } => error.fmt(f),
         }
     }
 }
@@ -139,8 +160,12 @@ fn is_utf16(bytes: &[u8]) -> bool {
 /// [`AppendFileError::Text`] if `text` cannot become an entry; the file is then
 /// neither changed nor created. [`AppendFileError::Utf16`] if the file is
 /// UTF-16 text, which UTF-8 appended to it would garble; it is left as it is.
-/// [`AppendFileError::Io`] if reading, writing or syncing fails; after a failed
-/// write or sync, some or all of the new text may be in the file.
+/// [`AppendFileError::Io`] if reading or opening the file fails; nothing was
+/// written then. [`AppendFileError::Write`] if writing fails: the file is read
+/// again, and the [`WriteOutcome`] says whether none, the first part or an
+/// unknown amount of the entry is in it (the file is only read, never repaired).
+/// [`AppendFileError::NotSynced`] if the entry was written completely and only
+/// syncing it to the disk failed.
 pub fn append_entry(
     path: &Path,
     now: NaiveDateTime,
@@ -155,9 +180,39 @@ pub fn append_entry(
     let appended = append_text(&log, now, text, vm, platform_line_ending())?;
     // Append mode puts the text at the end even if the file has grown meanwhile.
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
-    file.write_all(appended.as_bytes())?;
-    file.sync_all()?;
-    Ok(())
+    // The length before the write, to tell later what of it got into the file.
+    // If it cannot be had, the length of what was read stands in for it.
+    let len_before = file
+        .metadata()
+        .map_or_else(|_| bytes.len() as u64, |metadata| metadata.len());
+    if let Err(error) = file.write_all(appended.as_bytes()) {
+        let outcome = classify_failed_write(len_before, read_bytes(path), appended.as_bytes());
+        return Err(AppendFileError::Write { error, outcome });
+    }
+    file.sync_all().map_err(AppendFileError::NotSynced)
+}
+
+/// Says how much of `appended` is in the file after writing it failed.
+///
+/// `len_before` is the length of the file before the write and `after` what
+/// reading the file again gave.
+fn classify_failed_write(
+    len_before: u64,
+    after: io::Result<Vec<u8>>,
+    appended: &[u8],
+) -> WriteOutcome {
+    let Ok(after) = after else {
+        return WriteOutcome::Unknown;
+    };
+    let Ok(len_before) = usize::try_from(len_before) else {
+        return WriteOutcome::Unknown;
+    };
+    match after.get(len_before..) {
+        Some([]) => WriteOutcome::NothingWritten,
+        Some(new) if appended.starts_with(new) => WriteOutcome::Partial,
+        // Other new bytes, or a file shorter than before.
+        _ => WriteOutcome::Unknown,
+    }
 }
 
 /// Creates an empty log file along with any missing directories.
@@ -172,4 +227,62 @@ pub fn create_log_file(path: &Path) -> io::Result<()> {
     }
     OpenOptions::new().write(true).create_new(true).open(path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unreadable() -> io::Result<Vec<u8>> {
+        Err(io::Error::other("cannot read"))
+    }
+
+    #[test]
+    fn failed_write_with_unreadable_file_is_unknown() {
+        assert_eq!(
+            classify_failed_write(5, unreadable(), b"entry\n"),
+            WriteOutcome::Unknown
+        );
+    }
+
+    #[test]
+    fn failed_write_leaving_the_length_is_nothing_written() {
+        assert_eq!(
+            classify_failed_write(5, Ok(b"12345".to_vec()), b"entry\n"),
+            WriteOutcome::NothingWritten
+        );
+        assert_eq!(
+            classify_failed_write(0, Ok(Vec::new()), b"entry\n"),
+            WriteOutcome::NothingWritten
+        );
+    }
+
+    #[test]
+    fn failed_write_leaving_the_start_of_the_entry_is_partial() {
+        assert_eq!(
+            classify_failed_write(5, Ok(b"12345en".to_vec()), b"entry\n"),
+            WriteOutcome::Partial
+        );
+        // All of it got in, only the call failed.
+        assert_eq!(
+            classify_failed_write(5, Ok(b"12345entry\n".to_vec()), b"entry\n"),
+            WriteOutcome::Partial
+        );
+    }
+
+    #[test]
+    fn failed_write_with_other_bytes_or_a_shorter_file_is_unknown() {
+        assert_eq!(
+            classify_failed_write(5, Ok(b"12345other".to_vec()), b"entry\n"),
+            WriteOutcome::Unknown
+        );
+        assert_eq!(
+            classify_failed_write(5, Ok(b"12345entry\nmore".to_vec()), b"entry\n"),
+            WriteOutcome::Unknown
+        );
+        assert_eq!(
+            classify_failed_write(5, Ok(b"123".to_vec()), b"entry\n"),
+            WriteOutcome::Unknown
+        );
+    }
 }

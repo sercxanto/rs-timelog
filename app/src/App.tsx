@@ -14,6 +14,11 @@ export function App() {
     getStartupState().then(setStartup, (failure) => setError(errorMessage(failure)))
   }, [])
 
+  // The settings are known only once they are saved.
+  function firstStartDone() {
+    getStartupState().then(setStartup, (failure) => setError(errorMessage(failure)))
+  }
+
   if (error) {
     return (
       <p role="alert" className="banner banner-error">
@@ -24,7 +29,7 @@ export function App() {
   // The main window reads the log file, which the user may still have to choose.
   if (!startup) return null
   if (startup.kind === 'firstStart') {
-    return <FirstStart info={startup.info} onDone={() => setStartup({ kind: 'ready' })} />
+    return <FirstStart info={startup.info} onDone={firstStartDone} />
   }
-  return <MainWindow />
+  return <MainWindow settings={startup.settings} />
 }

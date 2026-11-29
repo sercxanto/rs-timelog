@@ -2,6 +2,8 @@
 
 import type { DayView } from './bindings/DayView'
 import type { FirstStartInfo } from './bindings/FirstStartInfo'
+import type { FooterView } from './bindings/FooterView'
+import type { SettingsStatusView } from './bindings/SettingsStatusView'
 
 /** The view of a day without entries, which is today, changed by `changes`. */
 export function dayView(changes: Partial<DayView> = {}): DayView {
@@ -13,10 +15,28 @@ export function dayView(changes: Partial<DayView> = {}): DayView {
     logPath: '/logs/timelog.txt',
     logFileStatus: 'exists',
     entries: [],
-    totals: { workMinutes: 0, slackMinutes: 0 },
     diagnostics: [],
-    settingsError: null,
-    addingDisabled: false,
+    ...changes,
+  }
+}
+
+/** Settings that are fine, changed by `changes`. */
+export function settingsStatus(changes: Partial<SettingsStatusView> = {}): SettingsStatusView {
+  return { error: null, addingDisabled: false, logPath: '/logs/timelog.txt', ...changes }
+}
+
+/** The footer of today in the middle of a working day, changed by `changes`. */
+export function footerView(changes: Partial<FooterView> = {}): FooterView {
+  return {
+    date: '2026-11-26',
+    isToday: true,
+    day: { workMinutes: 120, slackMinutes: 20 },
+    week: { workMinutes: 630, slackMinutes: 20 },
+    weekDays: 2,
+    perDay: { workMinutes: 315, slackMinutes: 10 },
+    sinceLastMinutes: 25,
+    timeLeft: { kind: 'left', minutes: 335, until: '17:00' },
+    atOffice: { kind: 'left', presentMinutes: 165, minutes: 375 },
     ...changes,
   }
 }

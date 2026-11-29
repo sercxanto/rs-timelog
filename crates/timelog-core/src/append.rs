@@ -5,6 +5,7 @@ use std::fmt;
 
 use chrono::{NaiveDateTime, NaiveTime, Timelike};
 
+use crate::correction::apply_correction;
 use crate::parse::{LineEnding, ParsedLog};
 use crate::time::{format_timestamp, virtual_day};
 
@@ -45,7 +46,10 @@ pub fn platform_line_ending() -> LineEnding {
 /// virtual day, and the line of the new entry. Terminators follow the style of
 /// the file, or `default_ending` if it has none.
 ///
-/// `text` is trimmed and the seconds of `now` are dropped.
+/// `text` is trimmed and the seconds of `now` are dropped. A time correction
+/// at the start of the text (`10:30 Text`, `-15 Text`, `+N Text`, see
+/// [`apply_correction`]) sets the time of the entry and is not part of its
+/// text; the blank line depends on the corrected time.
 pub fn append_text(
     log: &ParsedLog,
     now: NaiveDateTime,
@@ -71,14 +75,16 @@ pub fn append_text(
     if log.needs_newline_before_append {
         appended.push_str(ending);
     }
-    let today = virtual_day(now, vm);
+    let corrected = apply_correction(log, text, now, vm);
+    let day = virtual_day(corrected.timestamp, vm);
     if log
         .last_entry()
-        .is_some_and(|last| virtual_day(last.timestamp, vm) != today)
+        .is_some_and(|last| virtual_day(last.timestamp, vm) != day)
     {
         appended.push_str(ending);
     }
-    let timestamp = format_timestamp(now);
+    let timestamp = format_timestamp(corrected.timestamp);
+    let text = corrected.text;
     appended.push_str(&format!("{timestamp}: {text}{ending}"));
     Ok(appended)
 }
@@ -223,6 +229,49 @@ mod tests {
     #[test]
     fn comment_only_file_gets_no_blank_line() {
         assert_eq!(at_nine(b"# notes\n", "x").unwrap(), "2026-11-26 09:00: x\n");
+    }
+
+    #[test]
+    fn appends_the_corrected_entry() {
+        assert_eq!(
+            at_nine(b"2026-11-26 08:30: arrived\n", "08:45 Review").unwrap(),
+            "2026-11-26 08:45: Review\n"
+        );
+    }
+
+    #[test]
+    fn correction_decides_the_blank_line() {
+        assert_eq!(
+            append_text(
+                &p(b"2026-11-25 17:00: a\n"),
+                dt(2026, 11, 26, 9, 0),
+                "08:30 arrived",
+                VM,
+                LineEnding::Lf
+            )
+            .unwrap(),
+            "\n2026-11-26 08:30: arrived\n"
+        );
+        // 01:50 on the 26th still belongs to the 25th, and so does 01:55.
+        assert_eq!(
+            append_text(
+                &p(b"2026-11-26 01:50: late\n"),
+                dt(2026, 11, 26, 2, 5),
+                "-10 x",
+                VM,
+                LineEnding::Lf
+            )
+            .unwrap(),
+            "2026-11-26 01:55: x\n"
+        );
+    }
+
+    #[test]
+    fn invalid_correction_is_entered_as_typed() {
+        assert_eq!(
+            at_nine(b"", "25:00 Mail").unwrap(),
+            "2026-11-26 09:00: 25:00 Mail\n"
+        );
     }
 
     #[test]

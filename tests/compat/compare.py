@@ -2,11 +2,14 @@
 
 Usage: python3 -I compare.py <cli> <gtimelog_timelog.py> <fixtures-dir>
 
-gtimelog's timelog.py is loaded as the reference implementation. Two things are
-compared, each with a virtual midnight of 02:00 and of 00:00:
+gtimelog's timelog.py is loaded as the reference implementation. Three things
+are compared, each with a virtual midnight of 02:00 and of 00:00:
 
 * the totals of the day, week and month of every day gtimelog has entries on,
-* what gtimelog reads after rs-timelog has appended entries to a log file.
+* what gtimelog reads after rs-timelog has appended entries to a log file,
+* the bytes appended for entries that start with a time correction (10:30,
+  -15, +N), at a fixed time of day, against gtimelog's parse_correction and
+  append.
 
 Exits with 0 if everything matches and with 1 otherwise.
 
@@ -23,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 
 VIRTUAL_MIDNIGHTS = (datetime.time(2, 0), datetime.time(0, 0))
 
@@ -69,6 +73,148 @@ NEXT_DAY_BATCHES = (
     ),
 )
 
+# A log written for the time corrections: an entry on the day before and two
+# on the day of the cases. gtimelog writes LF, so does this.
+CORRECTION_LOG = (
+    "2026-11-27 17:20: Wrapped up\n"
+    "\n"
+    "2026-11-28 08:30: Arrived **\n"
+    "2026-11-28 09:15: Project: first task\n"
+)
+
+# Pairs of "now" and the texts typed at that time. The texts are trimmed, as
+# gtimelog's interface trims them. Digits and white space are ASCII only: rs-timelog
+# deliberately does not accept the other Unicode ones, unlike gtimelog.
+# The latest entry of CORRECTION_LOG is at 09:15, which most boundaries refer to.
+CORRECTION_CASES = (
+    (
+        "2026-11-28 10:00",
+        (
+            # No correction at all.
+            "just a text",
+            "Project: 09:30 not at the start",
+            "10 x",
+            # HH:MM: valid between the latest entry and now, both included.
+            "10:00 equal to now",
+            "10:01 after now",
+            "09:15 equal to the latest entry",
+            "09:14 before the latest entry",
+            "09:30 Project: second task",
+            "09:30  two spaces",
+            "09:30\tseparated by a tab",
+            "09:30 \u00dcberstunden: \u00e4\u00f6\u00fc",
+            "09:30 09:20 only the first counts",
+            "23:59 later today",
+            "00:00 x",
+            # Shapes that are not corrections.
+            "9:30 no leading zero",
+            "09:5 one digit of minutes",
+            "24:00 no such hour",
+            "09:60 no such minute",
+            "09:30:15 with seconds",
+            "09:30x no white space",
+            "09:30",
+            "0930 no colon",
+            # -N: minutes before now.
+            "-15 a quarter of an hour ago",
+            "-45 as far back as the latest entry",
+            "-46 further back than the latest entry",
+            "-1 x",
+            "-9\tseparated by a tab",
+            "-15 -5 only the first counts",
+            "-0 x",
+            "-05 leading zero",
+            "-15",
+            "-15x no white space",
+            "- 15 x",
+            "--15 x",
+            # +N: minutes after the latest entry of the day.
+            "+15 a quarter of an hour after the latest entry",
+            "+45 as far forward as now",
+            "+46 further forward than now",
+            "+1 x",
+            "+9\tseparated by a tab",
+            "+15 +5 only the first counts",
+            "+0 x",
+            "+05 leading zero",
+            "+15",
+            "+15x no white space",
+            "+-15 x",
+        ),
+    ),
+    (
+        "2026-11-28 13:00",
+        (
+            "-19 x",
+            "-20 x",
+            "-99 x",
+            "-100 x",
+            "-199 the largest",
+            "-200 too large",
+            "-1000 much too large",
+            "+19 x",
+            "+99 x",
+            "+100 x",
+            "+198 x",
+            "+199 the largest",
+            "+200 too large",
+            "+1000 much too large",
+        ),
+    ),
+    # At 12:34, +199 reaches exactly now and -199 exactly the latest entry. One
+    # minute earlier, both just miss.
+    ("2026-11-28 12:34", ("+199 x", "-199 x")),
+    ("2026-11-28 12:33", ("+199 x", "-199 x")),
+    # A new day: nothing yet on it, so +N has nothing to count from, and a
+    # correction on another virtual day than the latest entry needs a blank line.
+    (
+        "2026-11-29 09:00",
+        (
+            "+15 x",
+            "-15 x",
+            "08:00 x",
+            "09:00 x",
+            "09:01 x",
+            "02:00 x",
+            "01:30 before 02:00, valid only with a virtual midnight of 00:00",
+            "00:00 x",
+        ),
+    ),
+    # Before 02:00: the day is still the one before with a virtual midnight of
+    # 02:00 and a new one with 00:00. A time before the virtual midnight belongs
+    # to the day after.
+    (
+        "2026-11-29 01:30",
+        (
+            "01:30 x",
+            "01:31 x",
+            "01:00 x",
+            "00:30 x",
+            "23:00 x",
+            "02:00 x",
+            "09:15 x",
+            "09:14 x",
+            "+15 x",
+            "-15 x",
+            "-195 x",
+        ),
+    ),
+    (
+        "2026-11-29 02:30",
+        (
+            "02:30 x",
+            "02:00 x",
+            "01:59 before the virtual midnight",
+            "+15 x",
+            "-30 x",
+            "-31 x",
+            "-45 x",
+        ),
+    ),
+    # Midnight is passed by a relative correction.
+    ("2026-11-29 00:10", ("-15 x", "-10 x", "-11 x")),
+)
+
 
 def load_gtimelog(path):
     """Load timelog.py on its own, without the package gtimelog."""
@@ -76,6 +222,30 @@ def load_gtimelog(path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def clock_at(gtimelog, now):
+    """Make `now` the time gtimelog sees, by replacing datetime.datetime.now.
+
+    Only the attribute `datetime` of the loaded module is replaced: by a module
+    object whose `datetime` is a subclass with a fixed now, and whose `date`,
+    `time` and `timedelta` are the real ones. Returns the module's original
+    `datetime` to put back.
+    """
+    real = gtimelog.datetime
+
+    class Fixed(real.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    fake = types.ModuleType("datetime")
+    fake.datetime = Fixed
+    fake.date = real.date
+    fake.time = real.time
+    fake.timedelta = real.timedelta
+    gtimelog.datetime = fake
+    return real
 
 
 def minutes(duration):
@@ -180,6 +350,39 @@ class Comparison:
                 tuple(map(minutes, log.window_for_day(day).totals())),
             )
 
+    def check_corrections(self, directory):
+        """Compare the bytes appended for entries with a time correction."""
+        for vm in VIRTUAL_MIDNIGHTS:
+            for now, texts in CORRECTION_CASES:
+                for text in texts:
+                    self.check_correction(directory, vm, now, text)
+
+    def check_correction(self, directory, vm, now, text):
+        """Append `text` at `now` with both programs and compare the files."""
+        ours = directory / "rs-timelog.txt"
+        theirs = directory / "gtimelog.txt"
+        for path in (ours, theirs):
+            path.write_bytes(CORRECTION_LOG.encode("utf-8"))
+
+        # `--` because the text may start with a minus.
+        self.run_cli("append", ours, vm, "--at", now, "--", text)
+
+        at = datetime.datetime.strptime(now, "%Y-%m-%d %H:%M")
+        real = clock_at(self.gtimelog, at)
+        try:
+            log = self.gtimelog.TimeLog(str(theirs), vm)
+            entry, timestamp = log.parse_correction(text)
+            log.append(entry, timestamp)
+        finally:
+            self.gtimelog.datetime = real
+
+        self.check(
+            f"correction {text!r} at {now}, virtual midnight {vm:%H:%M}",
+            theirs.read_bytes(),
+            ours.read_bytes(),
+            sources=("gtimelog", "rs-timelog"),
+        )
+
     def check_append(self, name, path, vm, appended):
         """Append (time, text) pairs and return what gtimelog reads then."""
         bytes_before = path.read_bytes()
@@ -235,6 +438,11 @@ def main(arguments):
             with tempfile.TemporaryDirectory() as directory:
                 comparison.check_appends(fixture, vm, pathlib.Path(directory))
         print(f"{fixture.name}: {comparison.count - count_before} comparisons")
+
+    count_before = comparison.count
+    with tempfile.TemporaryDirectory() as directory:
+        comparison.check_corrections(pathlib.Path(directory))
+    print(f"time corrections: {comparison.count - count_before} comparisons")
 
     if comparison.failed:
         print(f"{comparison.failed} of {comparison.count} comparisons failed")

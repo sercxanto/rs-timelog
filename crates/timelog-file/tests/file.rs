@@ -1,14 +1,15 @@
 //! The file access of rs-timelog against real files in temporary directories.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use tempfile::tempdir;
 use timelog_core::{AppendError, DEFAULT_VIRTUAL_MIDNIGHT, parse_log, platform_line_ending};
 use timelog_file::{
-    AppendFileError, LogFileStatus, append_entry, create_log_file, log_file_status, read_log,
+    AppendFileError, LogFileStatus, WriteOutcome, append_entry, create_log_file, log_file_status,
+    read_log,
 };
 
 /// A time in November 2026.
@@ -193,6 +194,22 @@ fn append_passes_virtual_midnight_on() {
 }
 
 #[test]
+fn correction_uses_fresh_file_content() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("t.txt");
+    fs::write(&path, b"2026-11-26 09:15: Mail\n").unwrap();
+    // Another program appends after the file was last read by us.
+    let mut outside = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    outside.write_all(b"2026-11-26 09:40: outside\n").unwrap();
+    drop(outside);
+
+    append(&path, dt(26, 10, 0), "+10 x").unwrap();
+
+    let contents = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+    assert_eq!(contents.lines().last(), Some("2026-11-26 09:50: x"));
+}
+
+#[test]
 fn line_break_leaves_file_untouched() {
     // Without a final newline and on another day, so that every kind of
     // terminator would be due before a valid entry.
@@ -235,6 +252,15 @@ fn append_file_errors_describe_their_cause() {
 
     let io = AppendFileError::Io(std::io::Error::other("disk on fire"));
     assert_eq!(io.to_string(), "disk on fire");
+
+    let write = AppendFileError::Write {
+        error: std::io::Error::other("disk full"),
+        outcome: WriteOutcome::Partial,
+    };
+    assert_eq!(write.to_string(), "disk full");
+
+    let not_synced = AppendFileError::NotSynced(std::io::Error::other("sync failed"));
+    assert_eq!(not_synced.to_string(), "sync failed");
 }
 
 #[test]

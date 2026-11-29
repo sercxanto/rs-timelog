@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addEntry, getDayView } from './api'
+import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { DayView } from './bindings/DayView'
 import { dayView, deferred } from './testData'
 import { useDayView } from './useDayView'
@@ -20,7 +21,9 @@ const tomorrow = dayView({
   nextDate: '2026-11-28',
 })
 /** Today with the entry that has just been added. */
-const added = dayView({ totals: { workMinutes: 30, slackMinutes: 0 } })
+const added = dayView({
+  entries: [{ line: 1, time: '09:30', durationMinutes: 30, text: 'added', kind: 'work' }],
+})
 
 /** Answers as the Rust side would on the 26th. */
 function onThe26th(date?: string): Promise<DayView> {
@@ -37,7 +40,7 @@ async function setup() {
 describe('useDayView', () => {
   beforeEach(() => {
     vi.mocked(getDayView).mockImplementation(onThe26th)
-    vi.mocked(addEntry).mockResolvedValue(added)
+    vi.mocked(addEntry).mockResolvedValue({ view: added, problem: null })
   })
 
   it('starts with today', async () => {
@@ -127,7 +130,7 @@ describe('useDayView', () => {
     const slow = deferred<DayView>()
     vi.mocked(getDayView).mockReturnValueOnce(slow.promise)
     // The reload starts while the entry is being added and answers last.
-    const adding = deferred<DayView>()
+    const adding = deferred<AddEntryResult>()
     vi.mocked(addEntry).mockReturnValue(adding.promise)
     let add!: Promise<void>
     act(() => {
@@ -135,7 +138,7 @@ describe('useDayView', () => {
       void result.current.reload()
     })
     await act(async () => {
-      adding.resolve(added)
+      adding.resolve({ view: added, problem: null })
       await add
     })
     await act(async () => slow.resolve(today))
@@ -144,13 +147,13 @@ describe('useDayView', () => {
 
   it('stays on a day chosen while an entry was being added, and reads it again', async () => {
     const result = await setup()
-    const adding = deferred<DayView>()
+    const adding = deferred<AddEntryResult>()
     vi.mocked(addEntry).mockReturnValue(adding.promise)
     let add!: Promise<void>
     act(() => void (add = result.current.add('Mail')))
     await act(() => result.current.show(yesterday.date))
     await act(async () => {
-      adding.resolve(added)
+      adding.resolve({ view: added, problem: null })
       await add
     })
     expect(result.current.view).toEqual(yesterday)
@@ -166,6 +169,70 @@ describe('useDayView', () => {
     await act(() => expect(result.current.add('Mail')).rejects.toBe(failure))
     expect(result.current.view).toEqual(today)
     expect(result.current.error).toBeNull()
+  })
+
+  it('clears_and_reports_when_the_entry_was_added_but_not_read_again', async () => {
+    const result = await setup()
+    const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
+    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    // Resolves: the entry is in the file, so it must not be entered again.
+    await act(() => result.current.add('Mail'))
+    expect(result.current.addProblem).toBe(problem)
+    expect(result.current.error).toBeNull()
+    expect(result.current.view).toEqual(today)
+    // Reading the day again, which the entry itself causes, does not remove it.
+    await act(() => result.current.reload())
+    expect(result.current.addProblem).toBe(problem)
+  })
+
+  it('shows_the_new_view_along_with_a_problem_that_came_with_it', async () => {
+    const result = await setup()
+    const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
+    vi.mocked(addEntry).mockResolvedValue({ view: added, problem })
+    await act(() => result.current.add('Mail'))
+    expect(result.current.view).toEqual(added)
+    expect(result.current.addProblem).toBe(problem)
+    expect(result.current.error).toBeNull()
+    // Neither a successful read nor another day removes it.
+    await act(() => result.current.reload())
+    await act(() => result.current.show(yesterday.date))
+    expect(result.current.addProblem).toBe(problem)
+  })
+
+  it('removes_the_problem_with_the_next_add_whether_it_succeeds_or_fails', async () => {
+    const result = await setup()
+    const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem })
+    await act(() => result.current.add('Mail'))
+    expect(result.current.addProblem).toBe(problem)
+
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem: null })
+    await act(() => result.current.add('Next'))
+    expect(result.current.addProblem).toBeNull()
+
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem })
+    await act(() => result.current.add('Again'))
+    expect(result.current.addProblem).toBe(problem)
+    const failure = { kind: 'io', message: 'disk full' }
+    vi.mocked(addEntry).mockRejectedValueOnce(failure)
+    await act(() => expect(result.current.add('Last')).rejects.toBe(failure))
+    expect(result.current.addProblem).toBeNull()
+  })
+
+  it('reports_a_problem_also_when_the_user_has_moved_on_while_adding', async () => {
+    const result = await setup()
+    const adding = deferred<AddEntryResult>()
+    vi.mocked(addEntry).mockReturnValue(adding.promise)
+    let add!: Promise<void>
+    act(() => void (add = result.current.add('Mail')))
+    await act(() => result.current.show(yesterday.date))
+    const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
+    await act(async () => {
+      adding.resolve({ view: null, problem })
+      await add
+    })
+    expect(result.current.view).toEqual(yesterday)
+    expect(result.current.addProblem).toBe(problem)
   })
 
   it('keeps the view and tells why a reload failed until one succeeds', async () => {

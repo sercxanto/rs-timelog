@@ -5,6 +5,7 @@
   --line: #d1d5db;
   --warning: #fdf0c3;
   --error: #fbdcdc;
+  --highlight: #dbe7fb;
 
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
@@ -21,6 +22,7 @@
     --line: #3f4147;
     --warning: #52430f;
     --error: #5c2424;
+    --highlight: #2c4266;
   }
 }
 
@@ -194,20 +196,80 @@ input {
   padding: 0.5rem 0.75rem;
 }
 
-.entry-input-row input {
+/* Holds the list of suggestions, which lies above the field. */
+.entry-field {
+  position: relative;
   flex: 1;
   min-width: 0;
+}
+
+.entry-field input {
+  box-sizing: border-box;
+  width: 100%;
   padding: 0.25rem 0.5rem;
+}
+
+/* About 12 lines high, scrolling beyond that. */
+.suggestion-list {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  max-height: calc(12 * 1.6em);
+  margin: 0 0 2px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  background: var(--background);
+  box-shadow: 0 -2px 6px rgb(0 0 0 / 15%);
+}
+
+.suggestion {
+  padding: 0.1rem 0.5rem;
+  line-height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.suggestion:hover {
+  background: var(--line);
+}
+
+.suggestion-selected,
+.suggestion-selected:hover {
+  background: var(--highlight);
 }
 
 .entry-input .banner {
   border-top: 1px solid var(--line);
 }
 
-.totals {
+.entry-line {
   display: flex;
-  gap: 1.5rem;
-  min-height: 1.5em;
+  align-items: flex-start;
+}
+
+.entry-line .entry-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Level with the field, which has the padding of its row above it. */
+.since-last {
+  padding: 0.65rem 0.75rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
   padding: 0.4rem 0.75rem;
   border-top: 1px solid var(--line);
+}
+
+.footer p {
+  margin: 0;
 }

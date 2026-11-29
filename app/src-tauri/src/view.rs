@@ -5,26 +5,21 @@ use std::path::Path;
 use chrono::{Days, NaiveDate, NaiveTime};
 use timelog_core::{
     Diagnostic, DiagnosticKind, EntryKind, ParsedLog, TimedEntry, Window, format_hhmm,
-    timed_entries, totals,
+    timed_entries,
 };
 use timelog_file::LogFileStatus;
 
 use crate::dto::{
     DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView, LogFileStatusView,
-    TotalsView,
 };
 
 /// How many characters of a line a diagnostic shows.
 const DIAGNOSTIC_TEXT_LIMIT: usize = 200;
 
-/// Where a view comes from, and what is wrong there apart from lines of the log.
+/// Where a view comes from.
 pub struct Source<'a> {
     pub log_path: &'a Path,
     pub log_file_status: LogFileStatus,
-    /// Why the settings file cannot be used, if it cannot.
-    pub settings_error: Option<String>,
-    /// Whether new entries are refused.
-    pub adding_disabled: bool,
 }
 
 /// The view of the virtual day `date`, `today` being the current one and `vm`
@@ -39,7 +34,6 @@ pub fn build_day_view(
     source: Source,
 ) -> DayView {
     let entries = timed_entries(&log.entries, Window::day(date, vm), vm);
-    let sums = totals(&entries);
     DayView {
         date: date.to_string(),
         prev_date: (date - Days::new(1)).to_string(),
@@ -52,13 +46,7 @@ pub fn build_day_view(
             LogFileStatus::FolderMissing => LogFileStatusView::FolderMissing,
         },
         entries: entries.into_iter().map(entry_view).collect(),
-        totals: TotalsView {
-            work_minutes: sums.work_minutes(),
-            slack_minutes: sums.slack_minutes(),
-        },
         diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
-        settings_error: source.settings_error,
-        adding_disabled: source.adding_disabled,
     }
 }
 
@@ -98,7 +86,7 @@ mod tests {
     use timelog_core::parse_log;
 
     use super::*;
-    use crate::dto::{DiagnosticKindView, DiagnosticView, EntryKindView, TotalsView};
+    use crate::dto::{DiagnosticKindView, DiagnosticView, EntryKindView};
 
     const SAMPLE: &str = "\
 2026-11-25 17:00: Projekt A: Abschluss
@@ -120,8 +108,6 @@ mod tests {
         Source {
             log_path: Path::new("/logs/timelog.txt"),
             log_file_status: LogFileStatus::Exists,
-            settings_error: None,
-            adding_disabled: false,
         }
     }
 
@@ -145,7 +131,6 @@ mod tests {
         assert_eq!(view.next_date, "2026-11-27");
         assert!(view.is_today);
         assert_eq!(view.log_path, "/logs/timelog.txt");
-        assert_eq!(view.settings_error, None);
     }
 
     #[test]
@@ -181,20 +166,13 @@ mod tests {
     }
 
     #[test]
-    fn tells_the_kinds_of_the_entries_and_sums_them_up() {
+    fn tells_the_kinds_of_the_entries() {
         use EntryKindView::{Ignored, Slack, Work};
 
         let view = view_of(SAMPLE, d(2026, 11, 26));
         assert_eq!(
             view.entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
             [Work, Work, Work, Slack, Ignored, Work]
-        );
-        assert_eq!(
-            view.totals,
-            TotalsView {
-                work_minutes: 120,
-                slack_minutes: 20
-            }
         );
     }
 
@@ -208,7 +186,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["17:00", "01:30"]
         );
-        assert_eq!(view.totals.work_minutes, 510);
         let midnight = build_day_view(
             &parse_log(SAMPLE.as_bytes()),
             d(2026, 11, 25),
@@ -220,16 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_day_has_no_entries_and_zero_totals() {
+    fn an_empty_day_has_no_entries() {
         let view = view_of(SAMPLE, d(2026, 11, 1));
         assert!(view.entries.is_empty());
-        assert_eq!(
-            view.totals,
-            TotalsView {
-                work_minutes: 0,
-                slack_minutes: 0
-            }
-        );
     }
 
     #[test]
@@ -285,26 +255,6 @@ mod tests {
             NaiveTime::MIN,
             source,
         )
-    }
-
-    #[test]
-    fn passes_the_settings_error_on() {
-        let view = view_from(Source {
-            settings_error: Some("broken".to_string()),
-            ..source()
-        });
-        assert_eq!(view.settings_error.as_deref(), Some("broken"));
-        assert!(!view.adding_disabled);
-    }
-
-    #[test]
-    fn says_whether_adding_is_disabled() {
-        let view = view_from(Source {
-            adding_disabled: true,
-            ..source()
-        });
-        assert!(view.adding_disabled);
-        assert!(!view_from(source()).adding_disabled);
     }
 
     #[test]

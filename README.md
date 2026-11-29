@@ -19,15 +19,19 @@ incompatible format (`+project @task`).
 
 ## Status
 
-rs-timelog is at stage 1 of 4 and does much less than gtimelog. There is no release yet. On macOS
+rs-timelog is at stage 2 of 4 and does less than gtimelog. There is no release yet. On macOS
 it has only had a short trial, and it has not been run on Windows yet.
 
 What works:
 
-- The window shows one day: each entry with its end time and duration, and the totals of work and
-  slacking. You can go to other days.
-- Typing a text and pressing Enter (or **Add**) appends an entry ending now. `**` in the text marks
-  slacking, `***` marks an entry that counts towards neither total.
+- The window shows one day: each entry with its end time and duration, and below them the totals of
+  work and slacking with those of the week, and for today the time left, the time at the office and
+  the time since the last entry. A window showing today switches to the new day by itself after
+  the virtual midnight. You can go to other days.
+- Typing a text and pressing Enter (or **Add**) appends an entry ending now, or at a time you give
+  in front of the text. `**` in the text marks slacking, `***` marks an entry that counts towards
+  neither total. While you type, earlier entries are suggested. See
+  [Adding entries](#adding-entries).
 - An entry is a single line. Pasting or dropping text with a line break between its parts into the
   field inserts nothing and says why. Line breaks at the start or end of such text do no harm.
 - rs-timelog changes the log file only by appending to its end. It does not append to a file saved
@@ -38,18 +42,16 @@ What works:
   **Open in editor** opens it in the program your system uses for it. Use that to correct entries.
 - At the first start, rs-timelog looks for your gtimelog file and takes over gtimelog's settings
   once.
+- rs-timelog runs only once. Starting it a second time brings the window of the first one to the
+  front and puts the cursor into the entry field. On Linux this needs a desktop session bus, which
+  desktops have; without one, a second start is not prevented.
 - A command line tool prints day, week and month totals, to compare them with gtimelog.
 
 Not there yet:
 
-- **Time corrections.** `10:30 Mail`, `-15 Mail` or `+5 Mail` are not interpreted: the whole text
-  is saved as it is, with the current time.
-- Auto-completion
 - Grouped and category views, week and month views, search, reports
-- Remaining work time and the week summary in the window
 - Tray icon, autostart, a settings dialog
 - Translations (the interface is English only)
-- Limiting rs-timelog to one running instance
 
 Not planned for version 1: editing entries in rs-timelog, including the last one. Correct them in
 your editor.
@@ -179,6 +181,87 @@ hours, office hours and start of the day that will apply. **Continue** saves the
 the chosen log file. If you close the window instead, no settings are saved. An existing log file is
 not changed.
 
+## Adding entries
+
+Type what you have done into the field below the entries and press Enter or **Add**. The entry
+ends now, and the field is empty at once, so you can go on typing. An entry is one line.
+
+`**` in the text marks slacking, `***` an entry that counts towards neither total.
+
+### Time corrections
+
+If you forgot to enter something, say when it ended at the start of the text:
+
+| You type | The entry ends |
+| --- | --- |
+| `09:30 Review` | at 09:30 |
+| `-15 Mail` | 15 minutes before now |
+| `+20 Mail` | 20 minutes after the last entry of the day |
+
+The time and the text must be separated by a space. The time is not part of the text that is
+saved. With a correction that is not allowed, or none at all, the text is saved unchanged and the
+entry ends now:
+
+- The time must not be in the future, and not before the last entry in the file.
+- `+N` and `-N` take N from 1 to 199, without a leading zero.
+- `+N` is no correction if there is no entry yet on the current (virtual) day: the text is then
+  saved unchanged and the entry ends now.
+- `HH:MM` before the virtual midnight counts as a time of the next calendar day, because the day
+  has not ended yet.
+- Digits are ASCII digits, and the space can be any white space character.
+
+### Suggestions
+
+While you type, the earlier entries that contain the characters you typed in this order appear in a
+list above the field. Case does not matter, and every typed character needs a place of its own in
+the suggestion: `ml` finds `Mail`, but `ll` does not. The list shows the entries used last first,
+at most 50 of them.
+
+| Key | Effect |
+| --- | --- |
+| ↓ and ↑ | select a suggestion; ↑ goes back to your own text |
+| Enter | puts the selected suggestion into the field; Enter again adds it |
+| Escape | closes the list until you type again |
+| Page Up and Page Down | step back and forward through the earlier entries that start with what you typed (capitals matter here), without the list |
+
+A time correction you typed stays in front of the suggestion you pick. Suggestions come from the
+last 1000 different entries. Set `completion = false` in the [settings](#settings) to switch the
+list off; Page Up and Page Down still work.
+
+### Footer
+
+Below the entries, for the day shown:
+
+- **Work** and **Slacking** of the day, with the sums of its week (Monday to Sunday) and the
+  average per day on which there is an entry.
+- Only for today:
+  - **Time left**: `hours` minus the work of the day, counting the time since the last entry as
+    work, and the time at which the day's work is done if you go on working. Once it is done, it
+    says when that was and how much overtime there is. A `**` in the field counts the time since
+    the last entry as slacking instead.
+  - **At office**: the work and slacking of the day plus the time since the last entry, with what
+    is left of `office-hours`, or the overtime.
+- The time since the last entry stands right of the entry field.
+
+It is updated every 5 seconds and whenever you change the text. `hours = 0` hides the time left,
+`office-hours = 0` the time at the office.
+
+## Differences from gtimelog
+
+rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
+
+- **Order of the suggestions:** the entries used last come first, and there are at most 50.
+  gtimelog shows all that fit, with the oldest on top.
+- **Search:** each typed character needs its own place in the suggestion. gtimelog lets one place
+  fit several characters, so there `ll` finds `Mail`.
+- **Time correction and suggestions:** a time correction typed in front of the text stays in front
+  of a suggestion, and of an entry you page to with Page Up and Page Down. gtimelog does not keep
+  it.
+- **Digits and white space in a time correction:** only ASCII digits count, and white space is what
+  Rust counts as white space. gtimelog takes any digit of Unicode, and Python's white space.
+- **Time since the last entry:** if the last entry of today lies in the future, the time since it
+  is 0, not negative.
+
 ## Settings
 
 There is no settings dialog yet. Edit the file `settings.toml` by hand:
@@ -198,13 +281,13 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | --- | --- | --- | --- |
 | `log-file` | not set | path of the log file | yes |
 | `virtual-midnight` | `"02:00"` | time at which a new day starts, `"HH:MM"` in quotes | yes |
-| `hours` | `8.0` | hours of work per day, 0 to 24 | no, stored for later |
-| `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24 | no, stored for later |
+| `hours` | `8.0` | hours of work per day, 0 to 24; 0 hides the time left | yes |
+| `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24; 0 hides the time at the office | yes |
 | `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` | no, stored for later |
 | `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` | no, stored for later |
 | `report-style` | `"plain"` | `"plain"` or `"categorized"` | no, stored for later |
 | `name` | `""` | your name for report headings | no, stored for later |
-| `completion` | `true` | auto-completion, `true` or `false` | no, stored for later |
+| `completion` | `true` | suggestions while typing, `true` or `false` | yes |
 | `language` | not set | language of the interface | no, stored for later |
 | `autostart` | `false` | start at login, `true` or `false` | no, stored for later |
 | `close-to-tray` | `false` | keep running in the tray when closed, `true` or `false` | no, stored for later |
@@ -339,18 +422,28 @@ rs-timelog-cli totals --date 2026-11-26 --file path/to/timelog.txt --virtual-mid
 - For a file with a byte order mark or invalid UTF-8, results can differ: gtimelog 0.12 drops the
   first line after a byte order mark and cannot read invalid UTF-8, rs-timelog reads both.
 
-The tool can also append entries; see `rs-timelog-cli append --help`.
+The tool can also append entries; see `rs-timelog-cli append --help`. It understands
+[time corrections](#time-corrections) too. Put `--` in front of a text that starts with `-`, or
+the tool takes it for an option:
+
+```sh
+rs-timelog-cli append -- -15 Mail
+```
 
 ## Known limitations
 
-- A window showing today does not switch to a new day on its own. It does so the next time it reads
-  the file: after a change of the file, when it gets the focus, or with **Reload**. **Today** always
-  shows the current day.
 - Changes to the log file are not noticed by themselves if the file is a symbolic link to a file in
   another folder, or if its folder was missing at start or removed while rs-timelog was running.
   Reading on focus and **Reload** still work; a restart restores watching a folder that is back.
-- If adding an entry reports an error, look into the log file before trying again: the entry may
-  already be there.
+- What to do after an error when adding an entry depends on what the message says:
+  - Nothing was written: you can try again. The text comes back into the field if it is empty.
+    If you have typed something else by then, the message names the text that was not added.
+  - Part of the entry may be in the file: look at the end of the file before trying again. With
+    new text in the field the message says "Maybe not added" and the text; otherwise the text
+    comes back.
+  - The system could not confirm that the entry is on the disk, or the entry was added but the file
+    could not be read again: the entry counts as added, so do not add it again. These messages stay
+    until you add the next entry.
 - **AppImage:** programs that rs-timelog starts (your editor, and `gsettings` at the first start)
   inherit the AppImage's library settings. On some distributions this may keep the editor from
   starting, or make the import skip GSettings. The `.deb` does not do this.

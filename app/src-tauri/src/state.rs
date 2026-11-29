@@ -1,13 +1,18 @@
-//! What the app knows while it runs: its settings and where they came from.
+//! What the app knows while it runs: its settings and where they came from,
+//! and the log file as last read.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use timelog_core::{
-    Env, GtimelogValues, LOG_FILE_NAME, LogFileEntry, Settings, expand_tilde, gtimelog_dirs,
+    Env, GtimelogValues, LOG_FILE_NAME, LogFileEntry, ParsedLog, Settings, expand_tilde,
+    gtimelog_dirs,
 };
+use timelog_file::read_log;
 
 use crate::first_start::{StartupKind, startup_state_for};
+use crate::log_cache::LogCache;
 use crate::settings_store::{self, SettingsLoad};
 use crate::watch::{self, LogWatcher};
 
@@ -61,7 +66,12 @@ impl Config {
 
     /// The log file: the one of the settings, or else the one gtimelog uses.
     pub fn log_path(&self) -> PathBuf {
-        with_system_env(|env| resolve_log_path(&self.settings, env))
+        with_system_env(|env| self.log_path_in(env))
+    }
+
+    /// [`Self::log_path`] as seen in `env`.
+    pub fn log_path_in(&self, env: &Env) -> PathBuf {
+        resolve_log_path(&self.settings, env)
     }
 }
 
@@ -90,10 +100,16 @@ fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
 }
 
 /// The state shared by the commands.
+///
+/// Whoever needs both locks takes the one on `config` first, then the one on
+/// `cache`.
 pub struct AppState {
     config: Mutex<Config>,
     /// Watches the log file in use, if it can be watched.
     watcher: Mutex<Option<LogWatcher>>,
+    /// The log file as last read, for display only: nothing is ever appended
+    /// on the grounds of it.
+    cache: Mutex<Option<LogCache>>,
 }
 
 impl AppState {
@@ -101,6 +117,7 @@ impl AppState {
         Self {
             config: Mutex::new(config),
             watcher: Mutex::new(None),
+            cache: Mutex::new(None),
         }
     }
 
@@ -114,6 +131,31 @@ impl AppState {
     /// The log file in use.
     pub fn log_path(&self) -> PathBuf {
         self.lock().log_path()
+    }
+
+    /// Keeps `log`, just read from `path`, in place of what was kept before.
+    pub fn store_log(&self, path: PathBuf, log: ParsedLog) {
+        *self.lock_cache() = Some(LogCache::new(path, log));
+    }
+
+    /// Calls `f` with the log file at `path` as last read. If nothing is kept
+    /// for that file, it is read and kept first.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file has to be read and cannot be.
+    pub fn with_log<T>(&self, path: &Path, f: impl FnOnce(&LogCache) -> T) -> io::Result<T> {
+        let mut cache = self.lock_cache();
+        if let Some(kept) = cache.as_ref().filter(|kept| kept.path == path) {
+            return Ok(f(kept));
+        }
+        let kept = cache.insert(LogCache::new(path.to_path_buf(), read_log(path)?));
+        Ok(f(kept))
+    }
+
+    fn lock_cache(&self) -> MutexGuard<'_, Option<LogCache>> {
+        // A panic leaves either the old state or the new one.
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Watches the log file in use and calls `on_change` when it changes, in
@@ -291,6 +333,80 @@ mod tests {
             old_calls.recv_timeout(ARRIVAL),
             Err(RecvTimeoutError::Disconnected)
         );
+    }
+
+    const LOG: &str = "2026-11-26 08:30: arrived\n2026-11-26 09:15: Mail\n";
+
+    /// The candidates of completion for `path` that `state` gives.
+    fn candidates(state: &AppState, path: &Path) -> Vec<String> {
+        state
+            .with_log(path, |cache| cache.completion.candidates().to_vec())
+            .unwrap()
+    }
+
+    #[test]
+    fn suggestions_come_from_the_cache_without_reading_the_file() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        fs::write(&path, LOG).unwrap();
+        let state = state_for(&path);
+        state.store_log(path.clone(), read_log(&path).unwrap());
+        // Read again, the file would give no candidates at all.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
+    }
+
+    #[test]
+    fn without_a_stored_log_the_file_is_read_and_kept() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        fs::write(&path, LOG).unwrap();
+        let state = state_for(&path);
+        assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
+    }
+
+    #[test]
+    fn another_log_file_is_read_afresh() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        let other = directory.path().join("other.txt");
+        fs::write(&path, LOG).unwrap();
+        fs::write(&other, "2026-11-26 10:00: Review\n").unwrap();
+        let state = state_for(&path);
+        state.store_log(path.clone(), read_log(&path).unwrap());
+        assert_eq!(candidates(&state, &other), ["Review"]);
+        // Which is kept from now on.
+        fs::remove_file(&other).unwrap();
+        assert_eq!(candidates(&state, &other), ["Review"]);
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_read_is_an_error_and_not_kept() {
+        // A directory cannot be read as a file.
+        let directory = TempDir::new().unwrap();
+        let state = state_for(&directory.path().join("timelog.txt"));
+        assert!(state.with_log(directory.path(), |_| ()).is_err());
+        assert!(state.cache.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn reading_the_day_refreshes_the_cache() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        fs::write(&path, LOG).unwrap();
+        let state = state_for(&path);
+        assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        io::Write::write_all(&mut file, b"2026-11-26 10:00: Review\n").unwrap();
+        drop(file);
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 26)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        crate::commands::day_view_at(&state, None, now).unwrap();
+        assert_eq!(candidates(&state, &path), ["Review", "Mail", "arrived"]);
     }
 
     #[test]

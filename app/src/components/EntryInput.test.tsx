@@ -1,21 +1,60 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { browseHistory, getSuggestions } from '../api'
+import type { SuggestionView } from '../bindings/SuggestionView'
 import { deferred } from '../testData'
 import { EntryInput } from './EntryInput'
 
+vi.mock('../api')
+
 type Submit = (text: string) => Promise<void>
 
-/** Renders the entry field with `onSubmit`. */
-function setup(onSubmit = vi.fn<Submit>().mockResolvedValue(undefined)) {
+/** Renders the entry field with `onSubmit` and `onTextChange`. */
+function setup(
+  onSubmit = vi.fn<Submit>().mockResolvedValue(undefined),
+  onTextChange?: (text: string) => void,
+) {
   const user = userEvent.setup()
-  render(<EntryInput onSubmit={onSubmit} />)
-  const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New entry' })
+  render(<EntryInput onSubmit={onSubmit} onTextChange={onTextChange} />)
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
   const button = screen.getByRole('button', { name: 'Add' })
   return { user, field, button, onSubmit }
 }
 
+/** What the Rust side suggests for any text starting with "p". */
+const suggested: SuggestionView[] = [
+  { text: 'Pause', label: 'Pause' },
+  { text: 'Projekt A: Review', label: 'Projekt A: Review' },
+  { text: 'Projekt B: Planung', label: 'Projekt B: Planung' },
+]
+
+/** The list of suggestions, once it is there. */
+const suggestionList = () => screen.findByRole('listbox', { name: 'Suggestions' })
+
+/** The labels of the suggestions shown. */
+async function labels() {
+  const list = await suggestionList()
+  return within(list)
+    .getAllByRole('option')
+    .map((option) => option.textContent)
+}
+
+/** The option that is selected, if any. */
+function selectedOption() {
+  return screen.queryByRole('option', { selected: true })
+}
+
 describe('EntryInput', () => {
+  beforeEach(() => {
+    vi.mocked(getSuggestions).mockImplementation(async (text) =>
+      text.toLowerCase().startsWith('p') ? suggested : [],
+    )
+    vi.mocked(browseHistory).mockResolvedValue({ position: 0, text: null })
+    // Not there in jsdom.
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
   it('submits_on_enter_and_clears', async () => {
     const { user, field, onSubmit } = setup()
     await user.type(field, '  Projekt A: Review {Enter}')
@@ -70,51 +109,327 @@ describe('EntryInput', () => {
     expect(document.activeElement).toBe(field)
   })
 
-  it('submits_only_once_while_a_submit_is_pending', async () => {
-    const pending = deferred<void>()
-    const { user, field, button, onSubmit } = setup(
-      vi.fn<Submit>().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined),
-    )
-    await user.type(field, 'Mail{Enter}{Enter}')
-    await user.click(button)
+  it('enter_confirming_a_composition_does_not_submit', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail' } })
+    // WebKit reports the Enter that ends a composition with this key code.
+    // The browser must not submit the form with it either, so it is prevented.
+    expect(fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })).toBe(false)
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(false)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(field.value).toBe('Mail')
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 13 })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+  })
 
+  it('enter_right_after_a_composition_ends_does_not_submit', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail ¨' } })
+    // As Safari on macOS reports Option+u followed by Enter: the composition
+    // ends first, then the Enter comes with the composed text in its key.
+    fireEvent.compositionEnd(field, { data: '¨' })
+    expect(fireEvent.keyDown(field, { key: '¨\r', code: 'Enter', keyCode: 13 })).toBe(false)
+    fireEvent.keyUp(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(field.value).toBe('Mail ¨')
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail ¨')
+  })
+
+  it('enter_after_a_composition_ended_by_a_letter_submits', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Müll' } })
+    // Option+u, then u: the composition ends while the u is down.
+    fireEvent.compositionEnd(field, { data: 'ü' })
+    fireEvent.keyUp(field, { key: 'u', code: 'KeyU', keyCode: 85 })
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Müll')
+  })
+
+  it('an_enter_is_known_by_its_code_too', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail' } })
+    expect(fireEvent.keyDown(field, { key: 'x\r', code: 'Enter', keyCode: 13 })).toBe(false)
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+  })
+
+  it('other_keys_of_a_composition_are_left_to_the_input_method', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    // Not prevented either, so that the input method gets them.
+    expect(fireEvent.keyDown(field, { key: 'ArrowDown', isComposing: true })).toBe(true)
+    expect(fireEvent.keyDown(field, { key: 'ArrowDown', keyCode: 229 })).toBe(true)
+    expect(fireEvent.keyDown(field, { key: 'PageUp', isComposing: true })).toBe(true)
+    expect(selectedOption()).toBeNull()
+    expect(browseHistory).not.toHaveBeenCalled()
+    // The list is still open: Escape of a composition does not close it.
+    expect(fireEvent.keyDown(field, { key: 'Escape', isComposing: true })).toBe(true)
+    expect(screen.queryByRole('listbox')).not.toBeNull()
+    // Without a composition the same key is handled.
+    await user.keyboard('{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Pause')
+  })
+
+  it('clears_the_field_right_on_enter', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    expect(field.value).toBe('')
     await act(async () => pending.resolve())
     expect(field.value).toBe('')
-    // Afterwards the next entry can be submitted.
-    await user.type(field, 'Review{Enter}')
-    expect(onSubmit).toHaveBeenLastCalledWith('Review')
-    expect(onSubmit).toHaveBeenCalledTimes(2)
   })
 
   it('keeps_what_is_typed_while_a_submit_is_pending', async () => {
     const pending = deferred<void>()
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
-    await user.type(field, 'Review')
-    expect(field.value).toBe('MailReview')
+    await user.type(field, 'Next')
     await act(async () => pending.resolve())
-    // Only what has been entered goes.
-    expect(field.value).toBe('Review')
+    expect(field.value).toBe('Next')
   })
 
-  it('keeps_a_text_replaced_while_a_submit_is_pending', async () => {
+  it('puts_the_text_back_when_a_submit_fails', async () => {
     const pending = deferred<void>()
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
-    await user.clear(field)
-    await user.type(field, 'Review')
-    await act(async () => pending.resolve())
-    expect(field.value).toBe('Review')
-  })
-
-  it('keeps_everything_when_a_pending_submit_fails', async () => {
-    const pending = deferred<void>()
-    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
-    await user.type(field, 'Mail{Enter}')
-    await user.type(field, ' and more')
+    expect(field.value).toBe('')
     await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
-    expect(field.value).toBe('Mail and more')
+    expect(field.value).toBe('Mail')
+    expect(screen.getByRole('alert').textContent).toBe('disk full')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('names_the_text_that_was_not_added_when_the_field_has_new_text', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next')
+    await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
+    expect(field.value).toBe('Next')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('disk full')
+    expect(alert.textContent).toContain('Not added: Mail')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('says_maybe_not_added_when_the_text_may_be_in_the_file', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next')
+    const message = 'Part of it may be in the file now: look at its end before trying again.'
+    await act(async () => pending.reject({ kind: 'maybeWritten', message }))
+    expect(field.value).toBe('Next')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain(message)
+    expect(alert.textContent).toContain('Maybe not added: Mail')
+    expect(alert.textContent).not.toContain('Not added')
+  })
+
+  it('submits_only_once_while_a_submit_is_pending', async () => {
+    const pending = deferred<void>()
+    const { user, field, button, onSubmit } = setup(
+      vi.fn<Submit>().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined),
+    )
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next{Enter}')
+    await user.click(button)
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+    expect(field.value).toBe('Next')
+
+    await act(async () => pending.resolve())
+    expect(field.value).toBe('Next')
+    // Afterwards the next entry can be submitted.
+    await user.type(field, '{Enter}')
+    expect(onSubmit).toHaveBeenLastCalledWith('Next')
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    expect(field.value).toBe('')
+  })
+
+  it('shows_suggestions_while_typing', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'pa')
+    expect(getSuggestions).toHaveBeenLastCalledWith('pa')
+    expect(await labels()).toEqual(['Pause', 'Projekt A: Review', 'Projekt B: Planung'])
+    expect(field.getAttribute('aria-expanded')).toBe('true')
+    expect(field.getAttribute('aria-autocomplete')).toBe('list')
+    expect(field.getAttribute('aria-controls')).toBe((await suggestionList()).id)
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
+  })
+
+  it('names_the_list_only_while_it_is_open', async () => {
+    const { user, field } = setup()
+    expect(field.getAttribute('aria-controls')).toBeNull()
+    await user.type(field, 'p')
+    await suggestionList()
+    expect(field.getAttribute('aria-controls')).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.getAttribute('aria-controls')).toBeNull()
+  })
+
+  it('down_and_enter_take_a_suggestion_without_submitting', async () => {
+    const { user, field, onSubmit } = setup()
+    await user.type(field, '-15 pa')
+    vi.mocked(getSuggestions).mockResolvedValue([
+      { text: '-15 Pause', label: 'Pause' },
+      { text: '-15 Projekt A: Review', label: 'Projekt A: Review' },
+    ])
+    await user.type(field, 'r')
+    expect(await labels()).toEqual(['Pause', 'Projekt A: Review'])
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Projekt A: Review')
+    expect(field.getAttribute('aria-activedescendant')).toBe(selectedOption()?.id)
+    await user.keyboard('{Enter}')
+    expect(field.value).toBe('-15 Projekt A: Review')
+    expect(field.selectionStart).toBe(field.value.length)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('enter_without_a_selection_submits', async () => {
+    const { user, field, onSubmit } = setup()
+    await user.type(field, 'pa')
+    await suggestionList()
+    await user.keyboard('{Enter}')
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('pa')
+  })
+
+  it('up_from_the_first_suggestion_goes_back_to_the_field', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    await user.keyboard('{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Pause')
+    await user.keyboard('{ArrowUp}')
+    expect(selectedOption()).toBeNull()
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
+    // The list stays open, and up again goes to the last one, where down stays.
+    await user.keyboard('{ArrowUp}')
+    expect(selectedOption()?.textContent).toBe('Projekt B: Planung')
+    await user.keyboard('{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Projekt B: Planung')
+    expect(field.value).toBe('p')
+  })
+
+  it('escape_closes_the_list', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    await user.keyboard('{ArrowDown}{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.value).toBe('p')
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
+    // Until the user changes the text again.
+    await user.type(field, 'a')
+    expect(await labels()).toHaveLength(3)
+    expect(selectedOption()).toBeNull()
+  })
+
+  it('clicking_a_suggestion_takes_it_and_keeps_the_focus', async () => {
+    const { user, field, onSubmit } = setup()
+    await user.type(field, 'pa')
+    await suggestionList()
+    await user.click(screen.getByRole('option', { name: 'Projekt A: Review' }))
+    expect(field.value).toBe('Projekt A: Review')
+    expect(document.activeElement).toBe(field)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('ignores_suggestions_for_an_older_text', async () => {
+    const older = deferred<SuggestionView[]>()
+    const newer = deferred<SuggestionView[]>()
+    vi.mocked(getSuggestions).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    const { user, field } = setup()
+    await user.type(field, 'pr')
+    expect(getSuggestions).toHaveBeenNthCalledWith(1, 'p')
+    expect(getSuggestions).toHaveBeenNthCalledWith(2, 'pr')
+    await act(async () => newer.resolve([{ text: 'Projekt A', label: 'Projekt A' }]))
+    await act(async () => older.resolve([{ text: 'Pause', label: 'Pause' }]))
+    expect(await labels()).toEqual(['Projekt A'])
+  })
+
+  it('a_late_answer_does_not_open_a_closed_list', async () => {
+    const answer = deferred<SuggestionView[]>()
+    vi.mocked(getSuggestions).mockReturnValueOnce(answer.promise)
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await user.tab()
+    await act(async () => answer.resolve(suggested))
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('page_up_and_down_browse_the_history', async () => {
+    vi.mocked(browseHistory).mockImplementation(async (_typed, position, delta) => {
+      const next = Math.max(0, Math.min(2, position + delta))
+      return { position: next, text: [null, 'Mittag', 'Migration'][next] }
+    })
+    const { user, field } = setup()
+    await user.type(field, 'Mi')
+    await user.keyboard('{PageUp}')
+    expect(browseHistory).toHaveBeenLastCalledWith('Mi', 0, 1)
+    expect(field.value).toBe('Mittag')
+    // What the history has added is selected, so typing replaces it.
+    expect(field.selectionStart).toBe(2)
+    expect(field.selectionEnd).toBe(6)
+    await user.keyboard('{PageUp}')
+    expect(browseHistory).toHaveBeenLastCalledWith('Mi', 1, 1)
+    expect(field.value).toBe('Migration')
+    expect(field.selectionStart).toBe(2)
+    await user.keyboard('{PageDown}')
+    expect(browseHistory).toHaveBeenLastCalledWith('Mi', 2, -1)
+    expect(field.value).toBe('Mittag')
+    await user.keyboard('{PageDown}')
+    expect(browseHistory).toHaveBeenLastCalledWith('Mi', 1, -1)
+    expect(field.value).toBe('Mi')
+    // Paging does not ask for suggestions.
+    expect(getSuggestions).toHaveBeenCalledTimes(2)
+  })
+
+  it('typing_resets_the_history_position', async () => {
+    vi.mocked(browseHistory).mockResolvedValue({ position: 1, text: 'Mittag' })
+    const { user, field } = setup()
+    await user.type(field, 'Mi')
+    await user.keyboard('{PageUp}')
+    expect(field.value).toBe('Mittag')
+    await user.keyboard('x')
+    expect(field.value).toBe('Mix')
+    await user.keyboard('{PageUp}')
+    expect(browseHistory).toHaveBeenLastCalledWith('Mix', 0, 1)
+  })
+
+  it('page_up_closes_the_list', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    await user.keyboard('{PageUp}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('the_list_closes_after_submit_and_on_blur', async () => {
+    const { user, field, onSubmit } = setup()
+    await user.type(field, 'pa')
+    await suggestionList()
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('pa')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await user.type(field, 'p')
+    await suggestionList()
+    await user.tab()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('reports_text_changes', async () => {
+    const onTextChange = vi.fn<(text: string) => void>()
+    vi.mocked(browseHistory).mockResolvedValue({ position: 1, text: 'Mittag' })
+    const { user, field } = setup(undefined, onTextChange)
+    await user.type(field, 'Mi')
+    await user.keyboard('{PageUp}{Enter}')
+    expect(onTextChange.mock.calls).toEqual([['M'], ['Mi'], ['Mittag'], ['']])
   })
 
   describe('text of several lines', () => {
@@ -176,6 +491,42 @@ describe('EntryInput', () => {
       const { field } = setup()
       expect(drop(field, dropped)).toBe(true)
       expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('refuses_a_paste_that_would_join_words_across_a_line_break', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review')
+      await user.paste('\nMail')
+      expect(field.value).toBe('Review')
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
+    })
+
+    it('takes_a_paste_with_a_line_break_at_the_end_of_the_field', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review ')
+      await user.paste('Mail\n')
+      expect(field.value).toBe('Review Mail')
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('refuses_a_paste_over_a_selection_that_leaves_text_around_the_break', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review Mail')
+      field.setSelectionRange(2, 6)
+      await user.paste('\n')
+      expect(field.value).toBe('Review Mail')
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
+    })
+
+    it('refuses_a_drop_with_a_line_break_into_a_non_empty_field', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review')
+      let inserted = true
+      act(() => {
+        inserted = drop(field, 'Mail\n')
+      })
+      expect(inserted).toBe(false)
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
     })
 
     it.each([

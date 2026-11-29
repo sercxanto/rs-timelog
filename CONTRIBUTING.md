@@ -11,8 +11,9 @@ They are written in German.
   12 lists the four stages.
 - [Briefing](rs-timelog-briefing.md): part of the design. Its section "Fakten zu gtimelog" is the
   binding description of the behaviour to reproduce. Where the two differ, the design wins.
-- [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md). Each stage gets its
-  own plan.
+- [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md) and
+  [plan of stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md). Each stage gets its own
+  plan.
 
 [Open points](docs/open-points.md) lists what reviews have left open. Check it when planning a
 stage, and delete entries that are done.
@@ -55,7 +56,9 @@ breaks one of these rules is a bug.
 - No new syntax in the file. Timestamps are local time as `YYYY-MM-DD HH:MM`, without seconds or
   time zone.
 
-All access to the contents of the log file goes through `timelog-file`.
+All access to the contents of the log file goes through `timelog-file`. The app keeps what it read
+of the log in a cache. It is for display only (suggestions, history, footer) and is never used for
+appending.
 
 ## Repository layout
 
@@ -67,6 +70,7 @@ All access to the contents of the log file goes through `timelog-file`.
 | `app/src-tauri` | The Tauri shell, crate `rs-timelog`: commands, the data sent to the interface, settings file, first start, `gsettings` calls, file watching, opening the editor. |
 | `app/src` | The user interface, React and TypeScript, built with Vite. |
 | `app/src/bindings` | TypeScript types generated from Rust. Do not edit. |
+| `app/e2e` | End-to-end tests (WebdriverIO and `tauri-driver`). |
 | `tests/compat` | Compatibility test against gtimelog. |
 | `.devcontainer` | Development container. |
 | `.github` | CI workflow and Dependabot configuration. |
@@ -79,7 +83,8 @@ Windows. Its build output goes to `$CARGO_TARGET_DIR`, not to `./target`.
 Without it you need:
 
 - Rust 1.91 or newer, with `rustfmt` and `clippy`
-- Node.js `^22.22.2`, `^24.15.0` or 26 and newer
+- Node.js `^22.22.2`, `^24.15.0` or 26 and newer; the [end-to-end tests](#end-to-end-tests) need
+  more recent ones
 - the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/); the CI installs
   those listed as `LINUX_PACKAGES` in [ci.yml](.github/workflows/ci.yml) on Ubuntu
 - Python 3 for the compatibility test
@@ -154,7 +159,47 @@ It needs network access to pypi.org and files.pythonhosted.org. It downloads gti
 checks it against the checksum PyPI publishes and puts `timelog.py` into the git-ignored
 `tests/compat/.cache/`. For the log files in `tests/compat/fixtures` it compares the day, week and
 month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
-entries. Run it after any change to parsing, totals or appending.
+entries. It also compares time corrections byte for byte with gtimelog (the correction cases in
+`tests/compat/compare.py`), for each virtual midnight. Run it after any change to parsing, totals,
+time corrections or appending. The test passes the text to `rs-timelog-cli append` after `--`, which
+a text that starts with `-` (a correction like `-15 Mail`) needs.
+
+## End-to-end tests
+
+The tests in `app/e2e` start the built app and drive it with
+[WebdriverIO](https://webdriver.io/) through `tauri-driver`. They need:
+
+- the WebDriver of the system: `webkit2gtk-driver` (apt) on Linux; on Windows `msedgedriver.exe`
+  that fits the installed WebView2 (the CI downloads it)
+- `tauri-driver`: `cargo install tauri-driver --locked`. The CI and the Dockerfile pin version
+  2.2.0. The dev container image has both once it is rebuilt; until then install them by hand,
+  once.
+- Node.js `>=22.23.4 <23`, `>=24.22.1 <25` or `>=26.12.1`, which the WebdriverIO packages require.
+  That is newer than the general line above.
+- free ports 4444 and 4445. The run refuses to start if something listens on them.
+
+Build the app with the configuration in `app/e2e/tauri.e2e.json` added. On Windows it opens the
+debugging port of WebView2 through the configuration: when the app runs with admin rights, as on
+GitHub's runners, WebView2 ignores the arguments `msedgedriver` sets in the environment. Other
+systems ignore it. On Linux, run the tests under a session bus, which the single instance needs:
+
+```sh
+(cd app && npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json && dbus-run-session -- npm run e2e)
+```
+
+The configuration lists the window again, because Tauri replaces lists when it merges. Keep it in
+line with `app/src-tauri/tauri.conf.json`.
+
+Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
+use a temporary home folder and do not touch your settings.
+
+**Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
+the known folders be redirected. They run only with the environment variable `CI=true`. An existing
+`settings.toml` is backed up as `settings.toml.e2e-backup` and put back afterwards. If a crashed
+run left that backup behind, the next run refuses to start: move it back to `settings.toml`, or
+delete it, first.
+
+**macOS** is not supported: there is no WebDriver for WKWebView.
 
 ## Running the app
 
@@ -172,6 +217,12 @@ touching real data, give it a temporary home folder. In the dev container:
 The window appears on the container's desktop: open <http://localhost:6080> (noVNC, password
 `vscode`). Stop the app with Ctrl+C. Plain `cargo tauri dev` runs it with the container user's
 files. Both need the npm packages installed.
+
+The app runs only once per session (the single instance plugin, keyed by the app identifier). If
+your installed rs-timelog is running, the sandboxed app exits at once and only brings that one
+forward, and that one writes to your real log. Quit it first. On Linux, you can also put
+`dbus-run-session --` in front of `cargo tauri dev`, which gives the sandbox a session bus of its
+own.
 
 Outside the dev container, `(cd app && npm run tauri dev)` starts it with your own files. The
 temporary home above is not meant for that case: rustup, for example, looks for its toolchains

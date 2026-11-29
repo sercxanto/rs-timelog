@@ -15,7 +15,10 @@ use timelog_core::{
 };
 use timelog_file::create_log_file;
 
-use crate::dto::{CommandError, FirstStartChoice, FirstStartInfo, ImportSourceView, StartupState};
+use crate::dto::{
+    CommandError, FirstStartChoice, FirstStartInfo, ImportSourceView, SettingsStatusView,
+    StartupState,
+};
 use crate::settings_store::{self, SettingsLoad};
 use crate::state::Config;
 
@@ -112,7 +115,9 @@ pub fn startup_state(
         *config = Config::load(config.settings_path.clone());
     }
     if config.first_start.is_none() {
-        return StartupState::Ready;
+        return StartupState::Ready {
+            settings: settings_status(config, env),
+        };
     }
     let rc_path = gtimelog_dirs(env).config_dir.join(RC_FILE_NAME);
     let (source, values) = detect_import(gsettings(), &rc_path, &read_rc);
@@ -128,6 +133,15 @@ pub fn startup_state(
     );
     config.first_start = Some(values);
     StartupState::FirstStart { info }
+}
+
+/// What the main window says about the settings of `config`.
+fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
+    SettingsStatusView {
+        error: config.settings_error.clone(),
+        adding_disabled: config.log_file_unknown,
+        log_path: config.log_path_in(env).display().to_string(),
+    }
 }
 
 /// Ends the first start: creates the log file if asked to and saves the
@@ -339,7 +353,21 @@ mod tests {
         ) -> FirstStartInfo {
             match self.env_with(vars, |env| startup_state(config, env, || gsettings)) {
                 StartupState::FirstStart { info } => info,
-                StartupState::Ready => panic!("not a first start"),
+                StartupState::Ready { .. } => panic!("not a first start"),
+            }
+        }
+
+        /// What the main window is told about the settings if they are fine, or
+        /// `error` is why they are not, with the default log file.
+        fn settings_status(
+            &self,
+            error: Option<&str>,
+            adding_disabled: bool,
+        ) -> SettingsStatusView {
+            SettingsStatusView {
+                error: error.map(String::from),
+                adding_disabled,
+                log_path: self.default_log().display().to_string(),
             }
         }
 
@@ -638,6 +666,50 @@ mod tests {
     }
 
     #[test]
+    fn the_state_of_the_settings_is_part_of_the_ready_state() {
+        let system = System::new();
+        let elsewhere = system.path("elsewhere/timelog.txt");
+        let named = format!("log-file = '{}'\n", elsewhere.display());
+        // What the settings file says, and what the state then says.
+        for (content, error, adding_disabled, log_path) in [
+            (
+                "hours = 5\n".to_string(),
+                false,
+                false,
+                system.default_log(),
+            ),
+            (named.clone(), false, false, elsewhere.clone()),
+            (
+                format!("hours = 30\n{named}"),
+                true,
+                false,
+                elsewhere.clone(),
+            ),
+            (
+                "hours = 30\nlog-file = 5\n".to_string(),
+                true,
+                true,
+                system.default_log(),
+            ),
+        ] {
+            system.write("config/settings.toml", &content);
+            let mut config = system.config();
+            let StartupState::Ready { settings } = system.state_without_gsettings(&mut config)
+            else {
+                panic!("not ready: {content:?}")
+            };
+            assert_eq!(settings.error.is_some(), error, "{content:?}");
+            assert_eq!(settings.error, config.settings_error, "{content:?}");
+            assert_eq!(settings.adding_disabled, adding_disabled, "{content:?}");
+            assert_eq!(
+                settings.log_path,
+                log_path.display().to_string(),
+                "{content:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_directory_is_not_offered_as_a_log_file() {
         let system = System::new();
         fs::create_dir_all(system.default_log()).unwrap();
@@ -652,9 +724,11 @@ mod tests {
             let system = System::new();
             let path = system.write("config/settings.toml", content);
             let mut config = system.config();
-            assert_eq!(
-                system.state_without_gsettings(&mut config),
-                StartupState::Ready,
+            assert!(
+                matches!(
+                    system.state_without_gsettings(&mut config),
+                    StartupState::Ready { .. }
+                ),
                 "{content:?}"
             );
             assert_eq!(fs::read_to_string(path).unwrap(), content);
@@ -668,7 +742,9 @@ mod tests {
         system.write("config/settings.toml", "hours = 5\n");
         assert_eq!(
             system.state_without_gsettings(&mut config),
-            StartupState::Ready
+            StartupState::Ready {
+                settings: system.settings_status(None, false)
+            }
         );
         assert_eq!(config.settings.hours, 5.0);
     }
@@ -697,7 +773,13 @@ mod tests {
         assert_eq!(config.log_path(), log);
         assert_eq!(
             system.state_without_gsettings(&mut config),
-            StartupState::Ready
+            StartupState::Ready {
+                settings: SettingsStatusView {
+                    error: None,
+                    adding_disabled: false,
+                    log_path: log.display().to_string(),
+                }
+            }
         );
         assert_eq!(fs::read_to_string(&log).unwrap(), LOG);
     }
@@ -942,8 +1024,22 @@ mod tests {
             })
         );
         assert_eq!(
-            serde_json::to_value(StartupState::Ready).unwrap(),
-            serde_json::json!({ "kind": "ready" })
+            serde_json::to_value(StartupState::Ready {
+                settings: SettingsStatusView {
+                    error: Some("broken".to_string()),
+                    adding_disabled: true,
+                    log_path: "/a/log".to_string(),
+                }
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "ready",
+                "settings": {
+                    "error": "broken",
+                    "addingDisabled": true,
+                    "logPath": "/a/log",
+                },
+            })
         );
         for (source, name) in [
             (ImportSourceView::Gtimelogrc, "gtimelogrc"),

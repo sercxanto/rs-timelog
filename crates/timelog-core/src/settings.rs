@@ -148,7 +148,10 @@ pub enum LogFileEntry {
 ///
 /// Entries would go to the wrong file if this overlooked or misread the one of
 /// the user, so in case of doubt it is [`LogFileEntry::Unreadable`]. In TOML
-/// only the key at the top counts. Otherwise its line is read by itself.
+/// only the key at the top counts. Otherwise its line is read by itself, but
+/// only if the line starts with the key and no earlier line, comments aside,
+/// has a `[`, a `{` or the start of a text over several lines: the key may then
+/// be inside a table, an array, an inline table or a text, not at the top.
 pub fn salvage_log_file(content: &str) -> LogFileEntry {
     // No TOML, but maybe UTF-16, in which an entry would be overlooked.
     if content.contains('\0') {
@@ -186,12 +189,15 @@ fn salvage_from_lines(content: &str) -> LogFileEntry {
     let Some(at) = entries.next() else {
         return LogFileEntry::Absent;
     };
-    // After a table header or the start of a text over several lines, the line
-    // may not be the setting.
-    let may_be_nested = lines[..at]
-        .iter()
-        .any(|line| line.starts_with('[') || line.contains("\"\"\"") || line.contains("'''"));
-    if may_be_nested || entries.next().is_some() {
+    // Anything but a comment before the line may open a table, an array, an
+    // inline table or a text over several lines, which the line is then part of.
+    let may_be_nested = lines[..at].iter().any(|line| {
+        !line.starts_with('#')
+            && ["[", "{", "\"\"\"", "'''"]
+                .iter()
+                .any(|opening| line.contains(opening))
+    });
+    if may_be_nested || !starts_with_key(lines[at]) || entries.next().is_some() {
         return LogFileEntry::Unreadable;
     }
     let value = toml::from_str::<toml::Table>(lines[at])
@@ -203,8 +209,16 @@ fn salvage_from_lines(content: &str) -> LogFileEntry {
     }
 }
 
+/// Whether `line`, which has no leading whitespace, starts with the key, bare
+/// or in quotes. Otherwise an entry in it is part of something else, such as an
+/// inline table.
+fn starts_with_key(line: &str) -> bool {
+    let key = line.strip_prefix(['"', '\'']).unwrap_or(line);
+    key.starts_with(LOG_FILE_KEY)
+}
+
 /// Whether `line`, which has no leading whitespace, holds a `log-file` entry,
-/// readable or not. Comment lines do not.
+/// readable or not, anywhere in it. Comment lines do not.
 fn is_log_file_entry(line: &str) -> bool {
     let in_a_key = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !line.starts_with('#')
@@ -615,6 +629,46 @@ close-to-tray = true
         ] {
             assert_eq!(salvaged(content), LogFileEntry::Unreadable, "{content:?}");
         }
+    }
+
+    #[test]
+    fn a_log_file_key_in_an_inline_table_over_several_lines_is_unreadable() {
+        let content = "hours = \nx = { a = 1,\nlog-file = '/elsewhere' }\n";
+        assert_eq!(salvaged(content), LogFileEntry::Unreadable);
+    }
+
+    #[test]
+    fn a_log_file_key_in_an_array_over_several_lines_is_unreadable() {
+        let content = "hours = \nx = [\n{ log-file = '/elsewhere' },\n]\n";
+        assert_eq!(salvaged(content), LogFileEntry::Unreadable);
+    }
+
+    #[test]
+    fn a_log_file_line_of_its_own_in_a_multi_line_value_is_unreadable() {
+        // Each of these lines is a valid setting when read by itself.
+        for content in [
+            "hours = \nx = { a = 1,\nlog-file = '/elsewhere'\n}\n",
+            "hours = \nx = [\n'/a',\n]\nlog-file = '/elsewhere'\n",
+            "hours = \nx = [ 1,\n  2,\n  log-file = '/elsewhere' ]\n",
+        ] {
+            assert_eq!(salvaged(content), LogFileEntry::Unreadable, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_log_file_entry_not_at_the_start_of_its_line_is_unreadable() {
+        for content in [
+            "hours = \n{ log-file = '/elsewhere' }\n",
+            "hours = \nx = 1 log-file = '/elsewhere'\n",
+        ] {
+            assert_eq!(salvaged(content), LogFileEntry::Unreadable, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_bracket_in_a_comment_does_not_hide_the_entry() {
+        let content = "hours = \n# see [docs]\nlog-file = '/mine'\n";
+        assert_eq!(salvaged(content), named("/mine"));
     }
 
     #[test]

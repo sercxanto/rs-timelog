@@ -26,15 +26,20 @@ pub struct DayView {
     pub log_file_status: LogFileStatusView,
     /// The entries of the day in the order of time.
     pub entries: Vec<DayEntryView>,
-    /// The sums over the day.
-    pub totals: TotalsView,
     /// Findings about the whole log file, not only about this day.
     pub diagnostics: Vec<DiagnosticView>,
-    /// Why the settings file cannot be used, if it cannot.
-    pub settings_error: Option<String>,
-    /// Whether new entries are refused, as the settings file cannot be used and
-    /// does not tell which log file to use.
-    pub adding_disabled: bool,
+}
+
+/// What came of adding an entry, if it was added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddEntryResult {
+    /// The view of the day the entry belongs to. `None` if the entry was added
+    /// but the log file could not be read again afterwards.
+    pub view: Option<DayView>,
+    /// What is wrong although the entry is in the file, ready to be shown.
+    pub problem: Option<String>,
 }
 
 /// Whether the log file is there.
@@ -115,7 +120,22 @@ pub enum StartupState {
     /// There are no settings yet: the user is to choose the log file.
     FirstStart { info: FirstStartInfo },
     /// The main window.
-    Ready,
+    Ready { settings: SettingsStatusView },
+}
+
+/// What the main window says about the settings, whether or not the log file
+/// can be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SettingsStatusView {
+    /// Why the settings file cannot be used, if it cannot.
+    pub error: Option<String>,
+    /// Whether new entries are refused, as the settings file cannot be used and
+    /// does not tell which log file to use.
+    pub adding_disabled: bool,
+    /// The log file in use.
+    pub log_path: String,
 }
 
 /// What the dialog of the first start shows.
@@ -195,6 +215,90 @@ pub enum CommandErrorKind {
     /// The text to enter does not fit on one line.
     ContainsLineBreak,
     /// A file could not be read or written, or another failure outside the
-    /// entry text.
+    /// entry text. When an entry was being added, nothing of it was written.
     Io,
+    /// Adding the entry failed while writing, and some or all of it may be in
+    /// the file.
+    MaybeWritten,
+}
+
+/// One entry of the list of suggestions for what is typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SuggestionView {
+    /// What the field contains after choosing it: a time correction that was
+    /// typed, followed by the earlier entry.
+    pub text: String,
+    /// The earlier entry, as the list shows it.
+    pub label: String,
+}
+
+/// Where paging through the earlier entries has got to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistoryStepView {
+    /// The new position, 0 being the text as it was typed.
+    pub position: u32,
+    /// What the field shows now, `None` to restore the typed text.
+    pub text: Option<String>,
+}
+
+/// The footer of the main window for one day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FooterView {
+    /// The day the footer is about, as `YYYY-MM-DD`.
+    pub date: String,
+    /// Whether that day is the current virtual day as of now. The window
+    /// showing today switches to the new day once this turns false.
+    pub is_today: bool,
+    /// The sums over the day.
+    pub day: TotalsView,
+    /// The sums over the week of the day, from Monday.
+    pub week: TotalsView,
+    /// Days of the week with at least one entry.
+    pub week_days: u32,
+    /// The week divided by those days, `None` without any.
+    pub per_day: Option<TotalsView>,
+    /// Minutes since the last entry of today, if there is one.
+    pub since_last_minutes: Option<i64>,
+    /// What is left of the working time of today, `None` for other days and
+    /// while `hours` is 0.
+    pub time_left: Option<TimeLeftView>,
+    /// How the time at the office compares with its goal, `None` for other
+    /// days and while `office-hours` is 0.
+    pub at_office: Option<AtOfficeView>,
+}
+
+/// Working time of today against its goal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TimeLeftView {
+    /// Still to work, and when the goal is reached if work goes on, as `HH:MM`.
+    Left { minutes: i64, until: String },
+    /// Worked beyond the goal, which was reached at `finished_at` (`HH:MM`).
+    Overtime { minutes: i64, finished_at: String },
+}
+
+/// Time at the office against its goal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum AtOfficeView {
+    /// Present for `present_minutes`, `minutes` short of the goal.
+    Left { present_minutes: i64, minutes: i64 },
+    /// Present for `present_minutes`, `minutes` beyond the goal.
+    Overtime { present_minutes: i64, minutes: i64 },
 }
