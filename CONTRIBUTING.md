@@ -178,11 +178,17 @@ The tests in `app/e2e` start the built app and drive it with
   That is newer than the general line above.
 - free ports 4444 and 4445. The run refuses to start if something listens on them.
 
-On Linux, build the app and run the tests under a session bus, which the single instance needs:
+Build the app with the configuration in `app/e2e/tauri.e2e.json` added. On Windows it opens the
+debugging port of WebView2 through the configuration: when the app runs with admin rights, as on
+GitHub's runners, WebView2 ignores the arguments `msedgedriver` sets in the environment. Other
+systems ignore it. On Linux, run the tests under a session bus, which the single instance needs:
 
 ```sh
-(cd app && npm run tauri build -- --debug --no-bundle && dbus-run-session -- npm run e2e)
+(cd app && npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json && dbus-run-session -- npm run e2e)
 ```
+
+The configuration lists the window again, because Tauri replaces lists when it merges. Keep it in
+line with `app/src-tauri/tauri.conf.json`.
 
 Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
 use a temporary home folder and do not touch your settings.

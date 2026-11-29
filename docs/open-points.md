@@ -58,8 +58,12 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
   start: that needs a desktop. macOS and Windows are not checked at all.
 - The end-to-end tests on Windows run only in the CI, because they write to the real
   `%APPDATA%` settings and need `CI=true` (CONTRIBUTING). Locally they have not run on Windows.
-- The CI job `e2e` has not run yet: neither the Windows job nor the Linux command
-  `dbus-run-session -- xvfb-run -a npm run e2e`. The first run of the CI will show.
+- The first CI runs (2026-11-29) showed that the debug build of the app starts on Windows. They
+  also showed that WebView2 150 and newer ignore `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in a
+  process with admin rights, which GitHub's Windows runners have. `msedgedriver` relies on it,
+  so the e2e build gets the debugging arguments from `app/e2e/tauri.e2e.json` instead
+  (CONTRIBUTING). Microsoft calls this behaviour intended
+  ([WebView2Feedback#5645](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645)).
 - `npm audit` reports 14 moderate advisories in transitive development dependencies of WebdriverIO
   (`app/e2e`), and `npm ci` warns that `whatwg-encoding` is deprecated. Both come from upstream.
   Nothing of it is shipped.
