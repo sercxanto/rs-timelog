@@ -9,6 +9,7 @@ pub mod footer;
 pub mod gtimelog_import;
 pub mod parse;
 pub mod paths;
+pub mod report;
 pub mod settings;
 pub mod time;
 pub mod timeline;
@@ -27,6 +28,7 @@ pub use paths::{
     Env, GtimelogDirs, LOG_FILE_NAME, RC_FILE_NAME, default_new_log_path, expand_tilde,
     gtimelog_dirs, known_log_locations,
 };
+pub use report::{Report, ReportError, ReportRange, render_report};
 pub use settings::{
     DetailLevel, LogFileEntry, ReportStyle, Settings, SettingsError, salvage_log_file,
 };
