@@ -41,7 +41,7 @@ pub enum AppendFileError {
 pub enum WriteOutcome {
     /// The file has the length it had before: nothing of the entry got in.
     NothingWritten,
-    /// The file ends with the first bytes of the entry, which is incomplete.
+    /// The file grew by a prefix of the appended text, which may be all of it.
     Partial,
     /// It cannot be told, say because the file could not be read again or
     /// something else has changed it meanwhile.

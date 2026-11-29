@@ -11,8 +11,9 @@ They are written in German.
   12 lists the four stages.
 - [Briefing](rs-timelog-briefing.md): part of the design. Its section "Fakten zu gtimelog" is the
   binding description of the behaviour to reproduce. Where the two differ, the design wins.
-- [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md). Each stage gets its
-  own plan.
+- [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md) and
+  [plan of stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md). Each stage gets its own
+  plan.
 
 [Open points](docs/open-points.md) lists what reviews have left open. Check it when planning a
 stage, and delete entries that are done.
@@ -210,6 +211,12 @@ touching real data, give it a temporary home folder. In the dev container:
 The window appears on the container's desktop: open <http://localhost:6080> (noVNC, password
 `vscode`). Stop the app with Ctrl+C. Plain `cargo tauri dev` runs it with the container user's
 files. Both need the npm packages installed.
+
+The app runs only once per session (the single instance plugin, keyed by the app identifier). If
+your installed rs-timelog is running, the sandboxed app exits at once and only brings that one
+forward, and that one writes to your real log. Quit it first. On Linux, you can also put
+`dbus-run-session --` in front of `cargo tauri dev`, which gives the sandbox a session bus of its
+own.
 
 Outside the dev container, `(cd app && npm run tauri dev)` starts it with your own files. The
 temporary home above is not meant for that case: rustup, for example, looks for its toolchains

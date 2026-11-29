@@ -43,7 +43,8 @@ What works:
 - At the first start, rs-timelog looks for your gtimelog file and takes over gtimelog's settings
   once.
 - rs-timelog runs only once. Starting it a second time brings the window of the first one to the
-  front and puts the cursor into the entry field.
+  front and puts the cursor into the entry field. On Linux this needs a desktop session bus, which
+  desktops have; without one, a second start is not prevented.
 - A command line tool prints day, week and month totals, to compare them with gtimelog.
 
 Not there yet:
@@ -203,6 +204,8 @@ entry ends now:
 
 - The time must not be in the future, and not before the last entry in the file.
 - `+N` and `-N` take N from 1 to 199, without a leading zero.
+- `+N` is no correction if there is no entry yet on the current (virtual) day: the text is then
+  saved unchanged and the entry ends now.
 - `HH:MM` before the virtual midnight counts as a time of the next calendar day, because the day
   has not ended yet.
 - Digits are ASCII digits, and the space can be any white space character.
