@@ -112,9 +112,67 @@ jobs:
       # Downloads gtimelog from PyPI and compares with it.
       - run: tests/compat/run.sh target/debug/rs-timelog-cli
 
+  # Drives the built app through tauri-driver. There is no WebDriver for
+  # WKWebView, so macOS is missing.
+  e2e:
+    name: e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system libraries and the WebDriver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES webkit2gtk-driver xvfb
+      - run: cargo install tauri-driver --locked --version 2.2.0
+      # The driver has to fit the version of WebView2 installed.
+      - name: Install the WebDriver
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty -Path $key -Name pv).pv
+          if (-not $version) { throw "No version of WebView2 found under $key." }
+          Write-Output "WebView2 $version"
+          $folder = Join-Path $env:RUNNER_TEMP 'msedgedriver'
+          $zip = Join-Path $env:RUNNER_TEMP 'edgedriver_win64.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $folder -Force
+          if (-not (Test-Path (Join-Path $folder 'msedgedriver.exe'))) { throw "msedgedriver.exe is missing in $zip." }
+          Add-Content -Path $env:GITHUB_PATH -Value $folder
+      - name: Build the app
+        working-directory: app
+        run: |
+          npm ci
+          npm run tauri build -- --debug --no-bundle -- --locked
+      # The single instance needs a session bus.
+      - name: Run the end-to-end tests
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: dbus-run-session -- xvfb-run -a npm run e2e
+      # They write to the real settings, which only CI=true allows.
+      - name: Run the end-to-end tests
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: npm run e2e
+
   bundle:
     name: bundle (${{ matrix.os }})
-    needs: [rust, frontend, gtimelog-compat]
+    needs: [rust, frontend, gtimelog-compat, e2e]
     strategy:
       fail-fast: false
       matrix:

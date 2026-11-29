@@ -1,14 +1,14 @@
-// DevContainer für rs-timelog (Rust + Tauri 2).
+// Dev container for rs-timelog (Rust + Tauri 2).
 //
 // Linux:    cargo tauri dev | cargo tauri build
 // Windows:  cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
-//           Nur prüfen: cargo xwin clippy --target x86_64-pc-windows-msvc
-//           cargo-xwin lädt Microsofts CRT/SDK und akzeptiert damit dessen Lizenzbedingungen.
-//           Nur NSIS-Installer und .exe, kein MSI; Ausführen ist hier nicht möglich.
-// macOS:    nicht möglich, dafür CI oder ein nativer Build.
+//           Check only: cargo xwin clippy --target x86_64-pc-windows-msvc
+//           cargo-xwin downloads Microsoft's CRT/SDK and so accepts its license terms.
+//           NSIS installer and .exe only, no MSI; running them is not possible here.
+// macOS:    not possible, use the CI or a native build.
 //
-// App-Fenster ansehen: http://localhost:6080 (noVNC, Passwort: vscode)
-// Build-Ausgaben:      $CARGO_TARGET_DIR (/var/cache/cargo-target), nicht ./target
+// See the app window: http://localhost:6080 (noVNC, password: vscode)
+// Build output:       $CARGO_TARGET_DIR (/var/cache/cargo-target), not ./target
 {
   "name": "rs-timelog",
   "build": {
@@ -23,11 +23,11 @@
       "webPort": "6080"
     }
   },
-  // desktop-lite verlangt das Passwort nur, wenn VNC_PASSWORD gesetzt ist.
+  // desktop-lite asks for the password only if VNC_PASSWORD is set.
   "containerEnv": {
     "VNC_PASSWORD": "vscode"
   },
-  // Nur an localhost gebunden. appPort wirkt in VS Code und mit der devcontainer-CLI.
+  // Bound to localhost only. appPort works in VS Code and with the devcontainer CLI.
   "appPort": ["127.0.0.1:6080:6080"],
   "init": true,
   "mounts": [
