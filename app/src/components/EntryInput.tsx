@@ -1,4 +1,6 @@
 import {
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
   type SyntheticEvent,
   useEffect,
@@ -12,6 +14,8 @@ import type { SuggestionView } from '../bindings/SuggestionView'
 import { errorMessage } from '../format'
 import { SuggestionList } from './SuggestionList'
 
+const LINE_BREAK = /[\r\n]/
+
 const SEVERAL_LINES =
   'Nothing was inserted: the text has more than one line, but an entry is a single line.'
 
@@ -22,8 +26,10 @@ interface Selection {
 }
 
 /**
- * The field for new entries. It keeps the text if `onSubmit` rejects, and shows
- * why. It takes no text of several lines.
+ * The field for new entries. It is empty again as soon as the entry is submitted.
+ * If `onSubmit` rejects, the text comes back when the field is still empty, and the
+ * message says why; otherwise it names the text that was not added. It takes no
+ * text of several lines.
  *
  * While typing it suggests earlier entries in a list above it, and Page Up and
  * Page Down page through them. `onTextChange` hears of every new text.
@@ -36,7 +42,9 @@ export function EntryInput({
   onTextChange?: (text: string) => void
 }) {
   const [text, setText] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  // Why the last submit failed, and the text it did not add if the field holds
+  // other text by now.
+  const [failure, setFailure] = useState<{ message: string; notAdded: string | null } | null>(null)
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([])
@@ -44,7 +52,9 @@ export function EntryInput({
   const [selected, setSelected] = useState<number | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  // A second submit of the same text would add the entry twice.
+  // The text in the field, which is ahead of `text` until React has rendered.
+  const current = useRef('')
+  // A second submit while one is under way could add an entry twice over.
   const pending = useRef(false)
   // Number of the latest request for suggestions whose response may be shown.
   const latestSuggestions = useRef(0)
@@ -99,17 +109,23 @@ export function EntryInput({
     edits.current += 1
   }
 
+  /** Puts `next` into the field. */
+  function put(next: string) {
+    current.current = next
+    setText(next)
+  }
+
   /** What the user has typed or pasted. */
   function change(next: string) {
     setRefused(false)
-    setText(next)
+    put(next)
     forgetHistory()
     void suggest(next)
   }
 
   /** Puts `next` into the field, with `start` to `end` selected. */
   function show(next: string, start = next.length, end = next.length) {
-    setText(next)
+    put(next)
     setSelection({ start, end })
   }
 
@@ -122,7 +138,7 @@ export function EntryInput({
   /** Moves `delta` steps through the history, after the steps asked for before. */
   function page(delta: number) {
     close()
-    if (position.current === 0) undo.current = text
+    if (position.current === 0) undo.current = current.current
     const edit = edits.current
     browsing.current = browsing.current.then(async () => {
       if (edit !== edits.current) return
@@ -139,29 +155,51 @@ export function EntryInput({
   }
 
   /**
-   * Keeps pasted or dropped `data` out if it has a line break between parts which
-   * are not blank: the field would remove the break and so join them. Breaks at
-   * the ends do no harm, as an entry is trimmed.
+   * Keeps pasted or dropped text out if it would leave a line break between parts
+   * which are not blank: the field would remove the break and so join them. Breaks
+   * at the ends of the whole text do no harm, as an entry is trimmed.
    */
-  function refuseSeveralLines(event: SyntheticEvent, data: DataTransfer) {
-    if (!/[\r\n]/.test(data.getData('text/plain').trim())) return
+  function refuseSeveralLines(event: SyntheticEvent, joins: boolean) {
+    if (!joins) return
     event.preventDefault()
     setRefused(true)
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLInputElement>) {
+    const field = event.currentTarget
+    const before = field.value.slice(0, field.selectionStart ?? field.value.length)
+    const after = field.value.slice(field.selectionEnd ?? field.value.length)
+    const pasted = event.clipboardData.getData('text/plain')
+    refuseSeveralLines(event, LINE_BREAK.test((before + pasted + after).trim()))
+  }
+
+  function onDrop(event: DragEvent<HTMLInputElement>) {
+    const dropped = event.dataTransfer.getData('text/plain')
+    // Where it lands is not known, so any break next to other text may join words.
+    const mixes = event.currentTarget.value !== '' && LINE_BREAK.test(dropped)
+    refuseSeveralLines(event, mixes || LINE_BREAK.test(dropped.trim()))
   }
 
   async function submit() {
     setRefused(false)
     close()
-    if (pending.current || !text.trim()) return
+    const entry = current.current
+    if (pending.current || !entry.trim()) return
     pending.current = true
     forgetHistory()
-    setError(null)
+    setFailure(null)
+    // The field is free at once, and the text comes back if it is not added.
+    put('')
     try {
-      await onSubmit(text)
-      // Only what has been entered goes, not what was typed since.
-      setText((now) => (now.startsWith(text) ? now.slice(text.length) : now))
-    } catch (failure) {
-      setError(errorMessage(failure))
+      await onSubmit(entry)
+    } catch (rejection) {
+      const message = errorMessage(rejection)
+      if (current.current === '') {
+        put(entry)
+        setFailure({ message, notAdded: null })
+      } else {
+        setFailure({ message, notAdded: entry })
+      }
     } finally {
       pending.current = false
       input.current?.focus()
@@ -184,6 +222,8 @@ export function EntryInput({
         close()
         break
       case 'Enter':
+        // The Enter that confirms a composition is not meant for the field.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
         if (open && selected !== null) pick(selected)
         else void submit()
         break
@@ -231,8 +271,8 @@ export function EntryInput({
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
             onBlur={close}
-            onPaste={(event) => refuseSeveralLines(event, event.clipboardData)}
-            onDrop={(event) => refuseSeveralLines(event, event.dataTransfer)}
+            onPaste={onPaste}
+            onDrop={onDrop}
           />
         </div>
         <button type="submit">Add</button>
@@ -242,9 +282,15 @@ export function EntryInput({
           {SEVERAL_LINES}
         </p>
       )}
-      {error && (
+      {failure && (
         <p role="alert" className="banner banner-error">
-          {error}
+          {failure.message}
+          {failure.notAdded !== null && (
+            <>
+              <br />
+              Not added: {failure.notAdded}
+            </>
+          )}
         </p>
       )}
     </form>

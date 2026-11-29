@@ -109,51 +109,78 @@ describe('EntryInput', () => {
     expect(document.activeElement).toBe(field)
   })
 
-  it('submits_only_once_while_a_submit_is_pending', async () => {
-    const pending = deferred<void>()
-    const { user, field, button, onSubmit } = setup(
-      vi.fn<Submit>().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined),
-    )
-    await user.type(field, 'Mail{Enter}{Enter}')
-    await user.click(button)
+  it('enter_confirming_a_composition_does_not_submit', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail' } })
+    // WebKit reports the Enter that ends a composition with this key code.
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(field.value).toBe('Mail')
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 13 })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+  })
 
+  it('clears_the_field_right_on_enter', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    expect(field.value).toBe('')
     await act(async () => pending.resolve())
     expect(field.value).toBe('')
-    // Afterwards the next entry can be submitted.
-    await user.type(field, 'Review{Enter}')
-    expect(onSubmit).toHaveBeenLastCalledWith('Review')
-    expect(onSubmit).toHaveBeenCalledTimes(2)
   })
 
   it('keeps_what_is_typed_while_a_submit_is_pending', async () => {
     const pending = deferred<void>()
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
-    await user.type(field, 'Review')
-    expect(field.value).toBe('MailReview')
+    await user.type(field, 'Next')
     await act(async () => pending.resolve())
-    // Only what has been entered goes.
-    expect(field.value).toBe('Review')
+    expect(field.value).toBe('Next')
   })
 
-  it('keeps_a_text_replaced_while_a_submit_is_pending', async () => {
+  it('puts_the_text_back_when_a_submit_fails', async () => {
     const pending = deferred<void>()
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
-    await user.clear(field)
-    await user.type(field, 'Review')
-    await act(async () => pending.resolve())
-    expect(field.value).toBe('Review')
-  })
-
-  it('keeps_everything_when_a_pending_submit_fails', async () => {
-    const pending = deferred<void>()
-    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
-    await user.type(field, 'Mail{Enter}')
-    await user.type(field, ' and more')
+    expect(field.value).toBe('')
     await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
-    expect(field.value).toBe('Mail and more')
+    expect(field.value).toBe('Mail')
+    expect(screen.getByRole('alert').textContent).toBe('disk full')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('names_the_text_that_was_not_added_when_the_field_has_new_text', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next')
+    await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
+    expect(field.value).toBe('Next')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('disk full')
+    expect(alert.textContent).toContain('Not added: Mail')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('submits_only_once_while_a_submit_is_pending', async () => {
+    const pending = deferred<void>()
+    const { user, field, button, onSubmit } = setup(
+      vi.fn<Submit>().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined),
+    )
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next{Enter}')
+    await user.click(button)
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+    expect(field.value).toBe('Next')
+
+    await act(async () => pending.resolve())
+    expect(field.value).toBe('Next')
+    // Afterwards the next entry can be submitted.
+    await user.type(field, '{Enter}')
+    expect(onSubmit).toHaveBeenLastCalledWith('Next')
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    expect(field.value).toBe('')
   })
 
   it('shows_suggestions_while_typing', async () => {
@@ -389,6 +416,42 @@ describe('EntryInput', () => {
       const { field } = setup()
       expect(drop(field, dropped)).toBe(true)
       expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('refuses_a_paste_that_would_join_words_across_a_line_break', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review')
+      await user.paste('\nMail')
+      expect(field.value).toBe('Review')
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
+    })
+
+    it('takes_a_paste_with_a_line_break_at_the_end_of_the_field', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review ')
+      await user.paste('Mail\n')
+      expect(field.value).toBe('Review Mail')
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('refuses_a_paste_over_a_selection_that_leaves_text_around_the_break', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review Mail')
+      field.setSelectionRange(2, 6)
+      await user.paste('\n')
+      expect(field.value).toBe('Review Mail')
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
+    })
+
+    it('refuses_a_drop_with_a_line_break_into_a_non_empty_field', async () => {
+      const { user, field } = setup()
+      await user.type(field, 'Review')
+      let inserted = true
+      act(() => {
+        inserted = drop(field, 'Mail\n')
+      })
+      expect(inserted).toBe(false)
+      expect(screen.getByRole('alert').textContent).toBe(refusal)
     })
 
     it.each([
