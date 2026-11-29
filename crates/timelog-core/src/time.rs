@@ -64,6 +64,86 @@ pub fn virtual_day(ts: NaiveDateTime, vm: NaiveTime) -> NaiveDate {
     }
 }
 
+/// The calendar period shown around a virtual day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Period {
+    Day,
+    Week,
+    Month,
+}
+
+/// The direction of a navigation step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Previous,
+    Next,
+}
+
+/// Inclusive virtual dates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateRange {
+    pub first: NaiveDate,
+    pub last: NaiveDate,
+}
+
+impl DateRange {
+    /// Includes the full last virtual day, including its hours after calendar midnight.
+    pub fn window(self, vm: NaiveTime) -> Option<Window> {
+        if self.first > self.last {
+            return None;
+        }
+        Some(Window::between(self.first, self.last.succ_opt()?, vm))
+    }
+}
+
+impl Period {
+    pub fn bounds(self, anchor: NaiveDate) -> DateRange {
+        match self {
+            Self::Day => DateRange {
+                first: anchor,
+                last: anchor,
+            },
+            Self::Week => {
+                let offset = Days::new(anchor.weekday().num_days_from_monday().into());
+                let first = anchor.checked_sub_days(offset).unwrap_or(NaiveDate::MIN);
+                DateRange {
+                    first,
+                    last: anchor
+                        .checked_add_days(Days::new(
+                            6 - anchor.weekday().num_days_from_monday() as u64,
+                        ))
+                        .unwrap_or(NaiveDate::MAX),
+                }
+            }
+            Self::Month => {
+                let first = anchor.with_day(1).unwrap_or(NaiveDate::MIN);
+                let last = first
+                    .checked_add_months(Months::new(1))
+                    .and_then(|next| next.pred_opt())
+                    .unwrap_or(NaiveDate::MAX);
+                DateRange { first, last }
+            }
+        }
+    }
+
+    /// Moves to an adjacent period using a date the log format can represent.
+    pub fn adjacent(self, anchor: NaiveDate, direction: Direction) -> Option<NaiveDate> {
+        let date = match (self, direction) {
+            (Self::Day, Direction::Previous) => anchor.pred_opt(),
+            (Self::Day, Direction::Next) => anchor.succ_opt(),
+            (Self::Week, Direction::Previous) => anchor.checked_sub_days(Days::new(7)),
+            (Self::Week, Direction::Next) => anchor.checked_add_days(Days::new(7)),
+            (Self::Month, Direction::Previous) => {
+                anchor.with_day(1)?.checked_sub_months(Months::new(1))
+            }
+            (Self::Month, Direction::Next) => {
+                anchor.with_day(1)?.checked_add_months(Months::new(1))
+            }
+        }?;
+        (1..=9999).contains(&date.year()).then_some(date)
+    }
+}
+
 /// A half-open time span `[start, end)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
@@ -74,19 +154,26 @@ pub struct Window {
 impl Window {
     /// The virtual day `date`.
     pub fn day(date: NaiveDate, vm: NaiveTime) -> Self {
-        Self::between(date, date + Days::new(1), vm)
+        Period::Day
+            .bounds(date)
+            .window(vm)
+            .expect("representable day")
     }
 
     /// The week containing `date`, starting on Monday.
     pub fn week(date: NaiveDate, vm: NaiveTime) -> Self {
-        let monday = date - Days::new(date.weekday().num_days_from_monday().into());
-        Self::between(monday, monday + Days::new(7), vm)
+        Period::Week
+            .bounds(date)
+            .window(vm)
+            .expect("representable week")
     }
 
     /// The calendar month containing `date`.
     pub fn month(date: NaiveDate, vm: NaiveTime) -> Self {
-        let first = date - Days::new(date.day0().into());
-        Self::between(first, first + Months::new(1), vm)
+        Period::Month
+            .bounds(date)
+            .window(vm)
+            .expect("representable month")
     }
 
     /// Whether `ts` lies within the window; `end` itself is outside.
@@ -277,6 +364,57 @@ mod tests {
         let w = Window::day(d(2026, 11, 26), vm);
         assert!(w.contains(dt(2026, 11, 26, 2, 0)) && !w.contains(dt(2026, 11, 27, 2, 0)));
         assert!(!w.contains(dt(2026, 11, 26, 1, 59)) && w.contains(dt(2026, 11, 27, 1, 59)));
+    }
+
+    #[test]
+    fn week_crossing_new_year_uses_virtual_midnight() {
+        let range = Period::Week.bounds(d(2026, 1, 1));
+        assert_eq!(
+            range,
+            DateRange {
+                first: d(2025, 12, 29),
+                last: d(2026, 1, 4)
+            }
+        );
+        let window = range.window(hm(2, 0)).unwrap();
+        assert!(window.contains(dt(2026, 1, 5, 1, 59)));
+        assert!(!window.contains(dt(2026, 1, 5, 2, 0)));
+    }
+
+    #[test]
+    fn month_navigation_starts_at_first_day() {
+        let february = Period::Month
+            .adjacent(d(2024, 3, 31), Direction::Previous)
+            .unwrap();
+        assert_eq!(february, d(2024, 2, 1));
+        assert_eq!(Period::Month.bounds(february).last, d(2024, 2, 29));
+    }
+
+    #[test]
+    fn a_reversed_range_has_no_window() {
+        assert_eq!(
+            DateRange {
+                first: d(2026, 1, 2),
+                last: d(2026, 1, 1)
+            }
+            .window(hm(2, 0)),
+            None
+        );
+    }
+
+    #[test]
+    fn navigation_stops_at_the_supported_years() {
+        for period in [Period::Day, Period::Week, Period::Month] {
+            assert_eq!(period.adjacent(d(1, 1, 1), Direction::Previous), None);
+            assert_eq!(period.adjacent(d(9999, 12, 31), Direction::Next), None);
+            assert!(
+                period
+                    .bounds(d(9999, 12, 31))
+                    .window(hm(2, 0))
+                    .unwrap()
+                    .contains(dt(9999, 12, 31, 23, 59))
+            );
+        }
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub use settings::{
     DetailLevel, LogFileEntry, ReportStyle, Settings, SettingsError, salvage_log_file,
 };
 pub use time::{
-    DEFAULT_VIRTUAL_MIDNIGHT, Window, format_hhmm, format_timestamp, parse_hhmm, parse_timestamp,
-    virtual_day,
+    DEFAULT_VIRTUAL_MIDNIGHT, DateRange, Direction, Period, Window, format_hhmm, format_timestamp,
+    parse_hhmm, parse_timestamp, virtual_day,
 };
 pub use timeline::{TimedEntry, Totals, timed_entries, totals};
