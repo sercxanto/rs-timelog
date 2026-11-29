@@ -1,8 +1,7 @@
-# Open points after stage 2
+# Open points through stage 3
 
-What the reviews of stages 1 and 2 left open, as of 2026-11-29. Findings that have been fixed since
-are left out. Check this list when planning a stage, and delete entries that are done. "Design"
-means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+What the reviews have left open, as of 2026-11-29. Check this list when planning a stage, and delete entries
+that are done. "Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
 
 ## Stage 1 is merged but not finished
 
@@ -13,6 +12,18 @@ The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942
 1. The owner tests the builds and compares the totals of the real log file with gtimelog (success
    criterion 2 in design section 2).
 2. A trial tag `v0.1.0` creates a release. It needs its own approval.
+
+## Stage 3 package and desktop checks
+
+- Obtain the Linux, Windows and macOS test packages from the CI run for the stage 3 commit.
+- On macOS, check report preview, clipboard and the native save dialog with the downloaded build.
+- On Windows, check clipboard and saving with a synthetic log. Cross-platform Clippy passed for
+  Windows x86-64. The Linux debug build passed both export checks on an isolated X11 desktop with
+  a synthetic log. The test compared the clipboard and the saved file to the preview, and confirmed
+  that the log bytes stayed the same.
+- Compare the totals of the real log file with gtimelog separately, as listed above.
+- Before a trial release, check the AppImage on a Linux desktop, including the editor and GSettings
+  import described below.
 
 ## Not verified yet
 
@@ -45,7 +56,7 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Left from stage 2
 
-- Keyboard shortcuts of gtimelog, such as Alt+Left and Alt+Right, are not implemented.
+- Stage 3 implements Alt+Left, Alt+Right and Alt+Home. The remaining gtimelog shortcuts are open.
 - Time corrections accept ASCII digits only and white space as Rust counts it, not any Unicode
   digit and Python's white space (U+001C to U+001F as well). Chosen on purpose (it matches the
   deviations for the timestamp below), but not gtimelog's behaviour. See the README, "Differences
