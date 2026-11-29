@@ -4,10 +4,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AddEntryResult } from './bindings/AddEntryResult'
-import type { DayView } from './bindings/DayView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
+import type { LogView } from './bindings/LogView'
+import type { LogViewRequest } from './bindings/LogViewRequest'
 import type { StartupState } from './bindings/StartupState'
 import type { SuggestionView } from './bindings/SuggestionView'
 
@@ -21,9 +22,9 @@ export function completeFirstStart(choice: FirstStartChoice): Promise<void> {
   return invoke('complete_first_start', { choice })
 }
 
-/** The view of the day `date` (`YYYY-MM-DD`), without one that of today. */
-export function getDayView(date?: string): Promise<DayView> {
-  return invoke('get_day_view', { date })
+/** Projects the log for the requested period, detail and search. */
+export function getLogView(request: LogViewRequest): Promise<LogView> {
+  return invoke('get_log_view', { request })
 }
 
 /**

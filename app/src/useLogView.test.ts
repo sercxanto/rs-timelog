@@ -1,134 +1,141 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addEntry, getDayView } from './api'
+import { addEntry, getLogView } from './api'
 import type { AddEntryResult } from './bindings/AddEntryResult'
-import type { DayView } from './bindings/DayView'
-import { dayView, deferred } from './testData'
-import { useDayView } from './useDayView'
+import type { LogView } from './bindings/LogView'
+import type { LogViewRequest } from './bindings/LogViewRequest'
+import { dayView, deferred, logView } from './testData'
+import { useLogView } from './useLogView'
 
 vi.mock('./api')
 
-const today = dayView()
-const yesterday = dayView({
-  date: '2026-11-25',
-  prevDate: '2026-11-24',
+const today = logView()
+const yesterday = logView({
+  anchorDate: '2026-11-25',
+  previousDate: '2026-11-24',
   nextDate: '2026-11-26',
-  isToday: false,
+  followsToday: false,
 })
-const tomorrow = dayView({
-  date: '2026-11-27',
-  prevDate: '2026-11-26',
+const tomorrow = logView({
+  anchorDate: '2026-11-27',
+  previousDate: '2026-11-26',
   nextDate: '2026-11-28',
 })
 /** Today with the entry that has just been added. */
-const added = dayView({
+const addedDay = dayView({
   entries: [{ line: 1, time: '09:30', durationMinutes: 30, text: 'added', kind: 'work' }],
 })
+const added = logView({ entries: addedDay.entries })
 
 /** Answers as the Rust side would on the 26th. */
-function onThe26th(date?: string): Promise<DayView> {
-  return Promise.resolve(date === yesterday.date ? yesterday : today)
+function onThe26th({ date }: LogViewRequest): Promise<LogView> {
+  return Promise.resolve(date === yesterday.anchorDate ? yesterday : today)
 }
 
 /** Renders the hook and waits for the first view. */
 async function setup() {
-  const hook = renderHook(() => useDayView())
+  const hook = renderHook(() => useLogView())
   await waitFor(() => expect(hook.result.current.view).not.toBeNull())
   return hook.result
 }
 
-describe('useDayView', () => {
+describe('useLogView', () => {
   beforeEach(() => {
-    vi.mocked(getDayView).mockImplementation(onThe26th)
-    vi.mocked(addEntry).mockResolvedValue({ view: added, problem: null })
+    vi.mocked(getLogView).mockImplementation(onThe26th)
+    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, problem: null })
   })
 
   it('starts with today', async () => {
     const result = await setup()
-    expect(getDayView).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ date: null }))
     expect(result.current.view).toEqual(today)
   })
 
   it('follows today when reloading, also over midnight', async () => {
     const result = await setup()
-    vi.mocked(getDayView).mockResolvedValue(tomorrow)
+    vi.mocked(getLogView).mockResolvedValue(tomorrow)
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
     expect(result.current.view).toEqual(tomorrow)
   })
 
   it('stays on another day when reloading', async () => {
     const result = await setup()
-    await act(() => result.current.show(yesterday.date))
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenCalledTimes(3)
-    expect(getDayView).toHaveBeenLastCalledWith(yesterday.date)
+    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ date: yesterday.anchorDate }),
+    )
     expect(result.current.view).toEqual(yesterday)
   })
 
   it('follows again after going back onto today', async () => {
     const result = await setup()
-    await act(() => result.current.show(yesterday.date))
-    await act(() => result.current.show(yesterday.nextDate))
-    expect(getDayView).toHaveBeenLastCalledWith(today.date)
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
+    await act(() => result.current.select({ date: yesterday.nextDate }))
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: today.anchorDate }))
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
   })
 
   it('follows again after asking for today', async () => {
     const result = await setup()
-    await act(() => result.current.show(yesterday.date))
-    await act(() => result.current.show())
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
+    await act(() => result.current.select({ date: null }))
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
   })
 
   it('shows today and follows it after adding an entry on another day', async () => {
     const result = await setup()
-    await act(() => result.current.show(yesterday.date))
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
+    vi.mocked(getLogView).mockResolvedValue(added)
     await act(() => result.current.add('Mail'))
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(result.current.view).toEqual(added)
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
   })
 
   it('reloads the day just asked for even before it has arrived', async () => {
     const result = await setup()
-    vi.mocked(getDayView).mockReturnValueOnce(deferred<DayView>().promise)
-    act(() => void result.current.show(yesterday.date))
+    vi.mocked(getLogView).mockReturnValueOnce(deferred<LogView>().promise)
+    act(() => void result.current.select({ date: yesterday.anchorDate }))
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(yesterday.date)
+    expect(getLogView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ date: yesterday.anchorDate }),
+    )
     expect(result.current.view).toEqual(yesterday)
   })
 
   it('does not let an older response overwrite a newer one', async () => {
     const result = await setup()
-    const slow = deferred<DayView>()
-    vi.mocked(getDayView).mockReturnValueOnce(slow.promise)
-    act(() => void result.current.show(yesterday.date))
-    await act(() => result.current.show())
+    const slow = deferred<LogView>()
+    vi.mocked(getLogView).mockReturnValueOnce(slow.promise)
+    act(() => void result.current.select({ date: yesterday.anchorDate }))
+    await act(() => result.current.select({ date: null }))
     await act(async () => slow.resolve(yesterday))
     expect(result.current.view).toEqual(today)
     // Nor does it change which day is followed.
     await act(() => result.current.reload())
-    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
   })
 
   it('ignores the failure of an older request', async () => {
     const result = await setup()
-    const slow = deferred<DayView>()
-    vi.mocked(getDayView).mockReturnValueOnce(slow.promise)
-    act(() => void result.current.show(yesterday.date))
-    await act(() => result.current.show())
+    const slow = deferred<LogView>()
+    vi.mocked(getLogView).mockReturnValueOnce(slow.promise)
+    act(() => void result.current.select({ date: yesterday.anchorDate }))
+    await act(() => result.current.select({ date: null }))
     await act(async () => slow.reject({ kind: 'io', message: 'too late' }))
     expect(result.current.error).toBeNull()
   })
 
   it('does not let a reload from before an entry overwrite the entry', async () => {
     const result = await setup()
-    const slow = deferred<DayView>()
-    vi.mocked(getDayView).mockReturnValueOnce(slow.promise)
+    const slow = deferred<LogView>()
+    vi.mocked(getLogView).mockReturnValueOnce(slow.promise)
     // The reload starts while the entry is being added and answers last.
     const adding = deferred<AddEntryResult>()
     vi.mocked(addEntry).mockReturnValue(adding.promise)
@@ -138,7 +145,8 @@ describe('useDayView', () => {
       void result.current.reload()
     })
     await act(async () => {
-      adding.resolve({ view: added, problem: null })
+      vi.mocked(getLogView).mockResolvedValue(added)
+      adding.resolve({ view: addedDay, problem: null })
       await add
     })
     await act(async () => slow.resolve(today))
@@ -151,15 +159,17 @@ describe('useDayView', () => {
     vi.mocked(addEntry).mockReturnValue(adding.promise)
     let add!: Promise<void>
     act(() => void (add = result.current.add('Mail')))
-    await act(() => result.current.show(yesterday.date))
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
     await act(async () => {
-      adding.resolve({ view: added, problem: null })
+      adding.resolve({ view: addedDay, problem: null })
       await add
     })
     expect(result.current.view).toEqual(yesterday)
     // Once for the start, once for the choice, once after the entry.
-    expect(getDayView).toHaveBeenCalledTimes(3)
-    expect(getDayView).toHaveBeenLastCalledWith(yesterday.date)
+    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ date: yesterday.anchorDate }),
+    )
   })
 
   it('passes the failure to add an entry on and keeps the view', async () => {
@@ -188,29 +198,30 @@ describe('useDayView', () => {
   it('shows_the_new_view_along_with_a_problem_that_came_with_it', async () => {
     const result = await setup()
     const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
-    vi.mocked(addEntry).mockResolvedValue({ view: added, problem })
+    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, problem })
+    vi.mocked(getLogView).mockResolvedValueOnce(added)
     await act(() => result.current.add('Mail'))
     expect(result.current.view).toEqual(added)
     expect(result.current.addProblem).toBe(problem)
     expect(result.current.error).toBeNull()
     // Neither a successful read nor another day removes it.
     await act(() => result.current.reload())
-    await act(() => result.current.show(yesterday.date))
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
     expect(result.current.addProblem).toBe(problem)
   })
 
   it('removes_the_problem_with_the_next_add_whether_it_succeeds_or_fails', async () => {
     const result = await setup()
     const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem })
     await act(() => result.current.add('Mail'))
     expect(result.current.addProblem).toBe(problem)
 
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem: null })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem: null })
     await act(() => result.current.add('Next'))
     expect(result.current.addProblem).toBeNull()
 
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: added, problem })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem })
     await act(() => result.current.add('Again'))
     expect(result.current.addProblem).toBe(problem)
     const failure = { kind: 'io', message: 'disk full' }
@@ -225,7 +236,7 @@ describe('useDayView', () => {
     vi.mocked(addEntry).mockReturnValue(adding.promise)
     let add!: Promise<void>
     act(() => void (add = result.current.add('Mail')))
-    await act(() => result.current.show(yesterday.date))
+    await act(() => result.current.select({ date: yesterday.anchorDate }))
     const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
     await act(async () => {
       adding.resolve({ view: null, problem })
@@ -237,11 +248,59 @@ describe('useDayView', () => {
 
   it('keeps the view and tells why a reload failed until one succeeds', async () => {
     const result = await setup()
-    vi.mocked(getDayView).mockRejectedValueOnce({ kind: 'io', message: 'unreadable' })
+    vi.mocked(getLogView).mockRejectedValueOnce({ kind: 'io', message: 'unreadable' })
     await act(() => result.current.reload())
     expect(result.current.error).toBe('unreadable')
     expect(result.current.view).toEqual(today)
     await act(() => result.current.reload())
     expect(result.current.error).toBeNull()
   })
+})
+
+it('a_late_search_cannot_replace_the_newer_view', async () => {
+  vi.mocked(getLogView).mockResolvedValue(logView())
+  const { result } = renderHook(useLogView)
+  await waitFor(() => expect(result.current.view).not.toBeNull())
+
+  const olderSearch = deferred<LogView>()
+  vi.mocked(getLogView).mockReturnValueOnce(olderSearch.promise)
+  act(() => void result.current.select({ query: 'Mail' }))
+  vi.mocked(getLogView).mockResolvedValue(logView({ detail: 'grouped', periodLabel: 'November' }))
+  await act(() => result.current.select({ period: 'month', detail: 'grouped', query: 'Review' }))
+  await act(async () => olderSearch.resolve(logView({ periodLabel: 'Older result' })))
+
+  expect(result.current.view?.periodLabel).toBe('November')
+  await act(() => result.current.reload())
+  expect(getLogView).toHaveBeenLastCalledWith({
+    date: null,
+    period: 'month',
+    detail: 'grouped',
+    query: 'Review',
+    refresh: true,
+  })
+})
+
+it('an_append_does_not_undo_navigation', async () => {
+  const adding = deferred<AddEntryResult>()
+  vi.mocked(addEntry).mockReturnValue(adding.promise)
+  vi.mocked(getLogView).mockResolvedValue(logView())
+  const { result } = renderHook(useLogView)
+  await waitFor(() => expect(result.current.view).not.toBeNull())
+
+  let done!: Promise<void>
+  act(() => void (done = result.current.add('Mail')))
+  vi.mocked(getLogView).mockResolvedValue(
+    logView({ anchorDate: '2026-11-18', followsToday: false, periodLabel: '18 November' }),
+  )
+  await act(() => result.current.select({ date: '2026-11-18', period: 'week' }))
+  await act(async () => {
+    adding.resolve({ view: dayView(), problem: null })
+    await done
+  })
+
+  expect(result.current.view?.periodLabel).toBe('18 November')
+  expect(getLogView).toHaveBeenCalledTimes(3)
+  expect(getLogView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ date: '2026-11-18', period: 'week' }),
+  )
 })

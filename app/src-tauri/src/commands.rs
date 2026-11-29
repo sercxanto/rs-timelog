@@ -45,15 +45,6 @@ pub fn complete_first_start(
     Ok(())
 }
 
-/// The view of `date` (`YYYY-MM-DD`), or of the current virtual day without one.
-#[tauri::command(async)]
-pub fn get_day_view(
-    state: State<'_, AppState>,
-    date: Option<String>,
-) -> Result<DayView, CommandError> {
-    day_view_at(&state, date.as_deref(), now())
-}
-
 /// The selected period, filtered and grouped as requested.
 #[tauri::command(async)]
 pub fn get_log_view(
@@ -63,7 +54,7 @@ pub fn get_log_view(
     log_view_at(&state, &request, now())
 }
 
-fn log_view_at(
+pub(crate) fn log_view_at(
     state: &AppState,
     request: &LogViewRequest,
     now: NaiveDateTime,
@@ -136,25 +127,8 @@ fn open_log_file(
 }
 
 /// The current local time.
-fn now() -> NaiveDateTime {
+pub(crate) fn now() -> NaiveDateTime {
     Local::now().naive_local()
-}
-
-/// The view of `date` (`YYYY-MM-DD`), or of the current virtual day without
-/// one, as seen at `now`. What is read is kept for the suggestions.
-pub(crate) fn day_view_at(
-    state: &AppState,
-    date: Option<&str>,
-    now: NaiveDateTime,
-) -> Result<DayView, CommandError> {
-    let config = state.lock();
-    let today = virtual_day(now, config.settings.virtual_midnight);
-    let date = date.map_or(Ok(today), parse_date)?;
-    let path = config.log_path();
-    let (view, log) = read_view(&config, &path, date, today, read_log)
-        .map_err(|error| read_error(&path, &error))?;
-    state.store_log(path, log);
-    Ok(view)
 }
 
 /// Appends an entry ending at the time `now` gives to the log file and returns
@@ -340,13 +314,30 @@ mod tests {
         }
     }
 
-    /// The view [`day_view_at`] gives with the settings `config`.
     fn view_of(
         config: &Config,
         date: Option<&str>,
         now: NaiveDateTime,
-    ) -> Result<DayView, CommandError> {
-        day_view_at(&AppState::new(config.clone()), date, now)
+    ) -> Result<LogView, CommandError> {
+        log_view_at(
+            &AppState::new(config.clone()),
+            &LogViewRequest {
+                date: date.map(str::to_string),
+                refresh: true,
+                ..Default::default()
+            },
+            now,
+        )
+    }
+
+    fn entries(view: &LogView) -> Vec<&crate::dto::DayEntryView> {
+        let crate::dto::LogRowsView::Chronological { sections } = &view.rows else {
+            panic!("expected a chronological view");
+        };
+        sections
+            .iter()
+            .flat_map(|section| &section.entries)
+            .collect()
     }
 
     /// What [`add_entry_at`] gives with the settings `config`, at `now`, if the
@@ -439,13 +430,13 @@ mod tests {
         let (_directory, path) = log_file();
         // Before the virtual midnight it is still the 26th.
         let view = view_of(&config(path.clone()), None, at(27, 1, 59)).unwrap();
-        assert_eq!(view.date, "2026-11-26");
-        assert!(view.is_today);
-        assert_eq!(view.entries.len(), 2);
+        assert_eq!(view.anchor_date, "2026-11-26");
+        assert!(view.follows_today);
+        assert_eq!(entries(&view).len(), 2);
         assert_eq!(view.log_path, path.to_str().unwrap());
         let view = view_of(&config(path), None, at(27, 2, 0)).unwrap();
-        assert_eq!(view.date, "2026-11-27");
-        assert!(view.entries.is_empty());
+        assert_eq!(view.anchor_date, "2026-11-27");
+        assert!(entries(&view).is_empty());
     }
 
     #[test]
@@ -454,18 +445,18 @@ mod tests {
         let mut config = config(path);
         config.settings.virtual_midnight = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
         let view = view_of(&config, None, at(27, 8, 59)).unwrap();
-        assert_eq!(view.date, "2026-11-26");
+        assert_eq!(view.anchor_date, "2026-11-26");
         // 08:30 now belongs to the 25th.
-        assert_eq!(view.entries.len(), 1);
+        assert_eq!(entries(&view).len(), 1);
     }
 
     #[test]
     fn shows_the_day_asked_for() {
         let (_directory, path) = log_file();
         let view = view_of(&config(path), Some("2026-11-26"), at(28, 12, 0)).unwrap();
-        assert_eq!(view.date, "2026-11-26");
-        assert!(!view.is_today);
-        assert_eq!(view.entries.len(), 2);
+        assert_eq!(view.anchor_date, "2026-11-26");
+        assert!(!view.follows_today);
+        assert_eq!(entries(&view).len(), 2);
     }
 
     #[test]
@@ -476,6 +467,9 @@ mod tests {
             "",
             "yesterday",
             "2026-13-01",
+            "2026-1-01",
+            "2026-01-1",
+            "+2026-01-01",
             "0000-12-31",
             // The last day chrono knows, which has no next one.
             "+262142-12-31",
@@ -495,7 +489,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("timelog.txt");
         let view = view_of(&config(path.clone()), None, at(26, 12, 0)).unwrap();
-        assert!(view.entries.is_empty());
+        assert!(entries(&view).is_empty());
         assert_eq!(view.log_file_status, LogFileStatusView::Missing);
         assert!(!path.exists());
     }
@@ -506,7 +500,7 @@ mod tests {
         let folder = directory.path().join("none");
         let config = config(folder.join("timelog.txt"));
         let view = view_of(&config, None, at(26, 12, 0)).unwrap();
-        assert!(view.entries.is_empty());
+        assert!(entries(&view).is_empty());
         assert_eq!(view.log_file_status, LogFileStatusView::FolderMissing);
         assert!(!folder.exists());
     }
@@ -770,8 +764,8 @@ mod tests {
         let config = config(path);
         let view = view_of(&config, None, at(26, 12, 0)).unwrap();
         let sent = serde_json::to_value(view).unwrap();
-        assert_eq!(sent["prevDate"], "2026-11-25");
-        assert_eq!(sent["isToday"], true);
+        assert_eq!(sent["previousDate"], "2026-11-25");
+        assert_eq!(sent["followsToday"], true);
         assert_eq!(sent.get("settingsError"), None);
         assert_eq!(sent.get("addingDisabled"), None);
         assert_eq!(sent["logFileStatus"], "exists");
@@ -779,12 +773,11 @@ mod tests {
             serde_json::to_value(LogFileStatusView::FolderMissing).unwrap(),
             "folderMissing"
         );
-        assert_eq!(sent.get("totals"), None);
-        assert_eq!(
-            sent["entries"][0]["durationMinutes"],
-            serde_json::Value::Null
-        );
-        assert_eq!(sent["entries"][1]["kind"], "work");
+        assert_eq!(sent["totals"]["workMinutes"], 45);
+        assert_eq!(sent["rows"]["kind"], "chronological");
+        let rows = &sent["rows"]["sections"][0]["entries"];
+        assert_eq!(rows[0]["durationMinutes"], serde_json::Value::Null);
+        assert_eq!(rows[1]["kind"], "work");
         let error = add_to(&config, "", at(26, 12, 0)).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap()["kind"], "emptyText");
         let maybe = CommandError {

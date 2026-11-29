@@ -3,6 +3,8 @@
 import type { DayView } from './bindings/DayView'
 import type { FirstStartInfo } from './bindings/FirstStartInfo'
 import type { FooterView } from './bindings/FooterView'
+import type { DayEntryView } from './bindings/DayEntryView'
+import type { LogView } from './bindings/LogView'
 import type { SettingsStatusView } from './bindings/SettingsStatusView'
 
 /** The view of a day without entries, which is today, changed by `changes`. */
@@ -18,6 +20,32 @@ export function dayView(changes: Partial<DayView> = {}): DayView {
     diagnostics: [],
     ...changes,
   }
+}
+
+/** A chronological view of the current day, changed by `changes`. */
+export function logView(changes: Partial<LogView> & { entries?: DayEntryView[] } = {}): LogView {
+  const { entries = [], anchorDate = '2026-11-26', ...rest } = changes
+  return {
+    anchorDate,
+    previousDate: '2026-11-25',
+    nextDate: '2026-11-27',
+    followsToday: true,
+    periodLabel: anchorDate,
+    detail: 'chronological',
+    reportStyle: 'plain',
+    rows: chronologicalRows(anchorDate, entries),
+    totals: { workMinutes: 0, slackMinutes: 0 },
+    perDay: null,
+    searchTotals: null,
+    logPath: '/logs/timelog.txt',
+    logFileStatus: 'exists',
+    diagnostics: [],
+    ...rest,
+  }
+}
+
+export function chronologicalRows(date: string, entries: DayEntryView[]): LogView['rows'] {
+  return { kind: 'chronological', sections: entries.length ? [{ date, label: date, entries }] : [] }
 }
 
 /** Settings that are fine, changed by `changes`. */

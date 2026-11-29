@@ -1,11 +1,11 @@
-import type { DayView } from '../bindings/DayView'
+import type { LogView } from '../bindings/LogView'
 
 /** Says that the log file, or even its folder, is not there. */
 export function LogFileNotice({
   view,
   addingDisabled,
 }: {
-  view: DayView
+  view: Pick<LogView, 'logFileStatus' | 'logPath'>
   addingDisabled: boolean
 }) {
   const { logFileStatus, logPath } = view
