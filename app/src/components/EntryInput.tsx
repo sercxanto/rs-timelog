@@ -2,9 +2,11 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type Ref,
   type SyntheticEvent,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -25,6 +27,12 @@ interface Selection {
   end: number
 }
 
+/** What the parent can do with the field. */
+export interface EntryInputHandle {
+  /** Puts the cursor into the field. */
+  focus(): void
+}
+
 /**
  * The field for new entries. It is empty again as soon as the entry is submitted.
  * If `onSubmit` rejects, the text comes back when the field is still empty, and the
@@ -33,14 +41,17 @@ interface Selection {
  * text of several lines.
  *
  * While typing it suggests earlier entries in a list above it, and Page Up and
- * Page Down page through them. `onTextChange` hears of every new text.
+ * Page Down page through them. `onTextChange` hears of every new text. `ref`
+ * gives the parent a way to put the cursor into the field.
  */
 export function EntryInput({
   onSubmit,
   onTextChange,
+  ref,
 }: {
   onSubmit: (text: string) => Promise<void>
   onTextChange?: (text: string) => void
+  ref?: Ref<EntryInputHandle>
 }) {
   const [text, setText] = useState('')
   // Why the last submit failed, and the text it did not add if the field holds
@@ -75,6 +86,8 @@ export function EntryInput({
   const listId = useId()
 
   useEffect(() => input.current?.focus(), [])
+
+  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 
   useEffect(() => {
     if (text === reported.current) return

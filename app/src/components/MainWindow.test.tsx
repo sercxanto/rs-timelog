@@ -38,7 +38,11 @@ const yesterday = dayView({
 const stopLogChanged = vi.fn<() => void>()
 const stopWindowFocus = vi.fn<() => void>()
 
-/** Renders the window showing `view` and waits until it does. */
+/**
+ * Renders the window showing `view` and waits until it does. Once listening has
+ * started the window reads the day a second time, which the counts of calls of
+ * `getDayView` in the tests include.
+ */
 async function setup(view: DayView = sample, settings: SettingsStatusView = settingsStatus()) {
   vi.mocked(getDayView).mockResolvedValue(view)
   const user = userEvent.setup()
@@ -132,7 +136,7 @@ describe('MainWindow', () => {
     // The view stays the same, so no new footer arrives to ask again.
     await act(async () => {})
     await act(async () => {})
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
   })
 
@@ -157,7 +161,7 @@ describe('MainWindow', () => {
     vi.mocked(getFooter).mockResolvedValue(footerView({ date: '2026-11-25', isToday: false }))
     await setup(yesterday)
     await act(async () => {})
-    expect(getDayView).toHaveBeenCalledOnce()
+    expect(getDayView).toHaveBeenCalledTimes(2)
   })
 
   it('shows no banner when all is well', async () => {
@@ -293,7 +297,7 @@ describe('MainWindow', () => {
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-27')
     await user.click(screen.getByRole('button', { name: 'Today' }))
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
   })
 
   it('shows the day it went to', async () => {
@@ -386,14 +390,14 @@ describe('MainWindow', () => {
     )
     await trigger(listen)
     // Today is followed, also over midnight, so no date is named.
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
     expect(rows()).toEqual([['11:00', '0:30', 'from outside']])
 
     vi.mocked(getDayView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await trigger(listen)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
   })
 
@@ -437,17 +441,64 @@ describe('MainWindow', () => {
     expect(stopWindowFocus).toHaveBeenCalledOnce()
   })
 
+  it('focuses_the_entry_field_when_the_window_gets_the_focus', async () => {
+    await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    // A button which can take the focus by the keyboard.
+    const reload = screen.getByRole('button', { name: 'Reload' })
+    reload.focus()
+    expect(document.activeElement).toBe(reload)
+    await trigger(onWindowFocus)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('header_buttons_leave_the_focus_in_the_entry_field', async () => {
+    const { user } = await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+    for (const name of ['Previous day', 'Today', 'Reload', 'Open in editor']) {
+      await user.click(screen.getByRole('button', { name }))
+      expect(document.activeElement, name).toBe(field)
+    }
+  })
+
+  it('reads_the_day_again_once_listening_has_started', async () => {
+    const logChanged = deferred<() => void>()
+    const windowFocus = deferred<() => void>()
+    vi.mocked(onLogChanged).mockReturnValue(logChanged.promise)
+    vi.mocked(onWindowFocus).mockReturnValue(windowFocus.promise)
+    await setup()
+    // A change between the first reading and the listening would be lost.
+    expect(getDayView).toHaveBeenCalledOnce()
+    await act(async () => logChanged.resolve(stopLogChanged))
+    expect(getDayView).toHaveBeenCalledOnce()
+    await act(async () => windowFocus.resolve(stopWindowFocus))
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('says_when_changes_cannot_be_noticed', async () => {
+    vi.mocked(onLogChanged).mockRejectedValue({ kind: 'io', message: 'no event channel' })
+    await setup()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(
+      'Changes of the log file are not noticed by themselves: no event channel. Use Reload.',
+    )
+    // The rest keeps working, and the window is read again nevertheless.
+    expect(getDayView).toHaveBeenCalledTimes(2)
+  })
+
   it('reads_the_day_shown_again_on_the_reload_button', async () => {
     const { user } = await setup()
     const reload = screen.getByRole('button', { name: 'Reload' })
     await user.click(reload)
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(getDayView).toHaveBeenLastCalledWith(undefined)
 
     vi.mocked(getDayView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await user.click(reload)
-    expect(getDayView).toHaveBeenCalledTimes(4)
+    expect(getDayView).toHaveBeenCalledTimes(5)
     expect(getDayView).toHaveBeenLastCalledWith('2026-11-25')
   })
 
@@ -471,7 +522,7 @@ describe('MainWindow', () => {
     // Every reload brings a new view.
     vi.mocked(getDayView).mockResolvedValue(structuredClone(sample))
     await trigger(onWindowFocus)
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('alert').textContent).toBe(message)
 
     vi.mocked(openInEditor).mockResolvedValue(undefined)
@@ -486,7 +537,7 @@ describe('MainWindow', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Reload' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenCalledTimes(3)
   })
 
   describe('scrolling of the entry list', () => {
