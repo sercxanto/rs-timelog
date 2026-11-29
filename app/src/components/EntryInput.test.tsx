@@ -122,6 +122,37 @@ describe('EntryInput', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
   })
 
+  it('enter_right_after_a_composition_ends_does_not_submit', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail ¨' } })
+    // As Safari on macOS reports Option+u followed by Enter: the composition
+    // ends first, then the Enter comes with the composed text in its key.
+    fireEvent.compositionEnd(field, { data: '¨' })
+    expect(fireEvent.keyDown(field, { key: '¨\r', code: 'Enter', keyCode: 13 })).toBe(false)
+    fireEvent.keyUp(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(field.value).toBe('Mail ¨')
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail ¨')
+  })
+
+  it('enter_after_a_composition_ended_by_a_letter_submits', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Müll' } })
+    // Option+u, then u: the composition ends while the u is down.
+    fireEvent.compositionEnd(field, { data: 'ü' })
+    fireEvent.keyUp(field, { key: 'u', code: 'KeyU', keyCode: 85 })
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Müll')
+  })
+
+  it('an_enter_is_known_by_its_code_too', () => {
+    const { field, onSubmit } = setup()
+    fireEvent.change(field, { target: { value: 'Mail' } })
+    expect(fireEvent.keyDown(field, { key: 'x\r', code: 'Enter', keyCode: 13 })).toBe(false)
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Mail')
+  })
+
   it('other_keys_of_a_composition_are_left_to_the_input_method', async () => {
     const { user, field } = setup()
     await user.type(field, 'p')

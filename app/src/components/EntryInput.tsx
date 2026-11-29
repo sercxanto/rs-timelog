@@ -18,6 +18,9 @@ import { SuggestionList } from './SuggestionList'
 
 const LINE_BREAK = /[\r\n]/
 
+/** How soon after the end of a composition an Enter belongs to it. */
+const COMPOSITION_ENTER_MS = 100
+
 const SEVERAL_LINES =
   'Nothing was inserted: the text has more than one line, but an entry is a single line.'
 
@@ -83,6 +86,9 @@ export function EntryInput({
   // The steps through the history, one after the other.
   const browsing = useRef(Promise.resolve())
   const reported = useRef(text)
+  // When a composition has just ended, as `timeStamp` of its event. Safari on
+  // macOS sends the Enter that ends one only afterwards, as an ordinary Enter.
+  const compositionEnded = useRef<number | null>(null)
   const listId = useId()
 
   useEffect(() => input.current?.focus(), [])
@@ -230,14 +236,23 @@ export function EntryInput({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // WebKit may report an Enter with the composed text in `key`.
+    const enter = event.key === 'Enter' || event.code === 'Enter' || event.keyCode === 13
+    const ended = compositionEnded.current
+    compositionEnded.current = null
     // While a composition is active, its keys belong to the input method: the
     // field handles none of them. Only the Enter must not reach the form either.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) {
-      if (event.key === 'Enter') event.preventDefault()
+    // The same goes for an Enter that comes right after the end of one.
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      (enter && ended !== null && event.timeStamp - ended < COMPOSITION_ENTER_MS)
+    ) {
+      if (enter) event.preventDefault()
       return
     }
     const last = suggestions.length - 1
-    switch (event.key) {
+    switch (enter ? 'Enter' : event.key) {
       case 'ArrowDown':
         if (!open) return
         setSelected(selected === null ? 0 : Math.min(selected + 1, last))
@@ -297,7 +312,12 @@ export function EntryInput({
             value={text}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
-            onBlur={close}
+            onKeyUp={() => (compositionEnded.current = null)}
+            onCompositionEnd={(event) => (compositionEnded.current = event.timeStamp)}
+            onBlur={() => {
+              compositionEnded.current = null
+              close()
+            }}
             onPaste={onPaste}
             onDrop={onDrop}
           />
