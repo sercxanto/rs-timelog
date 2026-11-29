@@ -1,8 +1,7 @@
 // Dev container for rs-timelog (Rust + Tauri 2).
 //
-// Linux:    cargo tauri dev | cargo tauri build
-// Windows:  cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
-//           Check only: cargo xwin clippy --target x86_64-pc-windows-msvc
+// Linux:    mise run dev | mise run check
+// Windows:  mise exec -- cargo xwin clippy --target x86_64-pc-windows-msvc
 //           cargo-xwin downloads Microsoft's CRT/SDK and so accepts its license terms.
 //           NSIS installer and .exe only, no MSI; running them is not possible here.
 // macOS:    not possible, use the CI or a native build.
@@ -15,9 +14,6 @@
     "dockerfile": "Dockerfile"
   },
   "features": {
-    "ghcr.io/devcontainers/features/node:1": {
-      "version": "lts"
-    },
     "ghcr.io/devcontainers/features/desktop-lite:1": {
       "password": "vscode",
       "webPort": "6080"
@@ -25,17 +21,25 @@
   },
   // desktop-lite asks for the password only if VNC_PASSWORD is set.
   "containerEnv": {
-    "VNC_PASSWORD": "vscode"
+    "VNC_PASSWORD": "vscode",
+    "MISE_ENV": "e2e,devcontainer"
+  },
+  "remoteEnv": {
+    // Extension processes must find the managed tools without shell activation.
+    "PATH": "/var/cache/rs-timelog-tools/mise/shims:${containerEnv:PATH}"
   },
   // Bound to localhost only. appPort works in VS Code and with the devcontainer CLI.
   "appPort": ["127.0.0.1:6080:6080"],
   "init": true,
   "mounts": [
-    "source=rs-timelog-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=rs-timelog-tools,target=/var/cache/rs-timelog-tools,type=volume",
     "source=rs-timelog-cargo-target,target=/var/cache/cargo-target,type=volume",
     "source=rs-timelog-xwin,target=/var/cache/xwin,type=volume",
-    "source=rs-timelog-tauri-cache,target=/home/vscode/.cache/tauri,type=volume"
+    "source=rs-timelog-tauri-cache,target=/home/vscode/.cache/tauri,type=volume",
+    "source=rs-timelog-node-modules-${devcontainerId},target=${containerWorkspaceFolder}/app/node_modules,type=volume"
   ],
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "waitFor": "postCreateCommand",
   "customizations": {
     "vscode": {
       "extensions": [

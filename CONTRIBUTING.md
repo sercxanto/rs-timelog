@@ -77,27 +77,54 @@ appending.
 
 ## Development environment
 
-The dev container in `.devcontainer/` has everything needed to build for Linux and to cross-check
-Windows. Its build output goes to `$CARGO_TARGET_DIR`, not to `./target`.
+Use [mise](https://mise.jdx.dev/getting-started.html) 2026.11.14 or newer. It installs the Node.js
+version from `mise.toml` and uses rustup to install the compiler and components in
+`rust-toolchain.toml`. It can reuse an existing rustup or install it if needed. `mise.lock` and the
+profile lockfiles are shared with CI.
 
-Without it you need:
+For native development, install the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/):
 
-- Rust 1.91 or newer, with `rustfmt` and `clippy`
-- Node.js `^22.22.2`, `^24.15.0` or 26 and newer; the [end-to-end tests](#end-to-end-tests) need
-  more recent ones
-- the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/); the CI installs
-  those listed as `LINUX_PACKAGES` in [ci.yml](.github/workflows/ci.yml) on Ubuntu
-- Python 3 for the compatibility test
+- **Linux:** a native compiler, `pkg-config` and the system libraries. See `LINUX_PACKAGES` in
+  [ci.yml](.github/workflows/ci.yml) for the Ubuntu packages.
+- **macOS:** Xcode or the Xcode Command Line Tools for native development.
+- **Windows:** Microsoft C++ Build Tools with the Windows SDK, and WebView2. The common commands
+  work in native PowerShell; Bash and WSL are not needed.
+
+Review the project configuration, then run `mise trust` and `mise install --locked` from the
+repository root. Alternatively, open the repository in the **Dev Container**: it installs the
+system packages in the image and runs the locked tool installation on creation, as `vscode`.
+The `rs-timelog-tools` Docker volume keeps mise's tools, the rustup toolchains and Cargo's home
+across rebuilds. The container also keeps its own `app/node_modules` volume so switching between
+the host and container does not reuse platform-specific npm binaries. Build output is in
+`$CARGO_TARGET_DIR` (`/var/cache/cargo-target`), not `./target`.
+
+Use the same commands in both environments:
+
+```sh
+mise run setup    # Install frontend dependencies; repeat after package-lock.json changes.
+mise run dev      # Start the app with your own settings and log.
+mise run build    # Build the frontend and Rust workspace.
+mise run check    # Run Rust and frontend tests, lint, formatting and type checks.
+```
+
+Use `mise exec -- <command>` for individual commands without activating a shell. For VS Code,
+make the [mise shims visible to the editor](https://mise.jdx.dev/ide-integration.html) and restart
+the editor after a PATH change. On Windows, add `%LOCALAPPDATA%\mise\shims` to your user Path.
+The dev container already exposes its shims to VS Code. If rust-analyzer sees the wrong toolchain,
+compare its logs with `mise exec -- rustup show active-toolchain` and
+`mise exec -- rustc --print sysroot` from the workspace.
 
 macOS packages cannot be built in the dev container; use the CI or a Mac.
 
 ## Build, test and lint
 
-Commands are run from the repository root unless they change the folder themselves. Install the
-npm packages first and build the interface, which the app embeds:
+For individual checks, the commands below assume a mise-activated shell (or use `mise exec`).
+Run Cargo commands from the repository root and npm commands from `app`, unless a task sets the
+working directory. Install the npm packages first and build the interface, which the app embeds:
 
 ```sh
-(cd app && npm ci && npm run build)
+mise run setup
+mise run build:frontend
 ```
 
 Rust:
@@ -112,17 +139,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 User interface:
 
 ```sh
-(cd app && npm run lint)
-(cd app && npm run format:check)
-(cd app && npm run typecheck)
-(cd app && npm test)
+mise run check:frontend
 ```
 
 To format:
 
 ```sh
 cargo fmt
-(cd app && npx prettier --write .)
+mise -C app exec -- npx prettier --write .
 ```
 
 All of these must pass, and test output must be free of warnings. Git checks out every file with LF
@@ -155,7 +179,8 @@ cargo build -p timelog-cli
 tests/compat/run.sh "${CARGO_TARGET_DIR:-target}/debug/rs-timelog-cli"
 ```
 
-It needs network access to pypi.org and files.pythonhosted.org. It downloads gtimelog 0.12.0,
+It needs Bash, system Python 3 and network access to pypi.org and files.pythonhosted.org. CI runs
+it on Linux. It downloads gtimelog 0.12.0,
 checks it against the checksum PyPI publishes and puts `timelog.py` into the git-ignored
 `tests/compat/.cache/`. For the log files in `tests/compat/fixtures` it compares the day, week and
 month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
@@ -171,11 +196,9 @@ The tests in `app/e2e` start the built app and drive it with
 
 - the WebDriver of the system: `webkit2gtk-driver` (apt) on Linux; on Windows `msedgedriver.exe`
   that fits the installed WebView2 (the CI downloads it)
-- `tauri-driver`: `cargo install tauri-driver --locked`. The CI and the Dockerfile pin version
-  2.2.0. The dev container image has both once it is rebuilt; until then install them by hand,
-  once.
-- Node.js `>=22.23.4 <23`, `>=24.22.1 <25` or `>=26.12.1`, which the WebdriverIO packages require.
-  That is newer than the general line above.
+- `tauri-driver`: `mise -E e2e install --locked` installs the pinned driver on Linux and Windows.
+  The container loads the `e2e` profile automatically and includes `webkit2gtk-driver`.
+- The Node.js version provided by mise, which meets WebdriverIO's requirements.
 - free ports 4444 and 4445. The run refuses to start if something listens on them.
 
 Build the app with the configuration in `app/e2e/tauri.e2e.json` added. On Windows it opens the
@@ -184,7 +207,8 @@ GitHub's runners, WebView2 ignores the arguments `msedgedriver` sets in the envi
 systems ignore it. On Linux, run the tests under a session bus, which the single instance needs:
 
 ```sh
-(cd app && npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json && dbus-run-session -- npm run e2e)
+mise -C app -E e2e exec -- npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
+mise -C app -E e2e exec -- dbus-run-session -- npm run e2e
 ```
 
 The configuration lists the window again, because Tauri replaces lists when it merges. Keep it in
@@ -197,7 +221,8 @@ use a temporary home folder and do not touch your settings.
 the known folders be redirected. They run only with the environment variable `CI=true`. An existing
 `settings.toml` is backed up as `settings.toml.e2e-backup` and put back afterwards. If a crashed
 run left that backup behind, the next run refuses to start: move it back to `settings.toml`, or
-delete it, first.
+delete it, first. On a Windows test runner, use the same build command and run
+`mise -C app -E e2e exec -- npm run e2e` directly, without `dbus-run-session`.
 
 **macOS** is not supported: there is no WebDriver for WKWebView.
 
@@ -207,26 +232,29 @@ The app uses the settings and the log file of the user who runs it. To try chang
 touching real data, give it a temporary home folder. In the dev container:
 
 ```sh
-(
+mise -C app exec -- bash -c '
+  set -e
   sandbox=$(mktemp -d)
+  cleanup() { rm -rf -- "$sandbox"; }
+  trap cleanup EXIT
   env -u GTIMELOG_HOME HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" \
-    XDG_DATA_HOME="$sandbox/data" cargo tauri dev
-)
+    XDG_DATA_HOME="$sandbox/data" npm run tauri dev
+'
 ```
 
 The window appears on the container's desktop: open <http://localhost:6080> (noVNC, password
-`vscode`). Stop the app with Ctrl+C. Plain `cargo tauri dev` runs it with the container user's
+`vscode`). Stop the app with Ctrl+C. Plain `mise run dev` runs it with the container user's
 files. Both need the npm packages installed.
 
 The app runs only once per session (the single instance plugin, keyed by the app identifier). If
 your installed rs-timelog is running, the sandboxed app exits at once and only brings that one
 forward, and that one writes to your real log. Quit it first. On Linux, you can also put
-`dbus-run-session --` in front of `cargo tauri dev`, which gives the sandbox a session bus of its
+`dbus-run-session --` in front of `npm run tauri dev`, which gives the sandbox a session bus of its
 own.
 
-Outside the dev container, `(cd app && npm run tauri dev)` starts it with your own files. The
-temporary home above is not meant for that case: rustup, for example, looks for its toolchains
-below `HOME`.
+Outside the dev container, `mise run dev` starts it with your own files. The temporary home above
+relies on the container's fixed tool directories; on a native setup rustup can look for its
+toolchains below `HOME`.
 
 ## Packages
 
@@ -234,7 +262,7 @@ In the dev container, this builds the `.deb` and the AppImage for the architectu
 into `$CARGO_TARGET_DIR/release/bundle/`:
 
 ```sh
-cargo tauri build
+mise -C app exec -- npm run tauri build -- --locked
 ```
 
 Local packages are for testing. Official ones come from the CI only.
@@ -246,9 +274,10 @@ The dev container can compile for Windows x86_64 with
 downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
 
 ```sh
-cargo xwin clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-cargo xwin test --workspace --no-run --target x86_64-pc-windows-msvc
-cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
+mise run build:frontend
+mise exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+mise exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
+mise -C app exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
 ```
 
 The last command builds the NSIS installer and the `.exe`. Linker warnings `LNK4099` about missing
@@ -264,6 +293,12 @@ artifacts of the run. `rs-timelog-cli` is built there too and uploaded as separa
 `rs-timelog-cli-<runner>`. Cargo runs with `--locked`, so commit `Cargo.lock` along with every
 change of dependencies. Dependabot proposes updates of Cargo and npm packages and of the actions
 weekly.
+
+Update tool pins in `mise.toml`, `rust-toolchain.toml` or the relevant `mise.<profile>.toml` in
+a pull request. Regenerate the locks with `mise -E e2e,devcontainer lock` and `mise lock rust`
+(select Rust explicitly because it is declared in `rust-toolchain.toml`). Verify with
+`mise -E e2e,devcontainer lock --check`, and commit the updated locks with the config. If updating
+the mise bootstrap version, also update the container download and CI pin.
 
 Pushes and pull requests that change nothing but documentation (Markdown files, `docs/`,
 `LICENSE`) start no run; tags always do. A branch pushed without a pull request is not tested: open
