@@ -3,3 +3,9 @@ app/node_modules/
 app/dist/
 tests/compat/.cache/
 app/src-tauri/gen/
+mise.local.toml
+mise.local.lock
+mise.*.local.toml
+mise.*.local.lock
+.mise/locks/mise.local/
+.mise/locks/mise.*.local/

@@ -1,0 +1,2 @@
+[tools]
+"cargo:tauri-driver" = { version = "2.2.0", os = ["linux", "windows"] }

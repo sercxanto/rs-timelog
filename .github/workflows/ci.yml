@@ -19,6 +19,8 @@ defaults:
     shell: bash
 
 env:
+  MISE_VERSION: '2026.11.14'
+  MISE_LOCKED: '1'
   # What Tauri needs to build on Ubuntu.
   LINUX_PACKAGES: >-
     libwebkit2gtk-4.1-dev
@@ -43,32 +45,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES
-      - uses: actions/setup-node@v7
+      - &mise
+        uses: jdx/mise-action@v5
         with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - name: Install the Rust toolchain
+          version: ${{ env.MISE_VERSION }}
+      - &npm-cache-dir
+        name: Locate the npm cache
+        id: npm-cache
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-          rustup default stable
+          cache_path=$(npm config get cache | tr -d '\r')
+          echo "path=$cache_path" >> "$GITHUB_OUTPUT"
+      - &npm-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.npm-cache.outputs.path }}
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
       - uses: Swatinem/rust-cache@v2
       # The app embeds the built user interface when it is compiled.
-      - name: Build the user interface
-        working-directory: app
-        run: |
-          npm ci
-          npm run build
-      # Takes no --locked: it only reads the sources.
-      - run: cargo fmt --check
-      # --locked, here and below, fails rather than changing Cargo.lock.
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: mise run setup
+      - run: mise run build:frontend
       # The tests write the bindings. Starting without them also reveals files
       # of types that no longer exist.
       - name: Remove the generated bindings
         if: runner.os == 'Linux'
         run: rm -r app/src/bindings
-      - run: cargo test --locked --workspace
+      - run: mise run --skip-deps check:rust
       - name: Check that the committed bindings are current
         if: runner.os == 'Linux'
         # Unlike `git diff`, `git status` also lists files that are not tracked.
@@ -83,30 +85,27 @@ jobs:
 
   frontend:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: jdx/mise-action@v5
         with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run typecheck
-      - run: npm test
+          version: ${{ env.MISE_VERSION }}
+          install_args: node
+      - run: mise -E e2e,devcontainer lock --check
+      - *npm-cache-dir
+      - *npm-cache
+      - run: mise run --skip-tools setup
+      - run: mise run --skip-tools check:frontend
 
   gtimelog-compat:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install the Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - &mise-rust
+        uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: rust
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p timelog-cli
       # Downloads gtimelog from PyPI and compares with it.
@@ -123,22 +122,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - name: Install the Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
       - name: Install system libraries and the WebDriver
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES webkit2gtk-driver xvfb
-      - run: cargo install tauri-driver --locked --version 2.2.0
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          mise_env: e2e
+      - *npm-cache-dir
+      - *npm-cache
+      - uses: Swatinem/rust-cache@v2
       # The driver has to fit the version of WebView2 installed.
       - name: Install the WebDriver
         if: runner.os == 'Windows'
@@ -157,21 +152,20 @@ jobs:
       # WebView2 ignores the debugging arguments msedgedriver sets in the environment
       # when the app runs with admin rights, as on GitHub's runners. The overlay
       # passes them through the configuration instead; Linux ignores them.
+      - run: mise run setup
       - name: Build the app
         working-directory: app
-        run: |
-          npm ci
-          npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
+        run: npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
       # The single instance needs a session bus.
       - name: Run the end-to-end tests
         if: runner.os == 'Linux'
         working-directory: app
-        run: dbus-run-session -- xvfb-run -a npm run e2e
+        run: mise exec -- dbus-run-session -- xvfb-run -a npm run e2e
       # They write to the real settings, which only CI=true allows.
       - name: Run the end-to-end tests
         if: runner.os == 'Windows'
         working-directory: app
-        run: npm run e2e
+        run: mise exec -- npm run e2e
 
   bundle:
     name: bundle (${{ matrix.os }})
@@ -190,22 +184,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - name: Install the Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - *mise
+      - *npm-cache-dir
+      - *npm-cache
       - name: Add the targets of the universal macOS binary
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - name: Install the npm packages
-        working-directory: app
-        run: npm ci
+      - run: mise run setup
       - name: Read the version
         # jq on Windows ends its lines with CRLF.
         run: |
@@ -308,6 +294,7 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+      - *mise-rust
       - name: Check the tag against the version
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 |

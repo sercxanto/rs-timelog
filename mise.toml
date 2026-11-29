@@ -1,0 +1,54 @@
+min_version = "2026.11.14"
+
+[settings]
+# Keep the compiler pin in rust-toolchain.toml for rustup and editor integration.
+idiomatic_version_file_enable_tools = ["rust"]
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]
+
+[settings.cargo]
+# Build the optional Cargo tools using their published Cargo.lock, even if
+# cargo-binstall happens to be on the developer's PATH.
+binstall = false
+
+[tools]
+# WebdriverIO requires at least Node 26.12.1 on this release line.
+node = "26.13.1"
+
+[tasks.setup]
+description = "Install the locked frontend dependencies"
+dir = "app"
+run = "npm ci"
+
+[tasks.dev]
+description = "Start the desktop app in development mode"
+dir = "app"
+run = "npm run tauri dev"
+
+[tasks."build:frontend"]
+description = "Build the frontend embedded by Tauri"
+dir = "app"
+run = "npm run build"
+
+[tasks.build]
+description = "Build the frontend and Rust workspace"
+depends = ["build:frontend"]
+run = "cargo build --locked --workspace"
+
+[tasks."check:rust"]
+description = "Check formatting, run Clippy and test the Rust workspace"
+depends = ["build:frontend"]
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
+  "cargo test --locked --workspace",
+]
+
+[tasks."check:frontend"]
+description = "Check frontend lint, formatting and types, and run frontend tests"
+dir = "app"
+run = ["npm run lint", "npm run format:check", "npm run typecheck", "npm test"]
+
+[tasks.check]
+description = "Run the Rust and frontend checks"
+# Rust tests write TypeScript bindings, so don't run the frontend checks in parallel.
+run = [{ task = "check:rust" }, { task = "check:frontend" }]

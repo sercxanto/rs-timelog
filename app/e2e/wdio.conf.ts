@@ -1,8 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
-import os from 'node:os'
-import path from 'node:path'
 import { application, assertSupportedPlatform, createSandbox, restoreSettings } from './sandbox.ts'
 
 // https://v2.tauri.app/develop/tests/webdriver/
@@ -19,17 +17,6 @@ if (!fs.existsSync(application)) {
   throw new Error(
     `${application} does not exist: run 'npm run tauri build -- --debug --no-bundle' first.`,
   )
-}
-
-/** Where `cargo install` puts `tauri-driver`, or else its name to look up in `PATH`. */
-function tauriDriver(): string {
-  const installed = path.join(
-    os.homedir(),
-    '.cargo',
-    'bin',
-    process.platform === 'win32' ? 'tauri-driver.exe' : 'tauri-driver',
-  )
-  return fs.existsSync(installed) ? installed : 'tauri-driver'
 }
 
 /** Whether something accepts connections on `port`. */
@@ -115,10 +102,9 @@ export const config: WebdriverIO.Config = {
           throw new Error(`Something listens on ${HOST}:${port} already: stop it first.`)
         }
       }
-      // Before the sandbox changes the home folder.
-      const command = tauriDriver()
       createSandbox()
-      driver = await startDriver(command)
+      // The caller puts the selected driver on PATH (use mise exec before changing HOME).
+      driver = await startDriver('tauri-driver')
     } catch (error) {
       console.error(error instanceof Error ? error.message : error)
       restoreSettings()
