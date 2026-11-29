@@ -28,7 +28,8 @@ interface Selection {
 /**
  * The field for new entries. It is empty again as soon as the entry is submitted.
  * If `onSubmit` rejects, the text comes back when the field is still empty, and the
- * message says why; otherwise it names the text that was not added. It takes no
+ * message says why; otherwise it names the text that was not added, or, if the
+ * rejection is of the kind `maybeWritten`, may not have been. It takes no
  * text of several lines.
  *
  * While typing it suggests earlier entries in a list above it, and Page Up and
@@ -43,8 +44,12 @@ export function EntryInput({
 }) {
   const [text, setText] = useState('')
   // Why the last submit failed, and the text it did not add if the field holds
-  // other text by now.
-  const [failure, setFailure] = useState<{ message: string; notAdded: string | null } | null>(null)
+  // other text by now. `maybeWritten` says that it may be in the file after all.
+  const [failure, setFailure] = useState<{
+    message: string
+    notAdded: string | null
+    maybeWritten: boolean
+  } | null>(null)
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([])
@@ -194,11 +199,16 @@ export function EntryInput({
       await onSubmit(entry)
     } catch (rejection) {
       const message = errorMessage(rejection)
+      const maybeWritten =
+        typeof rejection === 'object' &&
+        rejection !== null &&
+        'kind' in rejection &&
+        rejection.kind === 'maybeWritten'
       if (current.current === '') {
         put(entry)
-        setFailure({ message, notAdded: null })
+        setFailure({ message, notAdded: null, maybeWritten })
       } else {
-        setFailure({ message, notAdded: entry })
+        setFailure({ message, notAdded: entry, maybeWritten })
       }
     } finally {
       pending.current = false
@@ -292,7 +302,7 @@ export function EntryInput({
           {failure.notAdded !== null && (
             <>
               <br />
-              Not added: {failure.notAdded}
+              {failure.maybeWritten ? 'Maybe not added' : 'Not added'}: {failure.notAdded}
             </>
           )}
         </p>

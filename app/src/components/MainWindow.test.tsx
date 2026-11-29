@@ -361,6 +361,15 @@ describe('MainWindow', () => {
     expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
     // The day shown before stays.
     expect(rows()).toHaveLength(3)
+    // The watcher notices the new entry and the day is read again: the problem
+    // stays all the same.
+    await trigger(onLogChanged)
+    expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
+    expect(rows()).toHaveLength(3)
+    // The next entry removes it.
+    vi.mocked(addEntry).mockResolvedValue({ view: sample, problem: null })
+    await user.type(field, 'Next{Enter}')
+    expect(screen.queryByText(problem)).toBeNull()
   })
 
   it.each([

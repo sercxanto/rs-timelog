@@ -16,7 +16,7 @@ import { SettingsWarning } from './SettingsWarning'
  * `settings` is what the app found out about its settings at the start.
  */
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
-  const { view, error, show, reload, add } = useDayView()
+  const { view, error, addProblem, show, reload, add } = useDayView()
   // Of its own, as reading the day again on a change or the focus must not make
   // it go away.
   const [editorError, setEditorError] = useState<string | null>(null)
@@ -92,6 +92,11 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       {error && (
         <p role="alert" className="banner banner-error">
           {error}
+        </p>
+      )}
+      {addProblem && (
+        <p role="alert" className="banner banner-error">
+          {addProblem}
         </p>
       )}
       {editorError && (

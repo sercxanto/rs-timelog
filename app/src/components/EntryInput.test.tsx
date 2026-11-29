@@ -164,6 +164,20 @@ describe('EntryInput', () => {
     expect(document.activeElement).toBe(field)
   })
 
+  it('says_maybe_not_added_when_the_text_may_be_in_the_file', async () => {
+    const pending = deferred<void>()
+    const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
+    await user.type(field, 'Mail{Enter}')
+    await user.type(field, 'Next')
+    const message = 'Part of it may be in the file now: look at its end before trying again.'
+    await act(async () => pending.reject({ kind: 'maybeWritten', message }))
+    expect(field.value).toBe('Next')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain(message)
+    expect(alert.textContent).toContain('Maybe not added: Mail')
+    expect(alert.textContent).not.toContain('Not added')
+  })
+
   it('submits_only_once_while_a_submit_is_pending', async () => {
     const pending = deferred<void>()
     const { user, field, button, onSubmit } = setup(
