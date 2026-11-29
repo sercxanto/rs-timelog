@@ -1,8 +1,8 @@
-# Open points after stage 1
+# Open points after stage 2
 
-What the reviews of stage 1 left open, as of 2026-11-28. Findings that have been fixed since are
-left out. Check this list when planning a stage, and delete entries that are done. "Design" means
-the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+What the reviews of stages 1 and 2 left open, as of 2026-11-29. Findings that have been fixed since
+are left out. Check this list when planning a stage, and delete entries that are done. "Design"
+means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
 
 ## Stage 1 is merged but not finished
 
@@ -43,24 +43,26 @@ Tauri's GTK 3 libraries, which require that version; the Windows and macOS build
 it. rs-timelog does not use `glib` itself. Whether Tauri calls the affected iterator has not been
 checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
-## Stage 2: input
+## Left from stage 2
 
-Already part of stage 2 by design section 12: auto-completion, time corrections, the full footer,
-a single instance, focus behaviour and end-to-end tests. In addition:
-
-- Enter that confirms an input method composition may submit the entry on WebKit.
-- After clicking a header button and returning to the window, the cursor is not back in the field.
-- Pasting text that starts or ends with a line break next to existing text joins the words.
-- `MainWindow.tsx`: rejected `listen` calls are not caught; a change between the first load and the
-  registration of the listener is missed; the wiring is untested.
-- Appending succeeds but reading afterwards fails: the text stays, and trying again duplicates the
-  line. After a failed write or sync part of the entry may be in the file; the app only says to
-  check.
-- `EntryInput` removes the entered text by comparing the start of the field, so it cannot tell text
-  typed on from text replaced during the submit.
-- If the first reading of the day fails, an error about the settings file is not shown.
-- Invalid settings with a syntax error: a `log-file` key inside an inline table spread over several
-  lines is taken for the top-level one, and entries go to that file.
+- Keyboard shortcuts of gtimelog, such as Alt+Left and Alt+Right, are not implemented.
+- Time corrections accept ASCII digits only and white space as Rust counts it, not any Unicode
+  digit and Python's white space (U+001C to U+001F as well). Chosen on purpose (it matches the
+  deviations for the timestamp below), but not gtimelog's behaviour. See the README, "Differences
+  from gtimelog".
+- A second start while a D-Bus session bus exists exits with status 0 and leaves the first
+  instance running (checked on Linux). Without a session bus
+  (`env -u DBUS_SESSION_BUS_ADDRESS`) the app starts, but a second start is not prevented: two
+  instances run side by side, because `tauri-plugin-single-instance` falls back silently. Not
+  checked: that the window comes forward and the cursor lands in the entry field after a second
+  start: that needs a desktop. macOS and Windows are not checked at all.
+- The end-to-end tests on Windows run only in the CI, because they write to the real
+  `%APPDATA%` settings and need `CI=true` (CONTRIBUTING). Locally they have not run on Windows.
+- The CI job `e2e` has not run yet: neither the Windows job nor the Linux command
+  `dbus-run-session -- xvfb-run -a npm run e2e`. The first run of the CI will show.
+- `npm audit` reports 14 moderate advisories in transitive development dependencies of WebdriverIO
+  (`app/e2e`), and `npm ci` warns that `whatwg-encoding` is deprecated. Both come from upstream.
+  Nothing of it is shipped.
 
 ## Before the first release
 
@@ -142,4 +144,3 @@ a single instance, focus behaviour and end-to-end tests. In addition:
   updated together (see CONTRIBUTING).
 - Dependabot skips major updates of TypeScript. Remove that entry from `dependabot.yml` once
   `typescript-eslint` supports TypeScript 7.
-- The comments in `.devcontainer/` are German.
