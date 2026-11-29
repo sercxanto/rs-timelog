@@ -113,8 +113,9 @@ describe('EntryInput', () => {
     const { field, onSubmit } = setup()
     fireEvent.change(field, { target: { value: 'Mail' } })
     // WebKit reports the Enter that ends a composition with this key code.
-    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
-    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    // The browser must not submit the form with it either, so it is prevented.
+    expect(fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })).toBe(false)
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(false)
     expect(onSubmit).not.toHaveBeenCalled()
     expect(field.value).toBe('Mail')
     fireEvent.keyDown(field, { key: 'Enter', keyCode: 13 })

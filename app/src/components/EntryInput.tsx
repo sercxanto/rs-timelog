@@ -222,8 +222,12 @@ export function EntryInput({
         close()
         break
       case 'Enter':
-        // The Enter that confirms a composition is not meant for the field.
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        // The Enter that confirms a composition is not meant for the field, and
+        // must not reach the form either.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.preventDefault()
+          return
+        }
         if (open && selected !== null) pick(selected)
         else void submit()
         break
