@@ -81,6 +81,11 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Stage 4: tray, settings, translations
 
+- Not yet tested by hand, because changing `settings.toml` is awkward without the settings dialog
+  (owner's tests of stage 2 on macOS, 2026-11-29):
+  - The automatic switch to the new day: set `virtual-midnight` a few minutes ahead, restart the
+    app and wait. Automatic tests cover it.
+  - Testing with a copy of the log file, set as `log-file`.
 - macOS: closing the window quits the app. Design section 9 wants it to stay in the Dock.
 - Unknown keys in `settings.toml`, including gtimelog's spellings (`virtual_midnight`,
   `gtk-completion`), are ignored without a message. So is a misspelled `log-file` or one below a
