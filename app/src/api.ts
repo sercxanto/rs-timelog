@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { DayView } from './bindings/DayView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
+import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
 import type { StartupState } from './bindings/StartupState'
 import type { SuggestionView } from './bindings/SuggestionView'
@@ -44,6 +45,14 @@ export function browseHistory(
   delta: number,
 ): Promise<HistoryStepView> {
   return invoke('browse_history', { typed, position, delta })
+}
+
+/**
+ * The footer for the day `date` (`YYYY-MM-DD`) as of now, with `text` being typed
+ * in the entry field.
+ */
+export function getFooter(date: string, text: string): Promise<FooterView> {
+  return invoke('get_footer', { date, text })
 }
 
 /** Opens the log file in the program the system uses for it. */

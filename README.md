@@ -24,8 +24,10 @@ it has only had a short trial, and it has not been run on Windows yet.
 
 What works:
 
-- The window shows one day: each entry with its end time and duration, and the totals of work and
-  slacking. You can go to other days.
+- The window shows one day: each entry with its end time and duration, and below them the totals of
+  work and slacking with those of the week, and for today the time left, the time at the office and
+  the time since the last entry. A window showing today switches to the new day by itself after
+  the virtual midnight. You can go to other days.
 - Typing a text and pressing Enter (or **Add**) appends an entry ending now. `**` in the text marks
   slacking, `***` marks an entry that counts towards neither total.
 - An entry is a single line. Pasting or dropping text with a line break between its parts into the
@@ -343,9 +345,6 @@ The tool can also append entries; see `rs-timelog-cli append --help`.
 
 ## Known limitations
 
-- A window showing today does not switch to a new day on its own. It does so the next time it reads
-  the file: after a change of the file, when it gets the focus, or with **Reload**. **Today** always
-  shows the current day.
 - Changes to the log file are not noticed by themselves if the file is a symbolic link to a file in
   another folder, or if its folder was missing at start or removed while rs-timelog was running.
   Reading on focus and **Reload** still work; a restart restores watching a folder that is back.

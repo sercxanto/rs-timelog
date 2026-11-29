@@ -5,13 +5,12 @@ use std::path::Path;
 use chrono::{Days, NaiveDate, NaiveTime};
 use timelog_core::{
     Diagnostic, DiagnosticKind, EntryKind, ParsedLog, TimedEntry, Window, format_hhmm,
-    timed_entries, totals,
+    timed_entries,
 };
 use timelog_file::LogFileStatus;
 
 use crate::dto::{
     DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView, LogFileStatusView,
-    TotalsView,
 };
 
 /// How many characters of a line a diagnostic shows.
@@ -39,7 +38,6 @@ pub fn build_day_view(
     source: Source,
 ) -> DayView {
     let entries = timed_entries(&log.entries, Window::day(date, vm), vm);
-    let sums = totals(&entries);
     DayView {
         date: date.to_string(),
         prev_date: (date - Days::new(1)).to_string(),
@@ -52,10 +50,6 @@ pub fn build_day_view(
             LogFileStatus::FolderMissing => LogFileStatusView::FolderMissing,
         },
         entries: entries.into_iter().map(entry_view).collect(),
-        totals: TotalsView {
-            work_minutes: sums.work_minutes(),
-            slack_minutes: sums.slack_minutes(),
-        },
         diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
         settings_error: source.settings_error,
         adding_disabled: source.adding_disabled,
@@ -98,7 +92,7 @@ mod tests {
     use timelog_core::parse_log;
 
     use super::*;
-    use crate::dto::{DiagnosticKindView, DiagnosticView, EntryKindView, TotalsView};
+    use crate::dto::{DiagnosticKindView, DiagnosticView, EntryKindView};
 
     const SAMPLE: &str = "\
 2026-11-25 17:00: Projekt A: Abschluss
@@ -181,20 +175,13 @@ mod tests {
     }
 
     #[test]
-    fn tells_the_kinds_of_the_entries_and_sums_them_up() {
+    fn tells_the_kinds_of_the_entries() {
         use EntryKindView::{Ignored, Slack, Work};
 
         let view = view_of(SAMPLE, d(2026, 11, 26));
         assert_eq!(
             view.entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
             [Work, Work, Work, Slack, Ignored, Work]
-        );
-        assert_eq!(
-            view.totals,
-            TotalsView {
-                work_minutes: 120,
-                slack_minutes: 20
-            }
         );
     }
 
@@ -208,7 +195,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["17:00", "01:30"]
         );
-        assert_eq!(view.totals.work_minutes, 510);
         let midnight = build_day_view(
             &parse_log(SAMPLE.as_bytes()),
             d(2026, 11, 25),
@@ -220,16 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_day_has_no_entries_and_zero_totals() {
+    fn an_empty_day_has_no_entries() {
         let view = view_of(SAMPLE, d(2026, 11, 1));
         assert!(view.entries.is_empty());
-        assert_eq!(
-            view.totals,
-            TotalsView {
-                work_minutes: 0,
-                slack_minutes: 0
-            }
-        );
     }
 
     #[test]

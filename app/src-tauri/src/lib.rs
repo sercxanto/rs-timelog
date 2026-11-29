@@ -39,7 +39,8 @@ pub fn run() {
             commands::add_entry,
             commands::open_in_editor,
             input::get_suggestions,
-            input::browse_history
+            input::browse_history,
+            input::get_footer
         ])
         .run(tauri::generate_context!())
         .expect("error while running rs-timelog");

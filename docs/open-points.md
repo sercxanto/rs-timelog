@@ -50,7 +50,6 @@ a single instance, focus behaviour and end-to-end tests. In addition:
 
 - Enter that confirms an input method composition may submit the entry on WebKit.
 - After clicking a header button and returning to the window, the cursor is not back in the field.
-- A window showing today does not switch to the new day on its own (README, known limitations).
 - Pasting text that starts or ends with a line break next to existing text joins the words.
 - `MainWindow.tsx`: rejected `listen` calls are not caught; a change between the first load and the
   registration of the listener is missed; the wiring is untested.

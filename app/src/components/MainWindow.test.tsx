@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
   getDayView,
+  getFooter,
   getSuggestions,
   onLogChanged,
   onWindowFocus,
@@ -11,7 +12,7 @@ import {
 } from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
 import type { DayView } from '../bindings/DayView'
-import { dayView, deferred } from '../testData'
+import { dayView, deferred, footerView } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
@@ -22,7 +23,6 @@ const sample = dayView({
     { line: 4, time: '09:15', durationMinutes: 45, text: 'Projekt A: Review', kind: 'work' },
     { line: 5, time: '09:35', durationMinutes: 20, text: 'Kaffee **', kind: 'slack' },
   ],
-  totals: { workMinutes: 120, slackMinutes: 20 },
 })
 
 /** The day before that of `sample`. */
@@ -71,6 +71,7 @@ describe('MainWindow', () => {
     vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
     vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
     vi.mocked(getSuggestions).mockResolvedValue([])
+    vi.mocked(getFooter).mockResolvedValue(footerView())
   })
 
   it('asks for today at the start', async () => {
@@ -87,11 +88,75 @@ describe('MainWindow', () => {
     ])
   })
 
-  it('shows the totals of the day below', async () => {
+  it('shows the footer below', async () => {
     await setup()
-    const footer = screen.getByRole('contentinfo')
-    expect(within(footer).getByText('Work 2:00')).toBeTruthy()
-    expect(within(footer).getByText('Slacking 0:20')).toBeTruthy()
+    const footer = await screen.findByRole('contentinfo')
+    expect(within(footer).getByText('Work: 2:00 (10:30 this week, 5:15 per day)')).toBeTruthy()
+    expect(within(footer).getByText('Slacking: 0:20 (0:20 this week, 0:10 per day)')).toBeTruthy()
+    expect(within(footer).getByText('Time left: 5:35 (until 17:00)')).toBeTruthy()
+    expect(within(footer).getByText('At office: 2:45 (6:15 left)')).toBeTruthy()
+    expect(getFooter).toHaveBeenCalledWith('2026-11-26', '')
+  })
+
+  it('shows the time since the last entry next to the field', async () => {
+    await setup()
+    const since = await screen.findByLabelText('Time since the last entry')
+    expect(since.textContent).toBe('0:25')
+  })
+
+  it('shows no time since the last entry without one', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ sinceLastMinutes: null }))
+    await setup()
+    await screen.findByRole('contentinfo')
+    expect(screen.queryByLabelText('Time since the last entry')).toBeNull()
+  })
+
+  it('passes_the_typed_text_to_the_footer', async () => {
+    const { user } = await setup()
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'x **')
+    expect(getFooter).toHaveBeenLastCalledWith('2026-11-26', 'x **')
+  })
+
+  it('shows_no_footer_when_it_cannot_be_had', async () => {
+    vi.mocked(getFooter).mockRejectedValue({ kind: 'io', message: 'Could not read' })
+    await setup()
+    expect(screen.queryByRole('contentinfo')).toBeNull()
+    // The day view reports read errors, the footer does not.
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('switches_to_the_new_day_when_the_footer_says_so', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ isToday: false }))
+    await setup()
+    // The view stays the same, so no new footer arrives to ask again.
+    await act(async () => {})
+    await act(async () => {})
+    expect(getDayView).toHaveBeenCalledTimes(2)
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('switches_to_the_new_day_and_shows_it', async () => {
+    vi.mocked(getFooter).mockImplementation((date) =>
+      Promise.resolve(
+        date === '2026-11-26'
+          ? footerView({ isToday: false })
+          : footerView({ date, day: { workMinutes: 0, slackMinutes: 0 } }),
+      ),
+    )
+    const { user } = await setup()
+    vi.mocked(getDayView).mockResolvedValue(
+      dayView({ date: '2026-11-27', prevDate: '2026-11-26', nextDate: '2026-11-28' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(screen.getByRole('heading').textContent).toBe('2026-11-27')
+    expect(getDayView).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('does_not_switch_while_showing_another_day', async () => {
+    vi.mocked(getFooter).mockResolvedValue(footerView({ date: '2026-11-25', isToday: false }))
+    await setup(yesterday)
+    await act(async () => {})
+    expect(getDayView).toHaveBeenCalledOnce()
   })
 
   it('shows no banner when all is well', async () => {
@@ -238,13 +303,11 @@ describe('MainWindow', () => {
     vi.mocked(addEntry).mockResolvedValue(
       dayView({
         entries: [{ line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' }],
-        totals: { workMinutes: 145, slackMinutes: 20 },
       }),
     )
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
-    expect(screen.getByText('Work 2:25')).toBeTruthy()
   })
 
   it('says why the log file cannot be shown', async () => {

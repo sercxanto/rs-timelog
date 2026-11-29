@@ -173,7 +173,7 @@ pub(crate) fn read_error(path: &Path, error: &io::Error) -> CommandError {
 }
 
 /// Reads a date `YYYY-MM-DD`.
-fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
+pub(crate) fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
     NaiveDate::parse_from_str(text, "%Y-%m-%d")
         .ok()
         // The years a log file can name. Near chrono's own limits, building
@@ -610,7 +610,7 @@ mod tests {
             serde_json::to_value(LogFileStatusView::FolderMissing).unwrap(),
             "folderMissing"
         );
-        assert_eq!(sent["totals"]["workMinutes"], 45);
+        assert_eq!(sent.get("totals"), None);
         assert_eq!(
             sent["entries"][0]["durationMinutes"],
             serde_json::Value::Null

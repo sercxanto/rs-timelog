@@ -20,7 +20,9 @@ const tomorrow = dayView({
   nextDate: '2026-11-28',
 })
 /** Today with the entry that has just been added. */
-const added = dayView({ totals: { workMinutes: 30, slackMinutes: 0 } })
+const added = dayView({
+  entries: [{ line: 1, time: '09:30', durationMinutes: 30, text: 'added', kind: 'work' }],
+})
 
 /** Answers as the Rust side would on the 26th. */
 function onThe26th(date?: string): Promise<DayView> {

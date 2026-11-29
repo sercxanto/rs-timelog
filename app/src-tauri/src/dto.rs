@@ -26,8 +26,6 @@ pub struct DayView {
     pub log_file_status: LogFileStatusView,
     /// The entries of the day in the order of time.
     pub entries: Vec<DayEntryView>,
-    /// The sums over the day.
-    pub totals: TotalsView,
     /// Findings about the whole log file, not only about this day.
     pub diagnostics: Vec<DiagnosticView>,
     /// Why the settings file cannot be used, if it cannot.
@@ -220,4 +218,62 @@ pub struct HistoryStepView {
     pub position: u32,
     /// What the field shows now, `None` to restore the typed text.
     pub text: Option<String>,
+}
+
+/// The footer of the main window for one day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FooterView {
+    /// The day the footer is about, as `YYYY-MM-DD`.
+    pub date: String,
+    /// Whether that day is the current virtual day as of now. The window
+    /// showing today switches to the new day once this turns false.
+    pub is_today: bool,
+    /// The sums over the day.
+    pub day: TotalsView,
+    /// The sums over the week of the day, from Monday.
+    pub week: TotalsView,
+    /// Days of the week with at least one entry.
+    pub week_days: u32,
+    /// The week divided by those days, `None` without any.
+    pub per_day: Option<TotalsView>,
+    /// Minutes since the last entry of today, if there is one.
+    pub since_last_minutes: Option<i64>,
+    /// What is left of the working time of today, `None` for other days and
+    /// while `hours` is 0.
+    pub time_left: Option<TimeLeftView>,
+    /// How the time at the office compares with its goal, `None` for other
+    /// days and while `office-hours` is 0.
+    pub at_office: Option<AtOfficeView>,
+}
+
+/// Working time of today against its goal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TimeLeftView {
+    /// Still to work, and when the goal is reached if work goes on, as `HH:MM`.
+    Left { minutes: i64, until: String },
+    /// Worked beyond the goal, which was reached at `finished_at` (`HH:MM`).
+    Overtime { minutes: i64, finished_at: String },
+}
+
+/// Time at the office against its goal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum AtOfficeView {
+    /// Present for `present_minutes`, `minutes` short of the goal.
+    Left { present_minutes: i64, minutes: i64 },
+    /// Present for `present_minutes`, `minutes` beyond the goal.
+    Overtime { present_minutes: i64, minutes: i64 },
 }

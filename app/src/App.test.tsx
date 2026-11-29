@@ -1,9 +1,16 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { completeFirstStart, getDayView, getStartupState, onLogChanged, onWindowFocus } from './api'
+import {
+  completeFirstStart,
+  getDayView,
+  getFooter,
+  getStartupState,
+  onLogChanged,
+  onWindowFocus,
+} from './api'
 import { App } from './App'
-import { dayView, deferred, firstStartInfo } from './testData'
+import { dayView, deferred, firstStartInfo, footerView } from './testData'
 import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
@@ -15,6 +22,7 @@ describe('App', () => {
   beforeEach(() => {
     vi.mocked(onLogChanged).mockResolvedValue(() => {})
     vi.mocked(onWindowFocus).mockResolvedValue(() => {})
+    vi.mocked(getFooter).mockResolvedValue(footerView())
   })
 
   it('shows_nothing_of_either_window_until_the_state_is_known', () => {

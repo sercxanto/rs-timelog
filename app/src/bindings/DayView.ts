@@ -2,7 +2,6 @@
 import type { DayEntryView } from "./DayEntryView";
 import type { DiagnosticView } from "./DiagnosticView";
 import type { LogFileStatusView } from "./LogFileStatusView";
-import type { TotalsView } from "./TotalsView";
 
 /**
  * Everything the main window shows about one virtual day.
@@ -36,10 +35,6 @@ logFileStatus: LogFileStatusView,
  * The entries of the day in the order of time.
  */
 entries: Array<DayEntryView>, 
-/**
- * The sums over the day.
- */
-totals: TotalsView, 
 /**
  * Findings about the whole log file, not only about this day.
  */
