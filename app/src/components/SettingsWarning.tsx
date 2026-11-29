@@ -1,9 +1,9 @@
-import type { DayView } from '../bindings/DayView'
+import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 
 /** Says that the settings file cannot be used, and what follows from that. */
-export function SettingsWarning({ view }: { view: DayView }) {
-  const { settingsError, addingDisabled, logPath } = view
-  if (settingsError === null) return null
+export function SettingsWarning({ status }: { status: SettingsStatusView }) {
+  const { error, addingDisabled, logPath } = status
+  if (error === null) return null
 
   return (
     <div role="alert" className="banner banner-warning">
@@ -19,7 +19,7 @@ export function SettingsWarning({ view }: { view: DayView }) {
       <p>Log file in use: {logPath}</p>
       {/* Last, as it can be long. */}
       <p>
-        <code>{settingsError}</code>
+        <code>{error}</code>
       </p>
     </div>
   )

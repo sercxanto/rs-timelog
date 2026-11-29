@@ -7,9 +7,11 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use timelog_core::{AppendError, ParsedLog, virtual_day};
-use timelog_file::{AppendFileError, append_entry, log_file_status, read_log};
+use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
 
-use crate::dto::{CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState};
+use crate::dto::{
+    AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState,
+};
 use crate::state::{AppState, Config, with_system_env};
 use crate::view::{Source, build_day_view};
 use crate::{first_start, gtimelog_env, watch_log_file};
@@ -51,10 +53,11 @@ pub fn get_day_view(
     day_view_at(&state, date.as_deref(), now())
 }
 
-/// Appends an entry ending now and returns the view of today.
+/// Appends an entry ending now and returns the view of today, or what is wrong
+/// although the entry was added.
 #[tauri::command(async)]
-pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<DayView, CommandError> {
-    add_entry_at(&state, &text, now)
+pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<AddEntryResult, CommandError> {
+    add_entry_at(&state, &text, now, read_log)
 }
 
 /// Opens the log file in the program the system uses for it, without waiting for
@@ -107,20 +110,27 @@ pub(crate) fn day_view_at(
     let today = virtual_day(now, config.settings.virtual_midnight);
     let date = date.map_or(Ok(today), parse_date)?;
     let path = config.log_path();
-    let (view, log) = read_view(&config, &path, date, today)?;
+    let (view, log) = read_view(&config, &path, date, today, read_log)
+        .map_err(|error| read_error(&path, &error))?;
     state.store_log(path, log);
     Ok(view)
 }
 
 /// Appends an entry ending at the time `now` gives to the log file and returns
-/// the view of the day it belongs to. What is read then is kept for the
-/// suggestions. Nothing is written if the settings leave open which file that
-/// is.
+/// the view of the day it belongs to. What is read then, by `read`, is kept for
+/// the suggestions. Nothing is written if the settings leave open which file
+/// that is.
+///
+/// An entry that is in the file counts as added, whatever goes wrong
+/// afterwards: this is `Ok` then, with the `problem` and without the view if it
+/// could not be had. An error says that nothing was added, or, with
+/// [`CommandErrorKind::MaybeWritten`], that this is not known.
 pub(crate) fn add_entry_at(
     state: &AppState,
     text: &str,
     now: impl FnOnce() -> NaiveDateTime,
-) -> Result<DayView, CommandError> {
+    read: impl Fn(&Path) -> io::Result<ParsedLog>,
+) -> Result<AddEntryResult, CommandError> {
     let config = state.lock();
     // Asked for only now: waiting for the lock may have taken a while.
     let now = now();
@@ -133,25 +143,45 @@ pub(crate) fn add_entry_at(
     }
     let path = config.log_path();
     let vm = config.settings.virtual_midnight;
-    append_entry(&path, now, text, vm).map_err(|error| append_error(&path, error))?;
+    // Whether the entry is in the file, however it ended.
+    let not_synced = match append_entry(&path, now, text, vm) {
+        Ok(()) => None,
+        Err(error) => Some(append_error(&path, error)?),
+    };
     let today = virtual_day(now, vm);
-    let (view, log) = read_view(&config, &path, today, today)?;
-    state.store_log(path, log);
-    Ok(view)
+    let (view, problem) = match read_view(&config, &path, today, today, read) {
+        Ok((view, log)) => {
+            state.store_log(path, log);
+            (Some(view), not_synced)
+        }
+        Err(error) => {
+            let unread = format!(
+                "The entry was added, but {} could not be read again: {error}",
+                path.display()
+            );
+            // Both are to be told.
+            let problem = match not_synced {
+                Some(not_synced) => format!("{unread} {not_synced}"),
+                None => unread,
+            };
+            (None, Some(problem))
+        }
+    };
+    Ok(AddEntryResult { view, problem })
 }
 
-/// Reads the log file at `path` and builds the view of `date`. Returns what was
-/// read along with it.
+/// Reads the log file at `path` with `read` and builds the view of `date`.
+/// Returns what was read along with it.
 fn read_view(
     config: &Config,
     path: &Path,
     date: NaiveDate,
     today: NaiveDate,
-) -> Result<(DayView, ParsedLog), CommandError> {
-    let unreadable = |error| read_error(path, &error);
-    let log = read_log(path).map_err(unreadable)?;
+    read: impl Fn(&Path) -> io::Result<ParsedLog>,
+) -> io::Result<(DayView, ParsedLog)> {
+    let log = read(path)?;
     // After reading: a file that cannot be read is an error, whatever its status.
-    let status = log_file_status(path).map_err(unreadable)?;
+    let status = log_file_status(path)?;
     let view = build_day_view(
         &log,
         date,
@@ -160,8 +190,6 @@ fn read_view(
         Source {
             log_path: path,
             log_file_status: status,
-            settings_error: config.settings_error.clone(),
-            adding_disabled: config.log_file_unknown,
         },
     );
     Ok((view, log))
@@ -182,11 +210,24 @@ pub(crate) fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
         .ok_or_else(|| CommandError::io(format!("not a date: {text:?}")))
 }
 
-fn append_error(path: &Path, error: AppendFileError) -> CommandError {
-    match error {
-        AppendFileError::Utf16 => {
-            CommandError::io(format!("Nothing was added to {}: {error}", path.display()))
-        }
+/// What a failure to append `error` means. An entry that is in the file, though
+/// the system could not confirm that it is safely on disk, is no failure: this
+/// is the `Ok` text to show then.
+fn append_error(path: &Path, error: AppendFileError) -> Result<String, CommandError> {
+    let path = path.display();
+    let not_saved = |error: &io::Error, kind, rest| CommandError {
+        kind,
+        message: format!("Could not save the entry to {path}: {error}. {rest}"),
+    };
+    let nothing_written = |error: &io::Error| {
+        not_saved(
+            error,
+            CommandErrorKind::Io,
+            "Nothing was written, so you can try again.",
+        )
+    };
+    Err(match error {
+        AppendFileError::Utf16 => CommandError::io(format!("Nothing was added to {path}: {error}")),
         AppendFileError::Text(error) => CommandError {
             kind: match error {
                 AppendError::EmptyText => CommandErrorKind::EmptyText,
@@ -194,15 +235,27 @@ fn append_error(path: &Path, error: AppendFileError) -> CommandError {
             },
             message: error.to_string(),
         },
-        // Provisional: task 10 tells the cases apart. After a failed write or
-        // sync some of the entry may be in the file.
         AppendFileError::Io(error)
-        | AppendFileError::Write { error, .. }
-        | AppendFileError::NotSynced(error) => CommandError::io(format!(
-            "Could not save the entry to {}: {error} (check the file before trying again)",
-            path.display()
-        )),
-    }
+        | AppendFileError::Write {
+            error,
+            outcome: WriteOutcome::NothingWritten,
+        } => nothing_written(&error),
+        // The file may have grown by a part of the entry, or by all of it.
+        AppendFileError::Write {
+            error,
+            outcome: WriteOutcome::Partial | WriteOutcome::Unknown,
+        } => not_saved(
+            &error,
+            CommandErrorKind::MaybeWritten,
+            "Part of it may be in the file now: look at its end before trying again.",
+        ),
+        AppendFileError::NotSynced(error) => {
+            return Ok(format!(
+                "The entry was added to {path}, but the system could not confirm that it is \
+                 safely on disk: {error}"
+            ));
+        }
+    })
 }
 
 #[cfg(test)]
@@ -215,7 +268,7 @@ mod tests {
     use timelog_core::Settings;
 
     use super::*;
-    use crate::dto::LogFileStatusView;
+    use crate::dto::{LogFileStatusView, SettingsStatusView};
 
     const LOG: &str = "2026-11-26 08:30: arrived\n2026-11-26 09:15: Mail\n";
 
@@ -249,9 +302,23 @@ mod tests {
         day_view_at(&AppState::new(config.clone()), date, now)
     }
 
-    /// What [`add_entry_at`] gives with the settings `config`, at `now`.
+    /// What [`add_entry_at`] gives with the settings `config`, at `now`, if the
+    /// entry was added and read again without a problem: the view.
     fn add_to(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayView, CommandError> {
-        add_entry_at(&AppState::new(config.clone()), text, || now)
+        let added = add_entry_at(&AppState::new(config.clone()), text, || now, read_log)?;
+        assert_eq!(added.problem, None);
+        Ok(added.view.expect("the entry was not read again"))
+    }
+
+    /// What the window shows about the settings at the start with `config`.
+    fn settings_of(config: &Config) -> SettingsStatusView {
+        let mut config = config.clone();
+        with_system_env(
+            |env| match crate::first_start::startup_state(&mut config, env, || None) {
+                StartupState::Ready { settings } => settings,
+                StartupState::FirstStart { .. } => panic!("a first start"),
+            },
+        )
     }
 
     /// A temporary directory with a log file containing [`LOG`].
@@ -294,15 +361,6 @@ mod tests {
         assert_eq!(view.date, "2026-11-26");
         assert!(!view.is_today);
         assert_eq!(view.entries.len(), 2);
-    }
-
-    #[test]
-    fn the_settings_error_is_part_of_the_view() {
-        let (_directory, path) = log_file();
-        let mut config = config(path);
-        config.settings_error = Some("broken".to_string());
-        let view = view_of(&config, None, at(26, 12, 0)).unwrap();
-        assert_eq!(view.settings_error.as_deref(), Some("broken"));
     }
 
     #[test]
@@ -403,10 +461,12 @@ mod tests {
                 assert!(error.message.contains("not added"), "{}", error.message);
                 assert_eq!(fs::read_to_string(&path).ok().as_deref(), existing);
                 assert_eq!(names(&directory), before);
-                // The view is still there, and says so.
-                let view = view_of(&config, None, at(26, 12, 0)).unwrap();
-                assert!(view.adding_disabled);
-                assert!(view.settings_error.is_some());
+                // The window starts with a warning, and says that adding is off.
+                let settings = settings_of(&config);
+                assert!(settings.adding_disabled);
+                assert!(settings.error.is_some());
+                assert_eq!(settings.log_path, path.to_str().unwrap());
+                assert!(view_of(&config, None, at(26, 12, 0)).is_ok());
                 if existing.is_some() {
                     fs::remove_file(path).unwrap();
                 }
@@ -430,8 +490,10 @@ mod tests {
 
             let view = add_to(&config, "Review", at(26, 10, minute)).unwrap();
 
-            assert!(!view.adding_disabled);
-            assert!(view.settings_error.is_some());
+            let settings = settings_of(&config);
+            assert!(!settings.adding_disabled);
+            assert!(settings.error.is_some());
+            assert_eq!(settings.log_path, path.to_str().unwrap());
             assert_eq!(view.log_path, path.to_str().unwrap());
             let line = format!("2026-11-26 10:{minute:02}: Review\n");
             assert!(fs::read_to_string(&path).unwrap().ends_with(&line));
@@ -449,7 +511,9 @@ mod tests {
 
         let view = add_to(&config, "arrived", at(26, 10, 0)).unwrap();
 
-        assert!(!view.adding_disabled);
+        let settings = settings_of(&config);
+        assert!(!settings.adding_disabled);
+        assert!(settings.error.is_some());
         assert_eq!(view.entries.len(), 1);
         assert!(path.is_file());
     }
@@ -534,7 +598,7 @@ mod tests {
     fn adding_an_entry_refreshes_the_cache() {
         let (_directory, path) = log_file();
         let state = AppState::new(config(path.clone()));
-        add_entry_at(&state, "Review", || at(26, 10, 0)).unwrap();
+        add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap();
         // Read again, the file would give no candidates at all.
         fs::remove_file(&path).unwrap();
         let candidates = state
@@ -603,8 +667,8 @@ mod tests {
         let sent = serde_json::to_value(view).unwrap();
         assert_eq!(sent["prevDate"], "2026-11-25");
         assert_eq!(sent["isToday"], true);
-        assert_eq!(sent["settingsError"], serde_json::Value::Null);
-        assert_eq!(sent["addingDisabled"], false);
+        assert_eq!(sent.get("settingsError"), None);
+        assert_eq!(sent.get("addingDisabled"), None);
         assert_eq!(sent["logFileStatus"], "exists");
         assert_eq!(
             serde_json::to_value(LogFileStatusView::FolderMissing).unwrap(),
@@ -618,5 +682,89 @@ mod tests {
         assert_eq!(sent["entries"][1]["kind"], "work");
         let error = add_to(&config, "", at(26, 12, 0)).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap()["kind"], "emptyText");
+        let maybe = CommandError {
+            kind: CommandErrorKind::MaybeWritten,
+            message: "m".to_string(),
+        };
+        assert_eq!(serde_json::to_value(maybe).unwrap()["kind"], "maybeWritten");
+        let added = AddEntryResult {
+            view: None,
+            problem: Some("p".to_string()),
+        };
+        assert_eq!(
+            serde_json::to_value(added).unwrap(),
+            serde_json::json!({ "view": null, "problem": "p" })
+        );
+    }
+
+    fn denied() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "denied")
+    }
+
+    #[test]
+    fn every_way_to_fail_at_appending_is_told_apart() {
+        let path = Path::new("/logs/timelog.txt");
+        let start = format!("Could not save the entry to {}: denied. ", path.display());
+        let nothing = format!("{start}Nothing was written, so you can try again.");
+        let maybe = format!(
+            "{start}Part of it may be in the file now: look at its end before trying again."
+        );
+        let failure = |error| append_error(path, error).unwrap_err();
+
+        for error in [
+            AppendFileError::Io(denied()),
+            AppendFileError::Write {
+                error: denied(),
+                outcome: WriteOutcome::NothingWritten,
+            },
+        ] {
+            let error = failure(error);
+            assert_eq!(error.kind, CommandErrorKind::Io);
+            assert_eq!(error.message, nothing);
+        }
+        for outcome in [WriteOutcome::Partial, WriteOutcome::Unknown] {
+            let error = failure(AppendFileError::Write {
+                error: denied(),
+                outcome,
+            });
+            assert_eq!(error.kind, CommandErrorKind::MaybeWritten);
+            assert_eq!(error.message, maybe);
+        }
+        // All of it is in the file, which is no failure to add the entry.
+        assert_eq!(
+            append_error(path, AppendFileError::NotSynced(denied())).unwrap(),
+            format!(
+                "The entry was added to {}, but the system could not confirm that it is \
+                 safely on disk: denied",
+                path.display()
+            )
+        );
+        let error = failure(AppendFileError::Text(AppendError::EmptyText));
+        assert_eq!(error.kind, CommandErrorKind::EmptyText);
+        let error = failure(AppendFileError::Utf16);
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        assert!(error.message.starts_with("Nothing was added to /logs"));
+    }
+
+    #[test]
+    fn an_entry_that_was_added_but_not_read_again_is_reported_as_added() {
+        let (_directory, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+
+        let added = add_entry_at(&state, "Review", || at(26, 10, 0), |_| Err(denied())).unwrap();
+
+        assert_eq!(added.view, None);
+        let problem = added.problem.unwrap();
+        assert_eq!(
+            problem,
+            format!(
+                "The entry was added, but {} could not be read again: denied",
+                path.display()
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{LOG}2026-11-26 10:00: Review\n")
+        );
     }
 }

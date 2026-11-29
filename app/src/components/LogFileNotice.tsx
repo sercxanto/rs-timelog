@@ -1,8 +1,14 @@
 import type { DayView } from '../bindings/DayView'
 
 /** Says that the log file, or even its folder, is not there. */
-export function LogFileNotice({ view }: { view: DayView }) {
-  const { logFileStatus, logPath, addingDisabled } = view
+export function LogFileNotice({
+  view,
+  addingDisabled,
+}: {
+  view: DayView
+  addingDisabled: boolean
+}) {
+  const { logFileStatus, logPath } = view
   if (logFileStatus === 'exists') return null
 
   return (

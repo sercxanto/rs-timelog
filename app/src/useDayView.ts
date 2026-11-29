@@ -46,20 +46,29 @@ export function useDayView() {
     [reload],
   )
 
-  /** Adds an entry and shows today with it. Rejects if it cannot be added. */
+  /**
+   * Adds an entry and shows today with it. Rejects if it was not added, or may
+   * not have been. Resolves once it is in the file: a problem that remains, say
+   * that today could not be read again, ends up in `error`.
+   */
   const add = useCallback(
     async (text: string) => {
       const choicesBefore = choices.current
-      const today = await addEntry(text)
+      const { view: today, problem } = await addEntry(text)
       if (choices.current !== choicesBefore) {
         // The user has moved on meanwhile. Stay there, but read that day again,
         // as it may have been read before the entry was written.
-        void reload()
+        void reload().then(() => problem && setError(problem))
         return
       }
-      // So may the responses still under way: they are outdated now.
-      latest.current += 1
-      apply(today)
+      if (today) {
+        // So may the responses still under way: they are outdated now.
+        latest.current += 1
+        apply(today)
+      }
+      // After applying, which clears the error. Without a view, the one shown
+      // stays.
+      if (problem) setError(problem)
     },
     [apply, reload],
   )

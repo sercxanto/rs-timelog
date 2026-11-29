@@ -10,7 +10,7 @@ import {
   onWindowFocus,
 } from './api'
 import { App } from './App'
-import { dayView, deferred, firstStartInfo, footerView } from './testData'
+import { dayView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
 import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
@@ -36,15 +36,35 @@ describe('App', () => {
   })
 
   it('shows_the_main_window_after_an_earlier_first_start', async () => {
-    vi.mocked(getStartupState).mockResolvedValue({ kind: 'ready' })
+    vi.mocked(getStartupState).mockResolvedValue({ kind: 'ready', settings: settingsStatus() })
     vi.mocked(getDayView).mockResolvedValue(dayView())
     render(<App />)
     expect(await screen.findByRole('heading', { name: '2026-11-26' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
   })
 
+  it('passes_the_settings_on_to_the_main_window', async () => {
+    vi.mocked(getStartupState).mockResolvedValue({
+      kind: 'ready',
+      settings: settingsStatus({ error: '/config/settings.toml: bad escape' }),
+    })
+    // The warning is there although the day cannot be read.
+    vi.mocked(getDayView).mockRejectedValue({ kind: 'io', message: 'unreadable' })
+    render(<App />)
+    expect(await screen.findByText('Settings file is invalid – using defaults.')).toBeTruthy()
+    expect(screen.getByText('/config/settings.toml: bad escape')).toBeTruthy()
+  })
+
   it('goes_from_the_first_start_to_the_main_window', async () => {
-    vi.mocked(getStartupState).mockResolvedValue({ kind: 'firstStart', info: firstStartInfo() })
+    vi.mocked(getStartupState).mockResolvedValueOnce({
+      kind: 'firstStart',
+      info: firstStartInfo(),
+    })
+    // Asked again once the settings are saved: what they are is known only then.
+    vi.mocked(getStartupState).mockResolvedValue({
+      kind: 'ready',
+      settings: settingsStatus({ error: 'bad', logPath: '/chosen/timelog.txt' }),
+    })
     vi.mocked(completeFirstStart).mockResolvedValue(undefined)
     vi.mocked(getDayView).mockResolvedValue(dayView())
     const user = userEvent.setup()
@@ -58,6 +78,8 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: '2026-11-26' })).toBeTruthy()
     expect(entryField()).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    expect(getStartupState).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Log file in use: /chosen/timelog.txt')).toBeTruthy()
   })
 
   it('says_why_it_cannot_start', async () => {

@@ -66,7 +66,12 @@ impl Config {
 
     /// The log file: the one of the settings, or else the one gtimelog uses.
     pub fn log_path(&self) -> PathBuf {
-        with_system_env(|env| resolve_log_path(&self.settings, env))
+        with_system_env(|env| self.log_path_in(env))
+    }
+
+    /// [`Self::log_path`] as seen in `env`.
+    pub fn log_path_in(&self, env: &Env) -> PathBuf {
+        resolve_log_path(&self.settings, env)
     }
 }
 

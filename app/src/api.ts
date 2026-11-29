@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { DayView } from './bindings/DayView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
@@ -25,8 +26,12 @@ export function getDayView(date?: string): Promise<DayView> {
   return invoke('get_day_view', { date })
 }
 
-/** Appends an entry ending now to the log file and returns the view of today. */
-export function addEntry(text: string): Promise<DayView> {
+/**
+ * Appends an entry ending now to the log file and returns the view of today, or
+ * what is wrong although the entry was added. Rejects if it was not added, or
+ * may not have been (`maybeWritten`).
+ */
+export function addEntry(text: string): Promise<AddEntryResult> {
   return invoke('add_entry', { text })
 }
 

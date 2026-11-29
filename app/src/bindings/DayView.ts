@@ -38,13 +38,4 @@ entries: Array<DayEntryView>,
 /**
  * Findings about the whole log file, not only about this day.
  */
-diagnostics: Array<DiagnosticView>, 
-/**
- * Why the settings file cannot be used, if it cannot.
- */
-settingsError: string | null, 
-/**
- * Whether new entries are refused, as the settings file cannot be used and
- * does not tell which log file to use.
- */
-addingDisabled: boolean, };
+diagnostics: Array<DiagnosticView>, };

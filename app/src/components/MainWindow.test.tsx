@@ -12,7 +12,8 @@ import {
 } from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
 import type { DayView } from '../bindings/DayView'
-import { dayView, deferred, footerView } from '../testData'
+import type { SettingsStatusView } from '../bindings/SettingsStatusView'
+import { dayView, deferred, footerView, settingsStatus } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
@@ -38,10 +39,10 @@ const stopLogChanged = vi.fn<() => void>()
 const stopWindowFocus = vi.fn<() => void>()
 
 /** Renders the window showing `view` and waits until it does. */
-async function setup(view: DayView = sample) {
+async function setup(view: DayView = sample, settings: SettingsStatusView = settingsStatus()) {
   vi.mocked(getDayView).mockResolvedValue(view)
   const user = userEvent.setup()
-  const { unmount } = render(<MainWindow />)
+  const { unmount } = render(<MainWindow settings={settings} />)
   await screen.findByRole('heading', { name: view.date })
   return { user, unmount }
 }
@@ -208,7 +209,7 @@ describe('MainWindow', () => {
   }
 
   it('warns about an invalid settings file and names the log file in use', async () => {
-    await setup(dayView({ settingsError: '/config/settings.toml: expected a number' }))
+    await setup(sample, settingsStatus({ error: '/config/settings.toml: expected a number' }))
     expect(lines(screen.getByRole('alert'))).toEqual([
       'Settings file is invalid – using defaults.',
       'Log file in use: /logs/timelog.txt',
@@ -218,7 +219,8 @@ describe('MainWindow', () => {
 
   it('says that adding is disabled while the settings leave the log file open', async () => {
     await setup(
-      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
+      sample,
+      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
     )
     // Above the rest, so that a long error does not push it out of sight.
     expect(lines(screen.getByRole('alert'))).toEqual([
@@ -232,7 +234,8 @@ describe('MainWindow', () => {
 
   it('keeps the text of a refused entry', async () => {
     const { user } = await setup(
-      dayView({ settingsError: '/config/settings.toml: bad escape', addingDisabled: true }),
+      sample,
+      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
     )
     const message = 'The entry was not added, because of /config/settings.toml'
     vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
@@ -260,21 +263,24 @@ describe('MainWindow', () => {
   })
 
   it('does not promise to create a missing log file while adding is disabled', async () => {
-    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad', addingDisabled: true }))
+    await setup(
+      dayView({ logFileStatus: 'missing' }),
+      settingsStatus({ error: 'bad', addingDisabled: true }),
+    )
     expect(screen.getByRole('status').textContent).toBe(
       'The log file does not exist: /logs/timelog.txt.',
     )
   })
 
   it('shows the notice about the log file along with the settings warning', async () => {
-    await setup(dayView({ logFileStatus: 'missing', settingsError: 'bad' }))
+    await setup(dayView({ logFileStatus: 'missing' }), settingsStatus({ error: 'bad' }))
     expect(screen.getByRole('status').textContent).toMatch(/first entry will create it/)
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(dayView({ logFileStatus: 'missing' }))
-    vi.mocked(addEntry).mockResolvedValue(dayView())
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), problem: null })
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
   })
@@ -300,11 +306,12 @@ describe('MainWindow', () => {
 
   it('shows the view returned for a new entry', async () => {
     const { user } = await setup()
-    vi.mocked(addEntry).mockResolvedValue(
-      dayView({
+    vi.mocked(addEntry).mockResolvedValue({
+      view: dayView({
         entries: [{ line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' }],
       }),
-    )
+      problem: null,
+    })
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
     expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
@@ -315,12 +322,45 @@ describe('MainWindow', () => {
       kind: 'io',
       message: 'Could not read /logs/timelog.txt: denied',
     })
-    render(<MainWindow />)
+    render(<MainWindow settings={settingsStatus()} />)
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Could not read /logs/timelog.txt: denied',
     )
     // Asking for today again is still possible.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Today' }).disabled).toBe(false)
+  })
+
+  it('shows_the_settings_warning_also_when_the_day_cannot_be_read', async () => {
+    vi.mocked(getDayView).mockRejectedValue({
+      kind: 'io',
+      message: 'Could not read /logs/timelog.txt: denied',
+    })
+    render(
+      <MainWindow
+        settings={settingsStatus({
+          error: '/config/settings.toml: bad escape',
+          addingDisabled: true,
+        })}
+      />,
+    )
+    await screen.findByText('Could not read /logs/timelog.txt: denied')
+    const warning = screen.getByText('Settings file is invalid – using defaults.')
+    expect(warning.closest('[role="alert"]')?.textContent).toContain(
+      '/config/settings.toml: bad escape',
+    )
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+  })
+
+  it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {
+    const { user } = await setup()
+    const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
+    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field, 'Mail{Enter}')
+    expect(field.value).toBe('')
+    expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
+    // The day shown before stays.
+    expect(rows()).toHaveLength(3)
   })
 
   it.each([

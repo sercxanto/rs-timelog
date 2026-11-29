@@ -3,4 +3,4 @@
 /**
  * The sort of failure of a command.
  */
-export type CommandErrorKind = "emptyText" | "containsLineBreak" | "io";
+export type CommandErrorKind = "emptyText" | "containsLineBreak" | "io" | "maybeWritten";

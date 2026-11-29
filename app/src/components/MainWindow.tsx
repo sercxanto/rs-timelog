@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import { onLogChanged, onWindowFocus, openInEditor } from '../api'
 import { errorMessage, formatMinutes } from '../format'
 import { useDayView } from '../useDayView'
@@ -10,8 +11,11 @@ import { Footer } from './Footer'
 import { LogFileNotice } from './LogFileNotice'
 import { SettingsWarning } from './SettingsWarning'
 
-/** One day of the log: its entries, the field for new ones and the footer. */
-export function MainWindow() {
+/**
+ * One day of the log: its entries, the field for new ones and the footer.
+ * `settings` is what the app found out about its settings at the start.
+ */
+export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const { view, error, show, reload, add } = useDayView()
   // Of its own, as reading the day again on a change or the focus must not make
   // it go away.
@@ -95,8 +99,8 @@ export function MainWindow() {
           {editorError}
         </p>
       )}
-      {view && <SettingsWarning view={view} />}
-      {view && <LogFileNotice view={view} />}
+      <SettingsWarning status={settings} />
+      {view && <LogFileNotice view={view} addingDisabled={settings.addingDisabled} />}
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList date={view?.date} entries={view?.entries ?? []} />
       <div className="entry-line">

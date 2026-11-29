@@ -28,11 +28,18 @@ pub struct DayView {
     pub entries: Vec<DayEntryView>,
     /// Findings about the whole log file, not only about this day.
     pub diagnostics: Vec<DiagnosticView>,
-    /// Why the settings file cannot be used, if it cannot.
-    pub settings_error: Option<String>,
-    /// Whether new entries are refused, as the settings file cannot be used and
-    /// does not tell which log file to use.
-    pub adding_disabled: bool,
+}
+
+/// What came of adding an entry, if it was added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddEntryResult {
+    /// The view of the day the entry belongs to. `None` if the entry was added
+    /// but the log file could not be read again afterwards.
+    pub view: Option<DayView>,
+    /// What is wrong although the entry is in the file, ready to be shown.
+    pub problem: Option<String>,
 }
 
 /// Whether the log file is there.
@@ -113,7 +120,22 @@ pub enum StartupState {
     /// There are no settings yet: the user is to choose the log file.
     FirstStart { info: FirstStartInfo },
     /// The main window.
-    Ready,
+    Ready { settings: SettingsStatusView },
+}
+
+/// What the main window says about the settings, whether or not the log file
+/// can be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SettingsStatusView {
+    /// Why the settings file cannot be used, if it cannot.
+    pub error: Option<String>,
+    /// Whether new entries are refused, as the settings file cannot be used and
+    /// does not tell which log file to use.
+    pub adding_disabled: bool,
+    /// The log file in use.
+    pub log_path: String,
 }
 
 /// What the dialog of the first start shows.
@@ -193,8 +215,11 @@ pub enum CommandErrorKind {
     /// The text to enter does not fit on one line.
     ContainsLineBreak,
     /// A file could not be read or written, or another failure outside the
-    /// entry text.
+    /// entry text. When an entry was being added, nothing of it was written.
     Io,
+    /// Adding the entry failed while writing, and some or all of it may be in
+    /// the file.
+    MaybeWritten,
 }
 
 /// One entry of the list of suggestions for what is typed.
