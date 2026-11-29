@@ -16,6 +16,7 @@ export function useLogView() {
   const [addProblem, setAddProblem] = useState<string | null>(null)
   const wanted = useRef(initialSelection)
   const latest = useRef(0)
+  const refreshing = useRef<Promise<LogView> | null>(null)
   const choices = useRef(0)
 
   const choose = useCallback((changes: Partial<Selection>) => {
@@ -27,14 +28,30 @@ export function useLogView() {
     async (refresh: boolean) => {
       const request = ++latest.current
       const selection = wanted.current
+      let reading: Promise<LogView> | null = null
+      let refreshError: string | null = null
       try {
-        const view = await getLogView({ ...selection, refresh })
+        // A cached selection must see an external change already being read.
+        // Only the latest waiting selection needs to project the updated cache.
+        if (!refresh && refreshing.current) {
+          try {
+            await refreshing.current
+          } catch (failure) {
+            refreshError = errorMessage(failure)
+          }
+          if (request !== latest.current) return
+        }
+        reading = getLogView({ ...selection, refresh })
+        if (refresh) refreshing.current = reading
+        const view = await reading
         if (request !== latest.current) return
         if (view.followsToday && selection.date !== null) choose({ date: null })
         setDisplayed({ view, period: selection.period })
-        setError(null)
+        setError(refreshError)
       } catch (failure) {
         if (request === latest.current) setError(errorMessage(failure))
+      } finally {
+        if (refreshing.current === reading) refreshing.current = null
       }
     },
     [choose],

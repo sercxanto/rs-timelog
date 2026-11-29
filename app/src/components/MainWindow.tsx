@@ -1,4 +1,11 @@
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { DetailLevelView } from '../bindings/DetailLevelView'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
@@ -11,6 +18,7 @@ import { EntryInput, type EntryInputHandle } from './EntryInput'
 import { EntryList } from './EntryList'
 import { Footer, PeriodFooter, SearchTime } from './Footer'
 import { LogFileNotice } from './LogFileNotice'
+import { ReportDialog } from './ReportDialog'
 import { SettingsWarning } from './SettingsWarning'
 
 /**
@@ -28,6 +36,9 @@ function keepFocus(event: MouseEvent) {
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const { view, displayedPeriod, selection, error, addProblem, select, reload, add } = useLogView()
   const { period, detail, query } = selection
+  const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
+    null,
+  )
   // Of its own, as reading the day again on a change or the focus must not make
   // it go away.
   const [editorError, setEditorError] = useState<string | null>(null)
@@ -111,7 +122,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       onLogChanged(reload),
       onWindowFocus(() => {
         void reload()
-        input.current?.focus()
+        if (!document.querySelector('dialog[open]')) input.current?.focus()
       }),
     ]
     void Promise.allSettled(listening).then((results) => {
@@ -188,6 +199,21 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
         <button type="button" onMouseDown={keepFocus} onClick={() => void editLog()}>
           Open in editor
         </button>
+        <button
+          type="button"
+          disabled={!view || !displayedPeriod}
+          onClick={(event) => {
+            if (!view || !displayedPeriod) return
+            event.currentTarget.focus()
+            setReport({
+              period: displayedPeriod,
+              anchorDate: view.anchorDate,
+              reportStyle: view.reportStyle,
+            })
+          }}
+        >
+          Reports…
+        </button>
       </header>
       <div className="log-controls">
         <label>
@@ -263,6 +289,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       ) : (
         view && (!isDay || view.searchTotals) && <PeriodFooter view={view} />
       )}
+      {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
     </div>
   )
 }

@@ -164,6 +164,47 @@ pub struct SearchTotalsView {
     pub per_day_minutes: i64,
 }
 
+/// A report preview for a calendar period or inclusive custom dates.
+#[derive(Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReportRequest {
+    pub range: ReportRangeView,
+    pub style: Option<ReportStyleView>,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum ReportRangeView {
+    Period {
+        period: PeriodView,
+        date: Option<String>,
+    },
+    Custom {
+        first: String,
+        last: String,
+    },
+}
+
+/// The exact text shown, copied or saved, with a default name for the save dialog.
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReportView {
+    pub text: String,
+    pub suggested_file_name: String,
+}
+
+impl From<ReportStyleView> for timelog_core::ReportStyle {
+    fn from(value: ReportStyleView) -> Self {
+        match value {
+            ReportStyleView::Plain => Self::Plain,
+            ReportStyleView::Categorized => Self::Categorized,
+        }
+    }
+}
+
 /// What came of adding an entry, if it was added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

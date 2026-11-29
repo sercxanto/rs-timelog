@@ -9,6 +9,8 @@ import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
+import type { ReportRequest } from './bindings/ReportRequest'
+import type { ReportView } from './bindings/ReportView'
 import type { StartupState } from './bindings/StartupState'
 import type { SuggestionView } from './bindings/SuggestionView'
 
@@ -59,6 +61,21 @@ export function browseHistory(
  */
 export function getFooter(date: string, text: string): Promise<FooterView> {
   return invoke('get_footer', { date, text })
+}
+
+/** Builds a report preview from the current contents of the log file. */
+export function getReport(request: ReportRequest): Promise<ReportView> {
+  return invoke('get_report', { request })
+}
+
+/** Copies the preview to the system clipboard. */
+export function copyReport(text: string): Promise<void> {
+  return invoke('copy_report', { text })
+}
+
+/** Offers to save the preview, returning false when the dialog was cancelled. */
+export function saveReport(report: ReportView): Promise<boolean> {
+  return invoke('save_report', { report })
 }
 
 /** Opens the log file in the program the system uses for it. */

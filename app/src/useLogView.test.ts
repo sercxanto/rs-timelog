@@ -304,3 +304,31 @@ it('an_append_does_not_undo_navigation', async () => {
     expect.objectContaining({ date: '2026-11-18', period: 'week' }),
   )
 })
+
+it('applies a search to the cache after an in-flight refresh', async () => {
+  vi.mocked(getLogView).mockImplementation(onThe26th)
+  const result = await setup()
+  const refresh = deferred<LogView>()
+  let cached = today
+  vi.mocked(getLogView).mockImplementation(async (request) => {
+    if (request.refresh) cached = await refresh.promise
+    return request.query === 'Mail' ? cached : today
+  })
+
+  let selecting!: Promise<void>
+  act(() => {
+    void result.current.reload()
+    selecting = result.current.select({ query: 'Mail' })
+  })
+  const fresh = logView({
+    searchTotals: { matchingMinutes: 45, weekMinutes: 45, perDayMinutes: 45 },
+  })
+  await act(async () => {
+    refresh.resolve(fresh)
+    await selecting
+  })
+  expect(result.current.view?.searchTotals?.matchingMinutes).toBe(45)
+  expect(getLogView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: 'Mail', refresh: false }),
+  )
+})

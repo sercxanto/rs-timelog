@@ -51,8 +51,11 @@ export function EntryList({
           ))}
         {rows?.kind === 'aggregated' && (
           <tbody>
-            {rows.groups.map((group) => (
-              <tr key={JSON.stringify([group.kind, group.label])} className={`entry-${group.kind}`}>
+            {rows.groups.map((group, index) => (
+              <tr
+                key={JSON.stringify([group.kind, group.label, index])}
+                className={`entry-${group.kind}`}
+              >
                 <td className="entry-duration">{formatMinutes(group.durationMinutes)}</td>
                 <td className="entry-text">{group.label}</td>
               </tr>

@@ -162,8 +162,10 @@ fn render_english(
     };
 
     let mut text = String::from(heading);
-    if !name.trim().is_empty() {
-        write!(text, " for {}", name.trim()).unwrap();
+    let name = name.trim();
+    if !name.is_empty() {
+        let name = name.replace("\r\n", " ").replace(['\r', '\n'], " ");
+        write!(text, " for {name}").unwrap();
     }
     writeln!(text, " ({subject_dates})\n").unwrap();
 
@@ -468,6 +470,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_multiline_name_keeps_the_heading_on_one_line() {
+        let range = ReportRange::Period {
+            period: Period::Day,
+            anchor: date("2021-01-01"),
+        };
+        let report = render("", range, ReportStyle::Plain, "Ada\r\nMüller");
+        assert_eq!(
+            report.text.lines().next(),
+            Some("Daily report for Ada Müller (2021-01-01)")
+        );
+        assert!(!report.text.contains('\r'));
     }
 
     #[test]

@@ -333,9 +333,15 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let state = log_with(&directory, &texts(&["arrived"]));
         let error = footer_at(&state, "tomorrow", "", at(2026, 11, 26, 10, 0)).unwrap_err();
-        let expected =
-            crate::commands::day_view_at(&state, Some("tomorrow"), at(2026, 11, 26, 10, 0))
-                .unwrap_err();
+        let expected = crate::commands::log_view_at(
+            &state,
+            &crate::dto::LogViewRequest {
+                date: Some("tomorrow".to_owned()),
+                ..Default::default()
+            },
+            at(2026, 11, 26, 10, 0),
+        )
+        .unwrap_err();
         assert_eq!(error, expected);
         assert_eq!(error.message, "not a date: \"tomorrow\"");
     }
