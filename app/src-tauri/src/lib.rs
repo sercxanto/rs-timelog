@@ -44,6 +44,7 @@ pub fn run() {
             commands::get_startup_state,
             commands::complete_first_start,
             commands::get_day_view,
+            commands::get_log_view,
             commands::add_entry,
             commands::open_in_editor,
             input::get_suggestions,

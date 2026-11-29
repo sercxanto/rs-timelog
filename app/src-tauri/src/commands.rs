@@ -10,10 +10,11 @@ use timelog_core::{AppendError, ParsedLog, virtual_day};
 use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
 
 use crate::dto::{
-    AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice, StartupState,
+    AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice, LogView,
+    LogViewRequest, StartupState,
 };
 use crate::state::{AppState, Config, with_system_env};
-use crate::view::{Source, build_day_view};
+use crate::view::{Source, build_day_view, build_log_view};
 use crate::{first_start, gtimelog_env, watch_log_file};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
@@ -51,6 +52,46 @@ pub fn get_day_view(
     date: Option<String>,
 ) -> Result<DayView, CommandError> {
     day_view_at(&state, date.as_deref(), now())
+}
+
+/// The selected period, filtered and grouped as requested.
+#[tauri::command(async)]
+pub fn get_log_view(
+    state: State<'_, AppState>,
+    request: LogViewRequest,
+) -> Result<LogView, CommandError> {
+    log_view_at(&state, &request, now())
+}
+
+fn log_view_at(
+    state: &AppState,
+    request: &LogViewRequest,
+    now: NaiveDateTime,
+) -> Result<LogView, CommandError> {
+    let config = state.lock();
+    let today = virtual_day(now, config.settings.virtual_midnight);
+    let anchor = request.date.as_deref().map_or(Ok(today), parse_date)?;
+    let path = config.log_path();
+    if request.refresh {
+        let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
+        state.store_log(path.clone(), log);
+    }
+    let status = log_file_status(&path).map_err(|error| read_error(&path, &error))?;
+    state
+        .with_log(&path, |cache| {
+            build_log_view(
+                &cache.log,
+                anchor,
+                today,
+                &config.settings,
+                request,
+                Source {
+                    log_path: &path,
+                    log_file_status: status,
+                },
+            )
+        })
+        .map_err(|error| read_error(&path, &error))
 }
 
 /// Appends an entry ending now and returns the view of today, or what is wrong
@@ -212,7 +253,7 @@ pub(crate) fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
         .ok()
         // The years a log file can name. Near chrono's own limits, building
         // the view would panic.
-        .filter(|date| (1..=9999).contains(&date.year()))
+        .filter(|date| (1..=9999).contains(&date.year()) && date.to_string() == text)
         .ok_or_else(|| CommandError::io(format!("not a date: {text:?}")))
 }
 
@@ -333,6 +374,64 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         fs::write(&path, LOG).unwrap();
         (directory, path)
+    }
+
+    #[test]
+    fn cached_search_rereads_only_on_refresh() {
+        let (_dir, path) = log_file();
+        fs::write(
+            &path,
+            "2026-11-26 08:00: arrived\n2026-11-26 09:00: Review\n2026-11-27 08:00: arrived\n",
+        )
+        .unwrap();
+        let mut config = config(path.clone());
+        config.settings.detail_level = timelog_core::DetailLevel::Grouped;
+        let state = AppState::new(config);
+        let mut request = LogViewRequest {
+            query: "Review".into(),
+            ..Default::default()
+        };
+        let query = |request: &LogViewRequest| log_view_at(&state, request, at(26, 10, 0)).unwrap();
+        let first = query(&request);
+        assert_eq!(first.detail, crate::dto::DetailLevelView::Grouped);
+        let totals = first.search_totals.unwrap();
+        assert_eq!(
+            (
+                totals.matching_minutes,
+                totals.week_minutes,
+                totals.per_day_minutes
+            ),
+            (60, Some(60), 30)
+        );
+
+        fs::write(
+            &path,
+            "2026-11-26 08:00: arrived\n2026-11-26 08:15: Review\n",
+        )
+        .unwrap();
+        assert_eq!(query(&request).totals.work_minutes, 60);
+        request.refresh = true;
+        assert_eq!(query(&request).totals.work_minutes, 15);
+        request.refresh = false;
+        assert_eq!(query(&request).totals.work_minutes, 15);
+    }
+
+    #[test]
+    fn log_view_distinguishes_missing_files_from_read_errors() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("timelog.txt");
+        let state = AppState::new(config(path.clone()));
+        let mut request = LogViewRequest::default();
+        assert_eq!(
+            log_view_at(&state, &request, at(26, 10, 0))
+                .unwrap()
+                .log_file_status,
+            LogFileStatusView::Missing
+        );
+        fs::create_dir(&path).unwrap();
+        request.refresh = true;
+        let error = log_view_at(&state, &request, at(26, 10, 0)).unwrap_err();
+        assert!(error.message.contains(&path.display().to_string()));
     }
 
     #[test]

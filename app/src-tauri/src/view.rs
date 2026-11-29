@@ -4,13 +4,15 @@ use std::path::Path;
 
 use chrono::{Days, NaiveDate, NaiveTime};
 use timelog_core::{
-    Diagnostic, DiagnosticKind, EntryKind, ParsedLog, TimedEntry, Window, format_hhmm,
-    timed_entries,
+    ActivityRows, DetailLevel, Diagnostic, DiagnosticKind, Direction, EntryKind, ParsedLog, Period,
+    Settings, TimedEntry, Totals, Window, activity_view, format_hhmm, timed_entries, virtual_day,
 };
 use timelog_file::LogFileStatus;
 
 use crate::dto::{
-    DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView, LogFileStatusView,
+    ActivityGroupView, DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView,
+    LogDaySectionView, LogFileStatusView, LogRowsView, LogView, LogViewRequest, SearchTotalsView,
+    TotalsView,
 };
 
 /// How many characters of a line a diagnostic shows.
@@ -40,13 +42,142 @@ pub fn build_day_view(
         next_date: (date + Days::new(1)).to_string(),
         is_today: date == today,
         log_path: source.log_path.display().to_string(),
-        log_file_status: match source.log_file_status {
-            LogFileStatus::Exists => LogFileStatusView::Exists,
-            LogFileStatus::Missing => LogFileStatusView::Missing,
-            LogFileStatus::FolderMissing => LogFileStatusView::FolderMissing,
-        },
+        log_file_status: file_status_view(source.log_file_status),
         entries: entries.into_iter().map(entry_view).collect(),
         diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
+    }
+}
+
+/// Builds the selected view from complete, timed entries in the period.
+pub fn build_log_view(
+    log: &ParsedLog,
+    anchor: NaiveDate,
+    today: NaiveDate,
+    settings: &Settings,
+    request: &LogViewRequest,
+    source: Source,
+) -> LogView {
+    let period = Period::from(request.period);
+    let detail = request.detail.map_or(settings.detail_level, Into::into);
+    let vm = settings.virtual_midnight;
+    let bounds = period.bounds(anchor);
+    let window = bounds
+        .window(vm)
+        .expect("a log date has a representable period");
+    let entries = timed_entries(&log.entries, window, vm);
+    let days = count_days(&entries);
+    let view = activity_view(entries, detail, &settings.log_order, &request.query);
+    let search_totals = view.matching_minutes.map(|matching_minutes| {
+        if period == Period::Day {
+            let week = timed_entries(&log.entries, Window::week(anchor, vm), vm);
+            let week_days = count_days(&week).max(1);
+            let week_view = activity_view(
+                week,
+                DetailLevel::Chronological,
+                &settings.log_order,
+                &request.query,
+            );
+            let week_minutes = week_view.matching_minutes.unwrap_or_default();
+            SearchTotalsView {
+                matching_minutes,
+                week_minutes: Some(week_minutes),
+                per_day_minutes: week_minutes / week_days,
+            }
+        } else {
+            SearchTotalsView {
+                matching_minutes,
+                week_minutes: None,
+                per_day_minutes: matching_minutes / days.max(1),
+            }
+        }
+    });
+    let rows = match view.rows {
+        ActivityRows::Chronological(entries) => LogRowsView::Chronological {
+            sections: day_sections(entries, vm),
+        },
+        ActivityRows::Aggregated(groups) => LogRowsView::Aggregated {
+            groups: groups
+                .into_iter()
+                .map(|group| ActivityGroupView {
+                    label: group.label,
+                    kind: entry_kind_view(group.kind),
+                    duration_minutes: group.duration.num_minutes(),
+                })
+                .collect(),
+        },
+    };
+    LogView {
+        anchor_date: anchor.to_string(),
+        follows_today: anchor == today,
+        previous_date: period
+            .adjacent(anchor, Direction::Previous)
+            .map(|date| date.to_string()),
+        next_date: period
+            .adjacent(anchor, Direction::Next)
+            .map(|date| date.to_string()),
+        period_label: match period {
+            Period::Day => anchor.to_string(),
+            Period::Week => format!("{} – {}", bounds.first, bounds.last),
+            Period::Month => anchor.format("%B %Y").to_string(),
+        },
+        detail: detail.into(),
+        report_style: settings.report_style.into(),
+        rows,
+        totals: totals_view(view.totals, 1),
+        per_day: (period != Period::Day && days > 0).then(|| totals_view(view.totals, days)),
+        search_totals,
+        log_path: source.log_path.display().to_string(),
+        log_file_status: file_status_view(source.log_file_status),
+        diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
+    }
+}
+
+fn count_days(entries: &[TimedEntry]) -> i64 {
+    entries.iter().filter(|entry| entry.is_day_start).count() as i64
+}
+
+fn totals_view(totals: Totals, divisor: i64) -> TotalsView {
+    TotalsView {
+        work_minutes: totals.work_minutes() / divisor,
+        slack_minutes: totals.slack_minutes() / divisor,
+    }
+}
+
+fn day_sections(entries: Vec<TimedEntry>, vm: NaiveTime) -> Vec<LogDaySectionView> {
+    let mut sections = Vec::<LogDaySectionView>::new();
+    let mut current = None;
+    for entry in entries {
+        let date = virtual_day(entry.end, vm);
+        if current != Some(date) {
+            sections.push(LogDaySectionView {
+                date: date.to_string(),
+                label: date.format("%A, %Y-%m-%d").to_string(),
+                entries: Vec::new(),
+            });
+            current = Some(date);
+        }
+        sections
+            .last_mut()
+            .expect("a section for the current day")
+            .entries
+            .push(entry_view(entry));
+    }
+    sections
+}
+
+fn file_status_view(status: LogFileStatus) -> LogFileStatusView {
+    match status {
+        LogFileStatus::Exists => LogFileStatusView::Exists,
+        LogFileStatus::Missing => LogFileStatusView::Missing,
+        LogFileStatus::FolderMissing => LogFileStatusView::FolderMissing,
+    }
+}
+
+fn entry_kind_view(kind: EntryKind) -> EntryKindView {
+    match kind {
+        EntryKind::Work => EntryKindView::Work,
+        EntryKind::Slack => EntryKindView::Slack,
+        EntryKind::Ignored => EntryKindView::Ignored,
     }
 }
 
@@ -56,11 +187,7 @@ fn entry_view(entry: TimedEntry) -> DayEntryView {
         time: format_hhmm(entry.end.time()),
         duration_minutes: (!entry.is_day_start).then(|| entry.duration.num_minutes()),
         text: entry.text,
-        kind: match entry.kind {
-            EntryKind::Work => EntryKindView::Work,
-            EntryKind::Slack => EntryKindView::Slack,
-            EntryKind::Ignored => EntryKindView::Ignored,
-        },
+        kind: entry_kind_view(entry.kind),
     }
 }
 
@@ -121,6 +248,29 @@ mod tests {
             NaiveTime::from_hms_opt(2, 0, 0).unwrap(),
             source(),
         )
+    }
+
+    #[test]
+    fn month_view_labels_entries_with_their_virtual_day() {
+        let log = parse_log(b"2026-11-30 23:00: arrived\n2026-12-01 01:30: Late review\n2026-12-01 02:00: tomorrow\n");
+        let view = build_log_view(
+            &log,
+            d(2026, 11, 30),
+            d(2026, 12, 1),
+            &timelog_core::Settings::default(),
+            &crate::dto::LogViewRequest {
+                period: crate::dto::PeriodView::Month,
+                ..Default::default()
+            },
+            source(),
+        );
+        let LogRowsView::Chronological { sections } = view.rows else {
+            panic!("expected chronological sections")
+        };
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].date, "2026-11-30");
+        assert_eq!(sections[0].entries[1].text, "Late review");
+        assert_eq!(view.per_day.unwrap().work_minutes, 150);
     }
 
     #[test]

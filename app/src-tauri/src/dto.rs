@@ -30,6 +30,140 @@ pub struct DayView {
     pub diagnostics: Vec<DiagnosticView>,
 }
 
+/// The requested selection in the main window.
+#[derive(Debug, Default, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LogViewRequest {
+    pub date: Option<String>,
+    pub period: PeriodView,
+    pub detail: Option<DetailLevelView>,
+    pub query: String,
+    pub refresh: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PeriodView {
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+impl From<PeriodView> for timelog_core::Period {
+    fn from(value: PeriodView) -> Self {
+        match value {
+            PeriodView::Day => Self::Day,
+            PeriodView::Week => Self::Week,
+            PeriodView::Month => Self::Month,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DetailLevelView {
+    Chronological,
+    Grouped,
+    Summary,
+}
+
+impl From<DetailLevelView> for timelog_core::DetailLevel {
+    fn from(value: DetailLevelView) -> Self {
+        match value {
+            DetailLevelView::Chronological => Self::Chronological,
+            DetailLevelView::Grouped => Self::Grouped,
+            DetailLevelView::Summary => Self::Summary,
+        }
+    }
+}
+
+impl From<timelog_core::DetailLevel> for DetailLevelView {
+    fn from(value: timelog_core::DetailLevel) -> Self {
+        match value {
+            timelog_core::DetailLevel::Chronological => Self::Chronological,
+            timelog_core::DetailLevel::Grouped => Self::Grouped,
+            timelog_core::DetailLevel::Summary => Self::Summary,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ReportStyleView {
+    Plain,
+    Categorized,
+}
+
+impl From<timelog_core::ReportStyle> for ReportStyleView {
+    fn from(value: timelog_core::ReportStyle) -> Self {
+        match value {
+            timelog_core::ReportStyle::Plain => Self::Plain,
+            timelog_core::ReportStyle::Categorized => Self::Categorized,
+        }
+    }
+}
+
+/// A complete period as shown by the main window.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LogView {
+    pub anchor_date: String,
+    pub follows_today: bool,
+    pub previous_date: Option<String>,
+    pub next_date: Option<String>,
+    pub period_label: String,
+    pub detail: DetailLevelView,
+    pub report_style: ReportStyleView,
+    pub rows: LogRowsView,
+    pub totals: TotalsView,
+    pub per_day: Option<TotalsView>,
+    pub search_totals: Option<SearchTotalsView>,
+    pub log_path: String,
+    pub log_file_status: LogFileStatusView,
+    pub diagnostics: Vec<DiagnosticView>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum LogRowsView {
+    Chronological { sections: Vec<LogDaySectionView> },
+    Aggregated { groups: Vec<ActivityGroupView> },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LogDaySectionView {
+    pub date: String,
+    pub label: String,
+    pub entries: Vec<DayEntryView>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ActivityGroupView {
+    pub label: String,
+    pub kind: EntryKindView,
+    pub duration_minutes: i64,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchTotalsView {
+    pub matching_minutes: i64,
+    pub week_minutes: Option<i64>,
+    pub per_day_minutes: i64,
+}
+
 /// What came of adding an entry, if it was added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
