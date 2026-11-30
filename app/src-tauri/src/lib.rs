@@ -1,5 +1,6 @@
 //! The desktop app of rs-timelog: the Tauri shell around the domain crates.
 
+mod app_menu;
 pub mod commands;
 pub mod dto;
 pub mod first_start;
@@ -38,16 +39,20 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .on_menu_event(app_menu::handle_event)
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
             app.manage(AppState::new(Config::load(settings_path)));
             watch_log_file(app.handle());
+            app_menu::update(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             preferences::get_preferences,
             preferences::save_preferences,
             preferences::reload_preferences,
+            desktop_platform,
+            quit_app,
             commands::get_startup_state,
             commands::complete_first_start,
             commands::get_log_view,
@@ -62,6 +67,16 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running rs-timelog");
+}
+
+#[tauri::command]
+fn desktop_platform() -> &'static str {
+    std::env::consts::OS
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 /// Brings the main window forward, for the user starting the app a second time.

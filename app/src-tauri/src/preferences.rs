@@ -240,17 +240,21 @@ pub fn save_preferences(
     expected_revision: u32,
     changes: PreferenceValues,
 ) -> Result<Preferences, PreferenceError> {
-    save(
+    let applied = save(
         &state,
         expected_revision,
         changes,
         crate::log_change_emitter(&app),
-    )
+    )?;
+    crate::app_menu::update(&app);
+    Ok(applied)
 }
 
 #[tauri::command(async)]
 pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Preferences {
-    reload(&state, crate::log_change_emitter(&app))
+    let applied = reload(&state, crate::log_change_emitter(&app));
+    crate::app_menu::update(&app);
+    applied
 }
 #[cfg(test)]
 mod tests {
@@ -527,6 +531,60 @@ mod tests {
             1
         );
         assert_eq!(fs::read(a).unwrap(), b"# original A\n");
+    }
+
+    #[test]
+    fn reopens_a_partial_settings_file_with_the_saved_language_view_and_targets() {
+        use crate::{commands, dto::*, input};
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let log = dir.path().join("work.txt");
+        fs::write(
+            &log,
+            "2026-11-26 08:00: arrived\n2026-11-26 09:00: Review\n",
+        )
+        .unwrap();
+        let log_setting = toml_edit::Value::from(log.to_str().unwrap());
+        fs::write(&path, format!("hours = 6.5\nlog-file = {log_setting}\n")).unwrap();
+
+        let state = AppState::new(Config::load(path.clone()));
+        let mut prefs = open(&state);
+        assert!(prefs.document_error.is_none());
+        assert_eq!(prefs.values.hours, 6.5);
+        assert_eq!(prefs.values.office_hours, 9.0);
+        assert_eq!(prefs.values.virtual_midnight, "02:00");
+        assert_eq!(prefs.values.detail_level, DetailLevelView::Chronological);
+        prefs.values.hours = 0.0;
+        prefs.values.office_hours = 0.0;
+        prefs.values.detail_level = DetailLevelView::Grouped;
+        prefs.values.language = Some("de".into());
+        let saved = save_config(&state, prefs.revision, prefs.values).unwrap();
+
+        let restarted = AppState::new(Config::load(path));
+        let startup = with_system_env(|env| {
+            crate::first_start::startup_state(&mut restarted.lock(), env, || {
+                panic!("existing TOML must not trigger the first-start import")
+            })
+        });
+        assert!(
+            matches!(startup, StartupState::Ready { settings } if settings.language == LanguageView::De)
+        );
+        let request = LogViewRequest {
+            refresh: true,
+            ..Default::default()
+        };
+        for app in [&state, &restarted] {
+            let view = commands::log_view_at(app, &request, now()).unwrap();
+            assert_eq!(view.detail, DetailLevelView::Grouped);
+            let footer = input::footer_at(app, &view.anchor_date, "", now()).unwrap();
+            assert!(footer.time_left.is_none());
+            assert!(footer.at_office.is_none());
+        }
+        let reopened = open(&restarted);
+        assert_eq!(
+            serde_json::to_value(reopened.values).unwrap(),
+            serde_json::to_value(saved.values).unwrap()
+        );
     }
 
     #[test]

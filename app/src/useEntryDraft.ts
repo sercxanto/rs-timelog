@@ -1,5 +1,4 @@
 import { useState, useRef } from 'react'
-import { errorMessage } from './format'
 
 /** The user's draft and append outcome survive a switch to another log. */
 export function useEntryDraft() {
@@ -7,7 +6,7 @@ export function useEntryDraft() {
   // Why the last submit failed, and the text it did not add if the field holds
   // other text by now. `maybeWritten` says that it may be in the file after all.
   const [failure, setFailure] = useState<{
-    message: string
+    rejection: unknown
     notAdded: string | null
     maybeWritten: boolean
   } | null>(null)
@@ -31,7 +30,6 @@ export function useEntryDraft() {
     try {
       await onSubmit(entry)
     } catch (rejection) {
-      const message = errorMessage(rejection)
       const maybeWritten =
         typeof rejection === 'object' &&
         rejection !== null &&
@@ -39,9 +37,9 @@ export function useEntryDraft() {
         rejection.kind === 'maybeWritten'
       if (current.current === '') {
         put(entry)
-        setFailure({ message, notAdded: null, maybeWritten })
+        setFailure({ rejection, notAdded: null, maybeWritten })
       } else {
-        setFailure({ message, notAdded: entry, maybeWritten })
+        setFailure({ rejection, notAdded: entry, maybeWritten })
       }
     } finally {
       pending.current = false

@@ -5,9 +5,13 @@ import {
   addEntry,
   browseHistory,
   getLogView,
+  getDesktopPlatform,
+  getPreferences,
+  savePreferences,
   getFooter,
   getSuggestions,
   onLogChanged,
+  onMenuAction,
   onWindowFocus,
   openInEditor,
 } from '../api'
@@ -21,11 +25,16 @@ import {
   deferred,
   footerView,
   logView,
+  preferences,
   settingsStatus,
 } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
+
+beforeEach(() => {
+  vi.mocked(onMenuAction).mockResolvedValue(() => {})
+})
 
 const sampleEntries: DayEntryView[] = [
   { line: 3, time: '08:30', durationMinutes: null, text: 'arrived', kind: 'work' },
@@ -356,8 +365,7 @@ describe('MainWindow', () => {
     expect(lines(screen.getByRole('alert'))).toEqual([
       'Settings file is invalid – using defaults.',
       'Adding entries is disabled, because the settings file does not tell which log file to ' +
-        'use. Fix it and restart rs-timelog.',
-      'Log file in use: /logs/timelog.txt',
+        'use. Fix it and reload settings.',
       '/config/settings.toml: bad escape',
     ])
   })
@@ -844,4 +852,61 @@ describe('MainWindow', () => {
     expect(field().value).toBe('second')
     expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()
   })
+})
+
+it('applies saved preferences immediately and restores focus without clearing either text field', async () => {
+  vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+  vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+  vi.mocked(getSuggestions).mockResolvedValue([])
+  vi.mocked(getFooter).mockResolvedValue(footerView())
+  vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  vi.mocked(getPreferences).mockResolvedValue(preferences())
+  const { user } = await setup()
+  await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'Review')
+  await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Draft')
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
+  await dialog.findByRole('spinbutton', { name: 'Work per day (hours)' })
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Language' }), 'de')
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Default view' }), 'grouped')
+  const changed = preferences({ language: 'de', detailLevel: 'grouped' })
+  changed.status.language = 'de'
+  vi.mocked(savePreferences).mockImplementation(async () => {
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ detail: 'grouped', logPath: '/logs/other.log' }),
+    )
+    vi.mocked(getFooter).mockResolvedValue(footerView({ atOffice: null, timeLeft: null }))
+    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: changed.status }))
+    return changed
+  })
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
+    1,
+    expect.objectContaining({ language: 'de', detailLevel: 'grouped' }),
+  )
+  expect(document.documentElement.lang).toBe('de')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Einstellungen' }))
+  expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Suchen' }).value).toBe('Review')
+  expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Neuer Eintrag' }).value).toBe(
+    'Draft',
+  )
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ansicht' }).value).toBe('grouped')
+  expect(await screen.findByText(/Arbeit: 2:00/)).toBeTruthy()
+  expect(screen.queryByText(/Verbleibende Arbeitszeit/)).toBeNull()
+  expect(getLogView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: 'Review', detail: null, refresh: true }),
+  )
+  expect(await screen.findByText('Einstellungen gespeichert.')).toBeTruthy()
+})
+
+it('opens Settings from the native application menu', async () => {
+  vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+  vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+  vi.mocked(getFooter).mockResolvedValue(footerView())
+  vi.mocked(getPreferences).mockResolvedValue(preferences())
+  vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  await setup()
+  const [[choose]] = vi.mocked(onMenuAction).mock.calls
+  await act(async () => choose('settings'))
+  expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy()
 })

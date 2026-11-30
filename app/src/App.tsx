@@ -3,7 +3,7 @@ import { getStartupState } from './api'
 import type { StartupState } from './bindings/StartupState'
 import { FirstStart } from './components/FirstStart'
 import { MainWindow } from './components/MainWindow'
-import { errorMessage } from './format'
+import { localizedError } from './i18n'
 
 /** The dialog of the first start or the main window. */
 export function App() {
@@ -11,12 +11,12 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    getStartupState().then(setStartup, (failure) => setError(errorMessage(failure)))
+    getStartupState().then(setStartup, (failure) => setError(localizedError(failure, 'en')))
   }, [])
 
   // The settings are known only once they are saved.
   function firstStartDone() {
-    getStartupState().then(setStartup, (failure) => setError(errorMessage(failure)))
+    getStartupState().then(setStartup, (failure) => setError(localizedError(failure, 'en')))
   }
 
   if (error) {

@@ -6,6 +6,8 @@ import type { FooterView } from './bindings/FooterView'
 import type { DayEntryView } from './bindings/DayEntryView'
 import type { LogView } from './bindings/LogView'
 import type { SettingsStatusView } from './bindings/SettingsStatusView'
+import type { Preferences } from './bindings/Preferences'
+import type { PreferenceValues } from './bindings/PreferenceValues'
 
 /** The view of a day without entries, which is today, changed by `changes`. */
 export function dayView(changes: Partial<DayView> = {}): DayView {
@@ -101,4 +103,33 @@ export function deferred<T>() {
     reject = onError
   })
   return { promise, resolve, reject }
+}
+
+export function preferences(changes: Partial<PreferenceValues> = {}): Preferences {
+  return {
+    unsupportedLanguage: null,
+    revision: 1,
+    values: {
+      hours: 8,
+      officeHours: 9,
+      virtualMidnight: '02:00',
+      detailLevel: 'chronological',
+      logOrder: 'start-time',
+      reportStyle: 'plain',
+      name: '',
+      completion: true,
+      logFile: null,
+      language: null,
+      autostart: false,
+      closeToTray: false,
+      ...changes,
+    },
+    settingsPath: '/config/settings.toml',
+    defaultLogPath: '/default/timelog.txt',
+    status: settingsStatus(),
+    documentError: null,
+    documentErrorMessage: null,
+    unknownKeys: [],
+    missing: false,
+  }
 }

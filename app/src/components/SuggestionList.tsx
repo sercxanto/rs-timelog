@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { SuggestionView } from '../bindings/SuggestionView'
+import { useTexts } from '../i18n'
 
 /**
  * The earlier entries that fit what is typed, above the entry field. The field
@@ -16,6 +17,7 @@ export function SuggestionList({
   selected: number | null
   onPick: (index: number) => void
 }) {
+  const text = useTexts()
   const list = useRef<HTMLUListElement>(null)
 
   useEffect(() => {
@@ -24,7 +26,7 @@ export function SuggestionList({
   }, [selected])
 
   return (
-    <ul ref={list} id={id} role="listbox" aria-label="Suggestions" className="suggestion-list">
+    <ul ref={list} id={id} role="listbox" aria-label={text.suggestions} className="suggestion-list">
       {suggestions.map((suggestion, index) => (
         <li
           key={suggestion.label}

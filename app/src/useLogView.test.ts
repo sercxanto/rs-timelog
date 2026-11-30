@@ -6,7 +6,7 @@ import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
 import { dayView, deferred, logView } from './testData'
-import { useLogView } from './useLogView'
+import { type AppendProblem, useLogView } from './useLogView'
 
 vi.mock('./api')
 
@@ -34,7 +34,7 @@ function onThe26th({ date }: LogViewRequest): Promise<LogView> {
 }
 
 function useViewWithAppendStatus() {
-  const [addProblem, setAddProblem] = useState<string | null>(null)
+  const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
   return { ...useLogView(setAddProblem), addProblem }
 }
 

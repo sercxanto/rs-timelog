@@ -7,6 +7,7 @@ import {
   getFooter,
   getStartupState,
   onLogChanged,
+  onMenuAction,
   onWindowFocus,
 } from './api'
 import { App } from './App'
@@ -20,6 +21,7 @@ const entryField = () => screen.queryByRole('combobox', { name: 'New entry' })
 describe('App', () => {
   // What the main window listens to.
   beforeEach(() => {
+    vi.mocked(onMenuAction).mockResolvedValue(() => {})
     vi.mocked(onLogChanged).mockResolvedValue(() => {})
     vi.mocked(onWindowFocus).mockResolvedValue(() => {})
     vi.mocked(getFooter).mockResolvedValue(footerView())

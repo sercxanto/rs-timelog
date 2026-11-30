@@ -123,3 +123,19 @@ export function savePreferences(
 export function reloadPreferences(): Promise<Preferences> {
   return invoke<Preferences>('reload_preferences').then(applyPreferences)
 }
+
+export function getDesktopPlatform(): Promise<string> {
+  return invoke('desktop_platform')
+}
+
+export function quitApp(): Promise<void> {
+  return invoke('quit_app')
+}
+
+export type MenuAction = 'editor' | 'reload' | 'reports' | 'settings' | 'about'
+
+export function onMenuAction(cb: (action: MenuAction) => void): Promise<() => void> {
+  return getCurrentWindow().listen<MenuAction>('application-menu-action', ({ payload }) =>
+    cb(payload),
+  )
+}

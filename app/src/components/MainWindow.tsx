@@ -1,18 +1,28 @@
 import {
   type ComponentProps,
   type MouseEvent,
+  type RefObject,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
 import type { DetailLevelView } from '../bindings/DetailLevelView'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
-import { onLogChanged, onWindowFocus, openInEditor } from '../api'
-import { errorMessage, formatMinutes } from '../format'
+import { onLogChanged, onMenuAction, onWindowFocus, openInEditor, quitApp } from '../api'
+import { formatMinutes } from '../format'
+import {
+  LanguageContext,
+  catalogFor,
+  localizedError,
+  localizeMessage,
+  useDocumentLanguage,
+} from '../i18n'
 import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
-import { useLogView } from '../useLogView'
+import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
@@ -20,6 +30,8 @@ import { EntryList } from './EntryList'
 import { Footer, PeriodFooter, SearchTime } from './Footer'
 import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
+import { Modal } from './Modal'
+import { SettingsDialog } from './SettingsDialog'
 import { SettingsWarning } from './SettingsWarning'
 
 /**
@@ -37,7 +49,26 @@ function keepFocus(event: MouseEvent) {
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [applied, setApplied] = useState({ settings, generation: 0 })
   const draft = useEntryDraft()
-  const [addProblem, setAddProblem] = useState<string | null>(null)
+  const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
+  const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const returningFocus = useRef(false)
+  const language = applied.settings.language
+  useDocumentLanguage(language)
+
+  useLayoutEffect(() => {
+    if (!editing && returningFocus.current) {
+      returningFocus.current = false
+      settingsButton.current?.focus()
+    }
+  }, [editing])
+
+  function finishEditing() {
+    returningFocus.current = true
+    setEditing(false)
+  }
   useEffect(() => {
     function apply(event: Event) {
       const status = (event as CustomEvent<SettingsStatusView>).detail
@@ -47,13 +78,32 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
     return () => window.removeEventListener('preferences-applied', apply)
   }, [])
   return (
-    <LogWindow
-      key={applied.generation}
-      settings={applied.settings}
-      draft={draft}
-      addProblem={addProblem}
-      setAddProblem={setAddProblem}
-    />
+    <LanguageContext value={language}>
+      <LogWindow
+        key={applied.generation}
+        settings={applied.settings}
+        draft={draft}
+        addProblem={addProblem}
+        setAddProblem={setAddProblem}
+        initialQuery={query}
+        onQuery={setQuery}
+        settingsButton={settingsButton}
+        onSettings={() => {
+          setSaved(false)
+          setEditing(true)
+        }}
+        saved={saved}
+      />
+      {editing && (
+        <SettingsDialog
+          onClose={finishEditing}
+          onSaved={() => {
+            setSaved(true)
+            finishEditing()
+          }}
+        />
+      )}
+    </LanguageContext>
   )
 }
 
@@ -62,24 +112,43 @@ function LogWindow({
   draft,
   addProblem,
   setAddProblem,
+  initialQuery,
+  onQuery,
+  settingsButton,
+  onSettings,
+  saved,
 }: {
   settings: SettingsStatusView
   draft: EntryDraft
-  addProblem: string | null
-  setAddProblem: (problem: string | null) => void
+  addProblem: AppendProblem | null
+  setAddProblem: (problem: AppendProblem | null) => void
+  initialQuery: string
+  onQuery: (query: string) => void
+  settingsButton: RefObject<HTMLButtonElement | null>
+  onSettings: () => void
+  saved: boolean
 }) {
-  const { view, displayedPeriod, selection, error, select, reload, add } = useLogView(setAddProblem)
+  const { language } = settings
+  const text = catalogFor(language)
+  const { view, displayedPeriod, selection, error, select, reload, add } = useLogView(
+    setAddProblem,
+    initialQuery,
+    language,
+  )
   const { period, detail, query } = selection
   const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
     null,
   )
   // Of its own, as reading the day again on a change or the focus must not make
   // it go away.
-  const [editorError, setEditorError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [about, setAbout] = useState(false)
+  const aboutHeading = useId()
   // Why the log file and the focus of the window are not listened to, if the
   // listening could not be started.
   const [listenError, setListenError] = useState<string | null>(null)
   const input = useRef<EntryInputHandle>(null)
+  const menu = useRef<HTMLElement>(null)
   // Asked for again whenever the view is a new one, as the log may have changed.
   const isDay = displayedPeriod === 'day'
   const footer = useFooter(
@@ -114,7 +183,8 @@ function LogWindow({
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        event.defaultPrevented
+        event.defaultPrevented ||
+        document.querySelector('dialog[open]')
       )
         return
       const target = event.target
@@ -159,7 +229,7 @@ function LogWindow({
     void Promise.allSettled(listening).then((results) => {
       if (ended) return
       const reasons = results.flatMap((result) =>
-        result.status === 'rejected' ? [errorMessage(result.reason)] : [],
+        result.status === 'rejected' ? [localizedError(result.reason, language)] : [],
       )
       setListenError(reasons.length > 0 ? [...new Set(reasons)].join('; ') : null)
       // What changed between the first reading and the start of the listening
@@ -175,21 +245,42 @@ function LogWindow({
           () => {},
         )
     }
-  }, [reload])
+  }, [language, reload])
+
+  useEffect(() => {
+    const stop = onMenuAction((action) => {
+      if (document.querySelector('dialog[open]')) return
+      const buttons = menu.current?.querySelectorAll<HTMLButtonElement>('[data-menu-action]')
+      Array.from(buttons ?? [])
+        .find((button) => button.dataset.menuAction === action)
+        ?.click()
+    })
+    return () => {
+      void stop.then(
+        (unlisten) => unlisten(),
+        () => {},
+      )
+    }
+  }, [])
 
   /** Reads the log again at the request of the user. */
   function reloadAfresh() {
-    setEditorError(null)
+    setActionError(null)
     void reload()
   }
 
-  async function editLog() {
-    setEditorError(null)
+  async function runMenuAction(action: () => Promise<void>) {
+    setActionError(null)
     try {
-      await openInEditor()
+      await action()
     } catch (failure) {
-      setEditorError(errorMessage(failure))
+      setActionError(localizedError(failure, language))
     }
+  }
+
+  function search(next: string) {
+    onQuery(next)
+    void select({ query: next })
   }
 
   return (
@@ -198,7 +289,7 @@ function LogWindow({
         <button
           type="button"
           onMouseDown={keepFocus}
-          aria-label={`Previous ${period}`}
+          aria-label={text.previous(period)}
           aria-keyshortcuts="Alt+ArrowLeft"
           disabled={!previous}
           onClick={() => navigate('previous')}
@@ -209,7 +300,7 @@ function LogWindow({
         <button
           type="button"
           onMouseDown={keepFocus}
-          aria-label={`Next ${period}`}
+          aria-label={text.next(period)}
           aria-keyshortcuts="Alt+ArrowRight"
           disabled={!next}
           onClick={() => navigate('next')}
@@ -222,63 +313,99 @@ function LogWindow({
           aria-keyshortcuts="Alt+Home"
           onClick={() => navigate('today')}
         >
-          Today
+          {text.today}
         </button>
-        <button type="button" onMouseDown={keepFocus} onClick={reloadAfresh}>
-          Reload
-        </button>
-        <button type="button" onMouseDown={keepFocus} onClick={() => void editLog()}>
-          Open in editor
-        </button>
-        <button
-          type="button"
-          disabled={!view || !displayedPeriod}
-          onClick={(event) => {
-            if (!view || !displayedPeriod) return
-            event.currentTarget.focus()
-            setReport({
-              period: displayedPeriod,
-              anchorDate: view.anchorDate,
-              reportStyle: view.reportStyle,
-            })
-          }}
-        >
-          Reports…
-        </button>
+        <nav className="app-menu" aria-label={text.menu} ref={menu}>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={reloadAfresh}
+            data-menu-action="reload"
+          >
+            {text.reload}
+          </button>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => void runMenuAction(openInEditor)}
+            data-menu-action="editor"
+          >
+            {text.openEditor}
+          </button>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            data-menu-action="reports"
+            disabled={!view || !displayedPeriod}
+            onClick={(event) => {
+              if (!view || !displayedPeriod) return
+              event.currentTarget.focus()
+              setReport({
+                period: displayedPeriod,
+                anchorDate: view.anchorDate,
+                reportStyle: view.reportStyle,
+              })
+            }}
+          >
+            {text.openReports}
+          </button>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            data-menu-action="settings"
+            ref={settingsButton}
+            onClick={(event) => {
+              event.currentTarget.focus()
+              onSettings()
+            }}
+          >
+            {text.settings}
+          </button>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            data-menu-action="about"
+            onClick={(event) => {
+              event.currentTarget.focus()
+              setAbout(true)
+            }}
+          >
+            {text.about}
+          </button>
+          <button type="button" onClick={() => void runMenuAction(quitApp)}>
+            {text.quit}
+          </button>
+        </nav>
       </header>
       <div className="log-controls">
         <label>
-          Period
+          {text.period}
           <select
             value={period}
             onChange={(event) => void select({ period: event.target.value as PeriodView })}
           >
-            <option value="day">Day</option>
-            <option value="week">Week</option>
-            <option value="month">Month</option>
+            <option value="day">{text.periods.day}</option>
+            <option value="week">{text.periods.week}</option>
+            <option value="month">{text.periods.month}</option>
           </select>
         </label>
         <label>
-          View
+          {text.view}
           <select
             value={detail ?? view?.detail ?? 'chronological'}
             onChange={(event) => void select({ detail: event.target.value as DetailLevelView })}
           >
-            <option value="chronological">Chronological</option>
-            <option value="grouped">Grouped by title</option>
-            <option value="summary">By category</option>
+            <option value="chronological">{text.views.chronological}</option>
+            <option value="grouped">{text.views.grouped}</option>
+            <option value="summary">{text.views.summary}</option>
           </select>
         </label>
         <label className="log-search">
-          Search
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => void select({ query: event.target.value })}
-          />
+          {text.search}
+          <input type="search" value={query} onChange={(event) => search(event.target.value)} />
         </label>
-        <button type="button" disabled={!query} onClick={() => void select({ query: '' })}>
-          Clear search
+        <button type="button" disabled={!query} onClick={() => search('')}>
+          {text.clearSearch}
         </button>
       </div>
       {error && (
@@ -288,17 +415,19 @@ function LogWindow({
       )}
       {addProblem && (
         <p role="alert" className="banner banner-error">
-          {addProblem}
+          {typeof addProblem === 'string'
+            ? addProblem
+            : addProblem.map((warning) => localizeMessage(warning, language)).join('\n')}
         </p>
       )}
       {listenError && (
         <p role="alert" className="banner banner-error">
-          Changes of the log file are not noticed by themselves: {listenError}. Use Reload.
+          {text.watchFailed(listenError)}
         </p>
       )}
-      {editorError && (
+      {actionError && (
         <p role="alert" className="banner banner-error">
-          {editorError}
+          {actionError}
         </p>
       )}
       <SettingsWarning status={settings} />
@@ -308,7 +437,7 @@ function LogWindow({
       <div className="entry-line">
         <EntryInput ref={input} onSubmit={add} draft={draft} />
         {dayFooter?.sinceLastMinutes != null && (
-          <span className="since-last" role="timer" aria-label="Time since the last entry">
+          <span className="since-last" role="timer" aria-label={text.timeSinceLastEntry}>
             {formatMinutes(dayFooter.sinceLastMinutes)}
           </span>
         )}
@@ -321,6 +450,26 @@ function LogWindow({
         view && (!isDay || view.searchTotals) && <PeriodFooter view={view} />
       )}
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
+      {about && (
+        <Modal
+          className="report-dialog"
+          labelledBy={aboutHeading}
+          onDismiss={() => setAbout(false)}
+        >
+          <h2 id={aboutHeading}>{text.about}</h2>
+          <p>{text.aboutText}</p>
+          <div className="report-actions">
+            <button type="button" data-initial-focus onClick={() => setAbout(false)}>
+              {text.close}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {saved && (
+        <p className="settings-saved" role="status">
+          {text.preferences.saved}
+        </p>
+      )}
     </div>
   )
 }

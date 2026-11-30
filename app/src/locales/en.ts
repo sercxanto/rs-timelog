@@ -16,6 +16,8 @@ export const en = {
   reports: 'Reports',
   openReports: 'Reports…',
   settings: 'Settings',
+  menu: 'Application',
+  aboutText: 'Record your working time in a plain-text log.',
   about: 'About rs-timelog',
   quit: 'Quit',
   showWindow: 'Show window',
@@ -98,6 +100,14 @@ export const en = {
   logWillBeCreated: (path: string) =>
     `The log file does not exist yet: ${path}. The first entry will create it.`,
   preferences: {
+    loading: 'Loading settings…',
+    loadedValues: 'Loaded settings',
+    draftValues: 'Unsaved changes',
+    reloadDiscards: 'Reload settings to discard this draft and open the current file.',
+    unset: 'Empty',
+    enabled: 'On',
+    disabled: 'Off',
+    noGoal: 'Enter 0 to hide the corresponding goal.',
     hours: 'Work per day (hours)',
     officeHours: 'Office hours per day',
     virtualMidnight: 'Virtual midnight',

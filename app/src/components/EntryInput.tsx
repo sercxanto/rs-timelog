@@ -14,15 +14,13 @@ import {
 import { browseHistory, getSuggestions } from '../api'
 import type { SuggestionView } from '../bindings/SuggestionView'
 import type { EntryDraft } from '../useEntryDraft'
+import { localizedError, useLanguage, useTexts } from '../i18n'
 import { SuggestionList } from './SuggestionList'
 
 const LINE_BREAK = /[\r\n]/
 
 /** How soon after the end of a composition an Enter belongs to it. */
 const COMPOSITION_ENTER_MS = 100
-
-const SEVERAL_LINES =
-  'Nothing was inserted: the text has more than one line, but an entry is a single line.'
 
 /** Where the cursor goes, or what gets selected, once the text is shown. */
 interface Selection {
@@ -58,6 +56,8 @@ export function EntryInput({
   onTextChange?: (text: string) => void
   ref?: Ref<EntryInputHandle>
 }) {
+  const language = useLanguage()
+  const labels = useTexts()
   const { text, failure, current, put } = draft
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
@@ -89,7 +89,9 @@ export function EntryInput({
     },
     [],
   )
-  useEffect(() => input.current?.focus(), [])
+  useEffect(() => {
+    if (!document.querySelector('dialog[open]')) input.current?.focus()
+  }, [])
 
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 
@@ -201,7 +203,7 @@ export function EntryInput({
     close()
     forgetHistory()
     await draft.submit(onSubmit)
-    input.current?.focus()
+    if (!document.querySelector('dialog[open]')) input.current?.focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -272,7 +274,9 @@ export function EntryInput({
             ref={input}
             type="text"
             role="combobox"
-            aria-label="New entry"
+            aria-label={labels.newEntry}
+            aria-description={labels.keyboardHelp}
+            title={labels.keyboardHelp}
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={open ? listId : undefined}
@@ -291,20 +295,22 @@ export function EntryInput({
             onDrop={onDrop}
           />
         </div>
-        <button type="submit">Add</button>
+        <button type="submit">{labels.add}</button>
       </div>
       {refused && (
         <p role="alert" className="banner banner-error">
-          {SEVERAL_LINES}
+          {labels.severalLines}
         </p>
       )}
       {failure && (
         <p role="alert" className="banner banner-error">
-          {failure.message}
+          {localizedError(failure.rejection, language)}
           {failure.notAdded !== null && (
             <>
               <br />
-              {failure.maybeWritten ? 'Maybe not added' : 'Not added'}: {failure.notAdded}
+              {(failure.maybeWritten ? labels.entryMaybeNotAdded : labels.entryNotAdded)(
+                failure.notAdded,
+              )}
             </>
           )}
         </p>
