@@ -200,7 +200,7 @@ export const de = {
     settingsLogFileUnclear: ({ path, field }) =>
       field === null
         ? `Die Logdatei lässt sich aus ${path} nicht ermitteln. Verwende den Schlüssel log-file auf der obersten Ebene.`
-        : `Der Schlüssel „${field}“ in ${path} gibt die Logdatei nicht eindeutig an. Verwende den Schlüssel log-file auf der obersten Ebene.`,
+        : `Der Schlüssel „${field}“ in ${path} gibt die Logdatei nicht eindeutig an. Korrigiere oder entferne diese Einstellung. Der Schlüssel log-file auf der obersten Ebene legt die Logdatei fest.`,
     settingsRead: ({ path }) => `Die Einstellungsdatei ${path} konnte nicht gelesen werden.`,
   } satisfies Record<MessageCode, (message: MessageView) => string>,
 } satisfies typeof en

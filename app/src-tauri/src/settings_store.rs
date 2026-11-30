@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
 use tempfile::NamedTempFile;
-use timelog_core::settings::LogPathError;
+use timelog_core::settings::{LogPathError, log_file_issue_field};
 use timelog_core::{LogFileEntry, Settings, salvage_log_file};
 
 use crate::dto::{MessageCode as Code, MessageView, PreferenceFailure};
@@ -87,23 +87,18 @@ fn checked_log_entry(settings: &Path, content: &str) -> io::Result<LogFileEntry>
             let message = "ambiguous or unreadable log-file (check log_file and nested keys)";
             let localized =
                 MessageView::new(Code::SettingsLogFileUnclear).with_path(settings.display());
-            let localized = match toml_edit::Document::parse(content) {
-                Ok(document) if document.get("log_file").is_some() => {
-                    localized.with_field("log_file")
-                }
-                Ok(document) if document.get("log-file").is_some() => {
-                    localized.with_field("log-file")
-                }
-                Ok(_) => localized,
-                Err(error) => {
-                    let field = error
-                        .span()
-                        .and_then(|span| field_at(content, span.start))
-                        .filter(|field| matches!(field.as_str(), "log-file" | "log_file"));
-                    let mut diagnostic = localized.with_detail(error);
-                    diagnostic.field = field;
-                    diagnostic
-                }
+            let localized = if let Some(field) = log_file_issue_field(content) {
+                localized.with_field(field)
+            } else if let Err(error) = toml_edit::Document::parse(content) {
+                let field = error
+                    .span()
+                    .and_then(|span| field_at(content, span.start))
+                    .filter(|field| matches!(field.as_str(), "log-file" | "log_file"));
+                let mut diagnostic = localized.with_detail(error);
+                diagnostic.field = field;
+                diagnostic
+            } else {
+                localized
             };
             return Err(invalid_issue(PreferenceFailure {
                 message: format!("{}: {message}", settings.display()),

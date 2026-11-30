@@ -163,29 +163,71 @@ pub fn salvage_log_file(content: &str) -> LogFileEntry {
     }
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     match toml::from_str::<toml::Table>(content) {
-        Ok(table) if table.contains_key("log_file") || table.values().any(has_log_file_key) => {
-            LogFileEntry::Unreadable
-        }
-        Ok(table) => match table.get(LOG_FILE_KEY) {
-            Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
-            Some(_) => LogFileEntry::Unreadable,
-            None => LogFileEntry::Absent,
-        },
+        Ok(table) if invalid_log_file_key(&table).is_some() => LogFileEntry::Unreadable,
+        Ok(table) => table
+            .get(LOG_FILE_KEY)
+            .and_then(toml::Value::as_str)
+            .map_or(LogFileEntry::Absent, |path| LogFileEntry::Path(path.into())),
         Err(_) => salvage_from_lines(content),
+    }
+}
+
+/// The offending log setting in parseable TOML, displayed as a dotted key.
+pub fn log_file_issue_field(content: &str) -> Option<String> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    invalid_log_file_key(&toml::from_str(content).ok()?)
+}
+
+fn invalid_log_file_key(table: &toml::Table) -> Option<String> {
+    if table.contains_key("log_file") {
+        return Some("log_file".into());
+    }
+    child_log_file_key(table).or_else(|| {
+        table
+            .get(LOG_FILE_KEY)
+            .filter(|value| !value.is_str())
+            .map(|_| LOG_FILE_KEY.into())
+    })
+}
+
+fn child_log_file_key(table: &toml::Table) -> Option<String> {
+    table.iter().find_map(|(key, value)| {
+        nested_log_file_key(value).map(|child| {
+            let key = if !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                key.to_owned()
+            } else {
+                toml::Value::String(key.to_owned()).to_string()
+            };
+            let separator = if child.starts_with('[') { "" } else { "." };
+            format!("{key}{separator}{child}")
+        })
+    })
+}
+
+fn nested_log_file_key(value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::Table(table) => [LOG_FILE_KEY, "log_file"]
+            .into_iter()
+            .find(|key| table.contains_key(*key))
+            .map(str::to_owned)
+            .or_else(|| child_log_file_key(table)),
+        toml::Value::Array(items) => items.iter().enumerate().find_map(|(index, value)| {
+            nested_log_file_key(value).map(|child| {
+                let separator = if child.starts_with('[') { "" } else { "." };
+                format!("[{index}]{separator}{child}")
+            })
+        }),
+        _ => None,
     }
 }
 
 /// Whether there is a `log-file` key anywhere inside `value`.
 fn has_log_file_key(value: &toml::Value) -> bool {
-    match value {
-        toml::Value::Table(table) => {
-            table.contains_key(LOG_FILE_KEY)
-                || table.contains_key("log_file")
-                || table.values().any(has_log_file_key)
-        }
-        toml::Value::Array(array) => array.iter().any(has_log_file_key),
-        _ => false,
-    }
+    nested_log_file_key(value).is_some()
 }
 
 /// [`salvage_log_file`] for contents which are not TOML as a whole.

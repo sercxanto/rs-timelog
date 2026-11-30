@@ -305,6 +305,10 @@ mod tests {
     fn settings_diagnostics_reach_startup_and_the_dialog_with_the_known_key() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("settings.toml");
+        let valid_root_and_nested = format!(
+            "{}[legacy]\nlog_file = 'other.txt'\n",
+            config_for(&dir.path().join("example.txt"))
+        );
         for (contents, field, code, blocked) in [
             (
                 "virtual-midnight = 03:00\n",
@@ -316,6 +320,36 @@ mod tests {
             (
                 "log_file = 'other.txt'\n",
                 "log_file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                valid_root_and_nested.as_str(),
+                "legacy.log_file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "[legacy]\nlog-file = 'other.txt'\n",
+                "legacy.log-file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "[\"legacy.tools\"]\nlog_file = 'other.txt'\n",
+                "\"legacy.tools\".log_file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "legacy = [{ profiles = [{ log_file = 'other.txt' }] }]\n",
+                "legacy[0].profiles[0].log_file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "[[legacy]]\nname = 'default'\n[[legacy]]\nlog_file = 'other.txt'\n",
+                "legacy[1].log_file",
                 "settingsLogFileUnclear",
                 true,
             ),
