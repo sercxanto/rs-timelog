@@ -173,13 +173,21 @@ pub(crate) fn add_entry_at(
         ));
     }
     let path = config.log_path();
-    crate::settings_store::ensure_distinct(&config.settings_path, &path).map_err(|e| {
-        CommandError::io(
-            e.to_string(),
+    crate::settings_store::ensure_distinct(&config.settings_path, &path).map_err(|error| {
+        let localized = if crate::settings_store::specific_issue(&error)
+            .is_some_and(|issue| issue.localized.code == Code::SettingsLogAlias)
+        {
             MessageView::new(Code::AppendSettingsConflict)
                 .with_path(path.display())
-                .with_detail(e),
-        )
+                .with_value(config.settings_path.display().to_string())
+                .with_field("log-file")
+        } else {
+            MessageView::new(Code::AppendVerifyLogPath)
+                .with_path(path.display())
+                .with_value(config.settings_path.display().to_string())
+                .with_detail(&error)
+        };
+        CommandError::io(error.to_string(), localized)
     })?;
     let vm = config.settings.virtual_midnight;
     // Whether the entry is in the file, however it ended.
@@ -298,7 +306,7 @@ fn append_error(
     let not_saved = |error: &io::Error, kind, code, rest| CommandError {
         kind,
         message: format!("Could not save the entry to {path}: {error}. {rest}"),
-        localized: MessageView::new(code).with_path(&path).with_detail(error),
+        localized: Box::new(MessageView::new(code).with_path(&path).with_detail(error)),
     };
     let nothing_written = |error: &io::Error| {
         not_saved(
@@ -319,10 +327,10 @@ fn append_error(
                 AppendError::ContainsLineBreak => CommandErrorKind::ContainsLineBreak,
             },
             message: error.to_string(),
-            localized: MessageView::new(match error {
+            localized: Box::new(MessageView::new(match error {
                 AppendError::EmptyText => Code::AppendEmptyText,
                 AppendError::ContainsLineBreak => Code::AppendLineBreak,
-            }),
+            })),
         },
         AppendFileError::Io(error)
         | AppendFileError::Write {
@@ -439,6 +447,23 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         fs::write(&path, LOG).unwrap();
         (directory, path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failure_to_compare_settings_with_log_does_not_claim_an_alias() {
+        let (directory, log) = log_file();
+        let settings_path = directory.path().join("settings.toml");
+        std::os::unix::fs::symlink(&settings_path, &settings_path).unwrap();
+        let mut config = config(log.clone());
+        config.settings_path = settings_path;
+        let app = AppState::new(config);
+        let error = add_entry_at(&app, "Review", || at(26, 12, 0), read_log).unwrap_err();
+        let sent = serde_json::to_value(error).unwrap();
+        assert_eq!(sent["localized"]["code"], "appendVerifyLogPath");
+        assert_eq!(sent["localized"]["path"], log.to_str().unwrap());
+        assert!(sent["localized"]["detail"].is_string());
+        assert_eq!(fs::read_to_string(log).unwrap(), LOG);
     }
 
     #[test]
@@ -947,7 +972,7 @@ mod tests {
         let maybe = CommandError {
             kind: CommandErrorKind::MaybeWritten,
             message: "m".to_string(),
-            localized: MessageView::new(Code::AppendMaybeWritten),
+            localized: Box::new(MessageView::new(Code::AppendMaybeWritten)),
         };
         assert_eq!(serde_json::to_value(maybe).unwrap()["kind"], "maybeWritten");
         let added = AddEntryResult {

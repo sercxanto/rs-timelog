@@ -141,7 +141,14 @@ pub fn startup_state(
 pub(crate) fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
     SettingsStatusView {
         language: config.language().into(),
-        error: config.settings_error.clone(),
+        error: config
+            .settings_error
+            .as_ref()
+            .map(|issue| issue.message.clone()),
+        error_message: config
+            .settings_error
+            .as_ref()
+            .map(|issue| issue.localized.clone()),
         adding_disabled: config.log_file_unknown,
         log_path: config.log_path_in(env).display().to_string(),
     }
@@ -181,9 +188,7 @@ pub fn complete(
     let document = settings_store::SettingsDocument::open(settings_path).map_err(|e| {
         CommandError::io(
             e.to_string(),
-            MessageView::new(Code::FirstStartOpenSettings)
-                .with_path(settings_path.display())
-                .with_detail(e),
+            settings_command_message(&e, Code::FirstStartOpenSettings, settings_path),
         )
     })?;
     if !document.is_missing() {
@@ -203,9 +208,7 @@ pub fn complete(
             settings_store::ensure_distinct(settings_path, &path).map_err(|e| {
                 CommandError::io(
                     format!("Could not create log file {}: {e}", path.display()),
-                    MessageView::new(Code::FirstStartCreateLog)
-                        .with_path(path.display())
-                        .with_detail(e),
+                    settings_command_message(&e, Code::FirstStartCreateLog, &path),
                 )
             })?;
             create_unless_there(&path)?;
@@ -221,14 +224,23 @@ pub fn complete(
                 "Could not save the settings to {}: {error}",
                 settings_path.display()
             ),
-            MessageView::new(Code::FirstStartSaveSettings)
-                .with_path(settings_path.display())
-                .with_detail(error),
+            settings_command_message(&error, Code::FirstStartSaveSettings, settings_path),
         )
     })?;
     config.settings = settings;
     config.first_start = None;
     Ok(())
+}
+
+fn settings_command_message(error: &io::Error, fallback: Code, path: &Path) -> MessageView {
+    settings_store::specific_issue(error).map_or_else(
+        || {
+            MessageView::new(fallback)
+                .with_path(path.display())
+                .with_detail(error)
+        },
+        |issue| issue.localized.clone(),
+    )
 }
 
 /// The text of `gtimelogrc`, if there is a file that can be read.
@@ -250,7 +262,9 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     {
         return Err(CommandError::io(
             format!("The path of the log file is not valid Unicode and cannot be saved: {chosen}"),
-            MessageView::new(Code::FirstStartPathNotUnicode).with_path(chosen),
+            MessageView::new(Code::FirstStartPathNotUnicode)
+                .with_field("log-file")
+                .with_path(chosen),
         ));
     }
     let path = PathBuf::from(chosen);
@@ -258,16 +272,14 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     if !path.is_absolute() {
         return Err(CommandError::io(
             format!("Not an absolute path: {chosen:?}"),
-            MessageView::new(Code::FirstStartNotAbsolute).with_path(chosen),
+            MessageView::new(Code::FirstStartNotAbsolute)
+                .with_field("log-file")
+                .with_path(chosen),
         ));
     }
-    timelog_core::settings::resolve_override(&path, env.home).map_err(|detail| {
-        CommandError::io(
-            detail,
-            MessageView::new(Code::FirstStartInvalidPath)
-                .with_path(chosen)
-                .with_detail(detail),
-        )
+    timelog_core::settings::resolve_override(&path, env.home).map_err(|error| {
+        let issue = settings_store::log_path_issue(error, &path, None);
+        CommandError::io(issue.message, issue.localized)
     })?;
     Ok(path)
 }
@@ -422,6 +434,7 @@ mod tests {
                 )
                 .into(),
                 error: error.map(String::from),
+                error_message: None,
                 adding_disabled,
                 log_path: self.default_log().display().to_string(),
             }
@@ -488,8 +501,31 @@ mod tests {
     }
 
     #[test]
+    fn first_start_identifies_a_path_with_control_characters() {
+        let system = System::new();
+        let mut config = system.config();
+        let bad = config.settings_path.with_file_name("bad\nlog.txt");
+        let error = system.complete(&mut config, &create_new(&bad)).unwrap_err();
+        assert_eq!(error.localized.code, Code::LogPathControl);
+        assert_eq!(error.localized.field.as_deref(), Some("log-file"));
+        assert!(
+            error
+                .localized
+                .value
+                .as_deref()
+                .unwrap()
+                .contains("bad\\nlog.txt")
+        );
+        assert_eq!(error.localized.detail, None);
+        assert!(!config.settings_path.exists());
+    }
+
+    #[test]
     fn invalid_settings_is_not_first_start() {
-        let invalid = SettingsLoad::Invalid("broken".to_string());
+        let invalid = SettingsLoad::Invalid(crate::dto::PreferenceFailure {
+            message: "broken".to_owned(),
+            localized: MessageView::new(Code::SettingsInvalidDocument),
+        });
         assert_eq!(startup_state_for(&invalid), StartupKind::Ready);
         assert_eq!(
             startup_state_for(&SettingsLoad::Missing),
@@ -758,7 +794,14 @@ mod tests {
                 panic!("not ready: {content:?}")
             };
             assert_eq!(settings.error.is_some(), error, "{content:?}");
-            assert_eq!(settings.error, config.settings_error, "{content:?}");
+            assert_eq!(
+                settings.error.as_deref(),
+                config
+                    .settings_error
+                    .as_ref()
+                    .map(|issue| issue.message.as_str()),
+                "{content:?}"
+            );
             assert_eq!(settings.adding_disabled, adding_disabled, "{content:?}");
             assert_eq!(
                 settings.log_path,
@@ -846,6 +889,7 @@ mod tests {
                 settings: SettingsStatusView {
                     language: config.language().into(),
                     error: None,
+                    error_message: None,
                     adding_disabled: false,
                     log_path: log.display().to_string(),
                 }
@@ -1100,6 +1144,7 @@ mod tests {
                 settings: SettingsStatusView {
                     language: crate::dto::LanguageView::De,
                     error: Some("broken".to_string()),
+                    error_message: None,
                     adding_disabled: true,
                     log_path: "/a/log".to_string(),
                 }
@@ -1110,6 +1155,7 @@ mod tests {
                 "settings": {
                     "language": "de",
                     "error": "broken",
+                    "errorMessage": null,
                     "addingDisabled": true,
                     "logPath": "/a/log",
                 },

@@ -129,6 +129,13 @@ impl fmt::Display for SettingsError {
 
 impl Error for SettingsError {}
 
+impl SettingsError {
+    /// Byte range of the issue, when supplied by the TOML parser.
+    pub fn span(&self) -> Option<std::ops::Range<usize>> {
+        self.0.span()
+    }
+}
+
 /// What a settings file says about the log file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogFileEntry {
@@ -326,14 +333,34 @@ fn log_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf
     Ok(Some(path.into()))
 }
 
+/// Why a configured log path cannot be resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogPathError {
+    NotUnicode,
+    ControlCharacters,
+    NotAbsolute,
+}
+
+impl fmt::Display for LogPathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotUnicode => "log-file is not valid Unicode",
+            Self::ControlCharacters => "log-file contains control characters",
+            Self::NotAbsolute => "log-file must be absolute or start with a resolvable ~/",
+        })
+    }
+}
+
+impl Error for LogPathError {}
+
 /// Resolve a configured override without depending on the working directory.
-pub fn resolve_override(path: &Path, home: &Path) -> Result<Option<PathBuf>, &'static str> {
-    let text = path.to_str().ok_or("log-file is not valid Unicode")?;
+pub fn resolve_override(path: &Path, home: &Path) -> Result<Option<PathBuf>, LogPathError> {
+    let text = path.to_str().ok_or(LogPathError::NotUnicode)?;
     if text.is_empty() {
         return Ok(None);
     }
     if text.chars().any(char::is_control) {
-        return Err("log-file contains control characters");
+        return Err(LogPathError::ControlCharacters);
     }
     let resolved = if text.starts_with("~/") {
         crate::expand_tilde(path, home)
@@ -341,7 +368,7 @@ pub fn resolve_override(path: &Path, home: &Path) -> Result<Option<PathBuf>, &'s
         path.to_owned()
     };
     if !resolved.is_absolute() {
-        return Err("log-file must be absolute or start with a resolvable ~/");
+        return Err(LogPathError::NotAbsolute);
     }
     Ok(Some(resolved))
 }

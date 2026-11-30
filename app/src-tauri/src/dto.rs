@@ -331,6 +331,7 @@ pub struct SettingsStatusView {
     /// The log file in use.
     pub log_path: String,
     pub language: LanguageView,
+    pub error_message: Option<MessageView>,
 }
 
 /// What the dialog of the first start shows.
@@ -393,11 +394,11 @@ pub enum MessageCode {
     AppendNotWritten,
     AppendSettingsConflict,
     AppendUtf16,
+    AppendVerifyLogPath,
     AppendWrittenNotSynced,
     AppendWrittenNotReread,
     FirstStartAlreadyCompleted,
     FirstStartCreateLog,
-    FirstStartInvalidPath,
     FirstStartNotAbsolute,
     FirstStartNotFile,
     FirstStartOpenSettings,
@@ -407,6 +408,9 @@ pub enum MessageCode {
     FirstStartUseLog,
     InvalidDate,
     LogMissing,
+    LogPathControl,
+    LogPathNotAbsolute,
+    LogPathNotUnicode,
     OpenLog,
     OpenLogPathNotUnicode,
     PreferenceConflict,
@@ -422,6 +426,11 @@ pub enum MessageCode {
     ReportPathIsLog,
     ReportSave,
     ReportUseFile,
+    SettingsInvalidDocument,
+    SettingsInvalidField,
+    SettingsLogAlias,
+    SettingsLogFileUnclear,
+    SettingsRead,
 }
 
 /// The values needed to render a full message, with OS errors as additional details.
@@ -433,6 +442,7 @@ pub struct MessageView {
     pub path: Option<String>,
     pub value: Option<String>,
     pub detail: Option<String>,
+    pub field: Option<String>,
 }
 
 impl MessageView {
@@ -442,6 +452,7 @@ impl MessageView {
             path: None,
             value: None,
             detail: None,
+            field: None,
         }
     }
 
@@ -452,6 +463,11 @@ impl MessageView {
 
     pub fn with_value(mut self, value: impl Into<String>) -> Self {
         self.value = Some(value.into());
+        self
+    }
+
+    pub fn with_field(mut self, field: impl Into<String>) -> Self {
+        self.field = Some(field.into());
         self
     }
 
@@ -469,7 +485,7 @@ pub struct CommandError {
     pub kind: CommandErrorKind,
     /// Says what happened, ready to be shown.
     pub message: String,
-    pub localized: MessageView,
+    pub localized: Box<MessageView>,
 }
 
 impl CommandError {
@@ -478,7 +494,7 @@ impl CommandError {
         Self {
             kind: CommandErrorKind::Io,
             message: message.into(),
-            localized,
+            localized: Box::new(localized),
         }
     }
 }
@@ -610,6 +626,7 @@ pub struct Preferences {
     pub default_log_path: String,
     pub status: SettingsStatusView,
     pub document_error: Option<String>,
+    pub document_error_message: Option<MessageView>,
     pub unknown_keys: Vec<String>,
     pub missing: bool,
 }
@@ -618,15 +635,23 @@ pub struct Preferences {
 #[serde(tag = "kind", content = "failure", rename_all = "camelCase")]
 #[ts(export)]
 pub enum PreferenceError {
-    Validation(PreferenceFailure),
-    Conflict(PreferenceFailure),
-    Io(PreferenceFailure),
+    Validation(Box<PreferenceFailure>),
+    Conflict(Box<PreferenceFailure>),
+    Io(Box<PreferenceFailure>),
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PreferenceFailure {
     pub message: String,
     pub localized: MessageView,
 }
+
+impl std::fmt::Display for PreferenceFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PreferenceFailure {}

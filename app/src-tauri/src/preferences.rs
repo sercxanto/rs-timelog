@@ -38,17 +38,22 @@ impl From<&Settings> for PreferenceValues {
 
 impl From<io::Error> for PreferenceError {
     fn from(error: io::Error) -> Self {
-        let message = error.to_string();
-        let failure = |code| PreferenceFailure {
-            localized: MessageView::new(code).with_detail(&message),
-            message: message.clone(),
+        let failure = |code| {
+            crate::settings_store::specific_issue(&error)
+                .cloned()
+                .unwrap_or_else(|| PreferenceFailure {
+                    localized: MessageView::new(code).with_detail(&error),
+                    message: error.to_string(),
+                })
         };
         match error.kind() {
-            io::ErrorKind::AlreadyExists => Self::Conflict(failure(Code::PreferenceConflict)),
-            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-                Self::Validation(failure(Code::PreferenceValidation))
+            io::ErrorKind::AlreadyExists => {
+                Self::Conflict(Box::new(failure(Code::PreferenceConflict)))
             }
-            _ => Self::Io(failure(Code::PreferenceIo)),
+            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
+                Self::Validation(Box::new(failure(Code::PreferenceValidation)))
+            }
+            _ => Self::Io(Box::new(failure(Code::PreferenceIo))),
         }
     }
 }
@@ -56,10 +61,11 @@ impl From<io::Error> for PreferenceError {
 impl PreferenceValues {
     fn into_settings(self) -> Result<Settings, PreferenceError> {
         let invalid_midnight = || {
-            PreferenceError::Validation(PreferenceFailure {
+            PreferenceError::Validation(Box::new(PreferenceFailure {
                 message: "virtual-midnight must be HH:MM".into(),
-                localized: MessageView::new(Code::PreferenceInvalidMidnight),
-            })
+                localized: MessageView::new(Code::PreferenceInvalidMidnight)
+                    .with_field("virtual-midnight"),
+            }))
         };
         let midnight = NaiveTime::parse_from_str(&self.virtual_midnight, "%H:%M")
             .map_err(|_| invalid_midnight())?;
@@ -100,6 +106,16 @@ fn inspect(
         session.document = Some(doc);
         Ok(())
     });
+    let failure = result.err().map(|error| {
+        crate::settings_store::specific_issue(&error)
+            .cloned()
+            .unwrap_or_else(|| PreferenceFailure {
+                message: error.to_string(),
+                localized: MessageView::new(Code::SettingsRead)
+                    .with_path(config.settings_path.display())
+                    .with_detail(error),
+            })
+    });
     with_system_env(|env| Preferences {
         revision: session.revision,
         unsupported_language: values
@@ -115,7 +131,8 @@ fn inspect(
         status: crate::first_start::settings_status(config, env),
         unknown_keys,
         missing,
-        document_error: result.err().map(|e| e.to_string()),
+        document_error: failure.as_ref().map(|issue| issue.message.clone()),
+        document_error_message: failure.map(|issue| issue.localized),
     })
 }
 
@@ -149,11 +166,11 @@ fn save_config(
         .as_ref()
         .filter(|_| session.revision == revision)
     else {
-        return Err(PreferenceError::Conflict(PreferenceFailure {
+        return Err(PreferenceError::Conflict(Box::new(PreferenceFailure {
             message: format!("Reload {} before saving", config.settings_path.display()),
             localized: MessageView::new(Code::PreferenceConflict)
                 .with_path(config.settings_path.display()),
-        }));
+        })));
     };
     let settings = changes.into_settings()?;
     document.check_current()?;
@@ -186,11 +203,9 @@ fn reload_config(state: &AppState) -> Preferences {
             .unwrap_or_else(PoisonError::into_inner),
         &config,
         document.ok_or_else(|| {
-            io::Error::other(
-                config
-                    .settings_error
-                    .as_deref()
-                    .unwrap_or("Unreadable settings"),
+            config.settings_error.as_ref().map_or_else(
+                || io::Error::other("Unreadable settings"),
+                |issue| io::Error::other(issue.clone()),
             )
         }),
     )
@@ -254,6 +269,90 @@ mod tests {
         }
         .to_toml()
         .unwrap()
+    }
+
+    #[test]
+    fn editing_an_invalid_log_path_identifies_the_cause_and_field() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let original = config_for(&dir.path().join("sample.txt"));
+        fs::write(&path, &original).unwrap();
+        let app = AppState::new(Config::load(path.clone()));
+        for (invalid, code) in [
+            ("relative.txt".to_owned(), "logPathNotAbsolute"),
+            (
+                format!("{}\n", dir.path().join("bad.txt").display()),
+                "logPathControl",
+            ),
+            (path.display().to_string(), "settingsLogAlias"),
+        ] {
+            let opened = open(&app);
+            let mut draft = opened.values;
+            draft.log_file = Some(invalid);
+            let error = save_config(&app, opened.revision, draft).unwrap_err();
+            let json = serde_json::to_value(error).unwrap();
+            assert_eq!(json["kind"], "validation");
+            let message = &json["failure"]["localized"];
+            assert_eq!(message["code"], code);
+            assert_eq!(message["field"], "log-file");
+            assert_eq!(message["path"], path.to_str().unwrap());
+            assert!(message["detail"].is_null());
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn settings_diagnostics_reach_startup_and_the_dialog_with_the_known_key() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        for (contents, field, code, blocked) in [
+            (
+                "virtual-midnight = 03:00\n",
+                "virtual-midnight",
+                "settingsInvalidField",
+                false,
+            ),
+            ("hours = 'bad'\n", "hours", "settingsInvalidField", false),
+            (
+                "log_file = 'other.txt'\n",
+                "log_file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "log-file = []\n",
+                "log-file",
+                "settingsLogFileUnclear",
+                true,
+            ),
+            (
+                "log-file = 'relative.txt'\n",
+                "log-file",
+                "logPathNotAbsolute",
+                true,
+            ),
+            (
+                "log-file = \"bad\\u0000path\"\n",
+                "log-file",
+                "logPathControl",
+                true,
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            let app = AppState::new(Config::load(path.clone()));
+            let opened = serde_json::to_value(open(&app)).unwrap();
+            let startup = with_system_env(|env| {
+                crate::first_start::startup_state(&mut app.lock(), env, || None)
+            });
+            let startup = serde_json::to_value(startup).unwrap();
+            let detail = &startup["settings"]["errorMessage"];
+            assert_eq!(detail["code"], code, "{contents}");
+            assert_eq!(detail["path"], path.to_str().unwrap());
+            assert_eq!(detail["field"], field);
+            assert_eq!(detail, &opened["documentErrorMessage"]);
+            assert_eq!(opened["status"]["addingDisabled"], blocked);
+            assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        }
     }
 
     #[test]

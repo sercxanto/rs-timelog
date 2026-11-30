@@ -23,7 +23,7 @@ pub struct Config {
     /// The settings file, whether it exists or not.
     pub settings_path: PathBuf,
     /// Why the settings file cannot be used, if it cannot.
-    pub settings_error: Option<String>,
+    pub settings_error: Option<crate::dto::PreferenceFailure>,
     /// Set if the settings file cannot be used and may name a log file which
     /// cannot be told from it. The default one is shown then, but nothing must
     /// be appended.
@@ -503,7 +503,7 @@ mod tests {
         assert!(
             config
                 .settings_error
-                .is_some_and(|error| error.contains("hours"))
+                .is_some_and(|error| error.message.contains("hours"))
         );
     }
 

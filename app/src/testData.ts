@@ -54,6 +54,7 @@ export function settingsStatus(changes: Partial<SettingsStatusView> = {}): Setti
     language: 'en',
     error: null,
     addingDisabled: false,
+    errorMessage: null,
     logPath: '/logs/timelog.txt',
     ...changes,
   }

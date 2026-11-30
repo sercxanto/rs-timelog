@@ -145,8 +145,10 @@ export const de = {
       `Der Eintrag konnte nicht in ${path} gespeichert werden. Er könnte ganz oder teilweise in der Datei stehen. Prüfe das Dateiende, bevor du es erneut versuchst.`,
     appendNotWritten: ({ path }) =>
       `Der Eintrag konnte nicht in ${path} gespeichert werden. Es wurde nichts geschrieben. Du kannst es erneut versuchen.`,
-    appendSettingsConflict: ({ path }) =>
-      `Der Eintrag wurde wegen eines Konflikts mit der Einstellungsdatei nicht in ${path} gespeichert.`,
+    appendSettingsConflict: ({ path, value }) =>
+      `Der Eintrag wurde nicht gespeichert. Die Logdatei ${path} und die Einstellungsdatei ${value} verweisen auf dieselbe Datei.`,
+    appendVerifyLogPath: ({ path, value }) =>
+      `Der Eintrag wurde nicht gespeichert, weil rs-timelog nicht prüfen konnte, ob die Logdatei ${path} und die Einstellungsdatei ${value} verschieden sind.`,
     appendUtf16: ({ path }) =>
       `Der Eintrag wurde nicht in ${path} gespeichert, weil die Logdatei UTF-16 verwendet.`,
     appendWrittenNotSynced: ({ path }) =>
@@ -155,7 +157,6 @@ export const de = {
       `Der Eintrag wurde hinzugefügt, aber ${path} konnte nicht erneut gelesen werden.`,
     firstStartAlreadyCompleted: () => 'Die Ersteinrichtung ist bereits abgeschlossen.',
     firstStartCreateLog: ({ path }) => `Die Logdatei ${path} konnte nicht angelegt werden.`,
-    firstStartInvalidPath: ({ path }) => `Der Pfad ${path} ist ungültig.`,
     firstStartNotAbsolute: ({ path }) => `Wähle einen absoluten Pfad. „${path}“ ist relativ.`,
     firstStartNotFile: ({ path }) => `${path} ist keine Datei.`,
     firstStartOpenSettings: ({ path }) =>
@@ -169,6 +170,11 @@ export const de = {
     firstStartUseLog: ({ path }) => `Die Logdatei ${path} konnte nicht verwendet werden.`,
     invalidDate: ({ value }) => `„${value}“ ist kein gültiges Datum (JJJJ-MM-TT).`,
     logMissing: ({ path }) => `Die Logdatei ${path} fehlt.`,
+    logPathControl: ({ value }) => `Der Pfad der Logdatei „${value}“ enthält Steuerzeichen.`,
+    logPathNotAbsolute: ({ value }) =>
+      `Der Pfad der Logdatei „${value}“ muss absolut sein oder mit ~/ beginnen und sich relativ zum Benutzerordner auflösen lassen.`,
+    logPathNotUnicode: ({ value }) =>
+      `Der Pfad der Logdatei „${value}“ enthält ungültige Unicode-Zeichen.`,
     openLog: ({ path }) => `${path} konnte nicht im Editor geöffnet werden.`,
     openLogPathNotUnicode: ({ path }) =>
       `${path} konnte nicht geöffnet werden, weil der Pfad ungültige Unicode-Zeichen enthält.`,
@@ -186,5 +192,15 @@ export const de = {
       'Der Bericht kann nicht als Logdatei gespeichert werden. Wähle einen anderen Dateinamen.',
     reportSave: ({ path }) => `${path} konnte nicht gespeichert werden.`,
     reportUseFile: () => 'Die gewählte Datei konnte nicht verwendet werden.',
+    settingsInvalidDocument: ({ path }) => `Die Einstellungsdatei ${path} ist ungültig.`,
+    settingsInvalidField: ({ path, field }) =>
+      `Die Einstellung „${field}“ in ${path} ist ungültig.`,
+    settingsLogAlias: ({ path, value }) =>
+      `Die Einstellungsdatei ${path} und die Logdatei ${value} verweisen auf dieselbe Datei. Wähle eine separate Logdatei.`,
+    settingsLogFileUnclear: ({ path, field }) =>
+      field === null
+        ? `Die Logdatei lässt sich aus ${path} nicht ermitteln. Verwende den Schlüssel log-file auf der obersten Ebene.`
+        : `Der Schlüssel „${field}“ in ${path} gibt die Logdatei nicht eindeutig an. Verwende den Schlüssel log-file auf der obersten Ebene.`,
+    settingsRead: ({ path }) => `Die Einstellungsdatei ${path} konnte nicht gelesen werden.`,
   } satisfies Record<MessageCode, (message: MessageView) => string>,
 } satisfies typeof en

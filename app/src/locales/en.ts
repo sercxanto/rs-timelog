@@ -139,8 +139,10 @@ export const en = {
       `Could not save the entry to ${path}. Some or all of it may have been written. Check the end of the file before trying again.`,
     appendNotWritten: ({ path }) =>
       `Could not save the entry to ${path}. Nothing was written. You can try again.`,
-    appendSettingsConflict: ({ path }) =>
-      `The entry was not added to ${path} because it conflicts with the settings file.`,
+    appendSettingsConflict: ({ path, value }) =>
+      `The entry was not added. The log ${path} and the settings file ${value} refer to the same file.`,
+    appendVerifyLogPath: ({ path, value }) =>
+      `The entry was not added because rs-timelog could not verify that the log ${path} and the settings file ${value} are different files.`,
     appendUtf16: ({ path }) =>
       `Nothing was added to ${path} because the log file is encoded as UTF-16.`,
     appendWrittenNotSynced: ({ path }) =>
@@ -149,7 +151,6 @@ export const en = {
       `The entry was added, but ${path} could not be read again.`,
     firstStartAlreadyCompleted: () => 'The first start has already been completed.',
     firstStartCreateLog: ({ path }) => `Could not create the log file ${path}.`,
-    firstStartInvalidPath: ({ path }) => `The log file path ${path} is invalid.`,
     firstStartNotAbsolute: ({ path }) => `Choose an absolute path. “${path}” is relative.`,
     firstStartNotFile: ({ path }) => `${path} is not a file.`,
     firstStartOpenSettings: ({ path }) => `Could not open the settings file ${path}.`,
@@ -161,6 +162,10 @@ export const en = {
     firstStartUseLog: ({ path }) => `Could not use the log file ${path}.`,
     invalidDate: ({ value }) => `“${value}” is not a valid date (YYYY-MM-DD).`,
     logMissing: ({ path }) => `Log file does not exist: ${path}.`,
+    logPathControl: ({ value }) => `The log file path “${value}” contains control characters.`,
+    logPathNotAbsolute: ({ value }) =>
+      `The log file path “${value}” must be absolute or start with ~/ and resolve against the user’s home directory.`,
+    logPathNotUnicode: ({ value }) => `The log file path “${value}” contains invalid Unicode.`,
     openLog: ({ path }) => `Could not open ${path} in the editor.`,
     openLogPathNotUnicode: ({ path }) =>
       `Could not open ${path} because the path contains invalid Unicode.`,
@@ -178,5 +183,14 @@ export const en = {
       'The report cannot be saved as the log file. Choose a different file name.',
     reportSave: ({ path }) => `Could not save ${path}.`,
     reportUseFile: () => 'Could not use the chosen file.',
+    settingsInvalidDocument: ({ path }) => `The settings file ${path} is invalid.`,
+    settingsInvalidField: ({ path, field }) => `The setting “${field}” in ${path} is invalid.`,
+    settingsLogAlias: ({ path, value }) =>
+      `The settings file ${path} and the log ${value} refer to the same file. Choose a separate log file.`,
+    settingsLogFileUnclear: ({ path, field }) =>
+      field === null
+        ? `The log file could not be determined from ${path}. Set it under the top-level key log-file.`
+        : `The key “${field}” in ${path} leaves the log file unclear. Set the log file under the top-level key log-file.`,
+    settingsRead: ({ path }) => `The settings file ${path} could not be read.`,
   } satisfies Record<MessageCode, (message: MessageView) => string>,
 }

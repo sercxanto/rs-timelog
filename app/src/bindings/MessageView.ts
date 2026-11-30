@@ -4,4 +4,4 @@ import type { MessageCode } from "./MessageCode";
 /**
  * The values needed to render a full message, with OS errors as additional details.
  */
-export type MessageView = { code: MessageCode, path: string | null, value: string | null, detail: string | null, };
+export type MessageView = { code: MessageCode, path: string | null, value: string | null, detail: string | null, field: string | null, };
