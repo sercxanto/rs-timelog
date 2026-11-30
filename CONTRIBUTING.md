@@ -304,7 +304,7 @@ Pushes and pull requests that change nothing but documentation (Markdown files, 
 `LICENSE`) start no run; tags always do. A branch pushed without a pull request is not tested: open
 a draft pull request for that.
 
-A release is made by a tag:
+Releases stay in the `0.x` series for now. A release is made by a tag:
 
 1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, the only place where it is
    written. Then update `Cargo.lock`:
@@ -314,7 +314,7 @@ A release is made by a tag:
    ```
 
 2. Commit both files and get the commit into `main`.
-3. Tag that commit `v<version>`, for example `v1.2.3` for version `1.2.3`, and push the tag.
+3. Tag that commit `v<version>`, for example `v0.2.0` for version `0.2.0`, and push the tag.
 
 The workflow then builds the packages and creates a GitHub release with generated notes and the
 files listed in the [README](README.md#installation), without the command line tool. It fails if

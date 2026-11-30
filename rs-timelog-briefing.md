@@ -127,7 +127,8 @@ Zweiter, gleichrangiger Zweck: ein **Experiment**. Der Auftraggeber will erleben
   1. Fundament: Format, Anhängen, Tagesansicht, Editor, Dateiüberwachung, CI und alle Pakete
   2. Eingabe komplett: Auto-Vervollständigung, Zeitkorrektur, letzten Eintrag bearbeiten, Fußzeile
   3. Ansichten und Berichte
-  4. Taskleiste, Autostart, Einstellungen, Übersetzungen, v1.0
+  4. Taskleiste, Autostart, Einstellungen, Übersetzungen und Abschlussabnahme
+- **Veröffentlichungen:** Die Versionsreihe bleibt vorerst bei `0.x`.
 
 ## Erfolgskriterien
 
