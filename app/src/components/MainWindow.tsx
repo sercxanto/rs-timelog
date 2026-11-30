@@ -34,6 +34,30 @@ function keepFocus(event: MouseEvent) {
  * `settings` is what the app found out about its settings at the start.
  */
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
+  const [applied, setApplied] = useState({ settings, generation: 0 })
+  const [text, setText] = useState('')
+  useEffect(() => {
+    function apply(event: Event) {
+      const status = (event as CustomEvent<SettingsStatusView>).detail
+      setApplied((previous) => ({ settings: status, generation: previous.generation + 1 }))
+    }
+    window.addEventListener('preferences-applied', apply)
+    return () => window.removeEventListener('preferences-applied', apply)
+  }, [])
+  return (
+    <LogWindow key={applied.generation} settings={applied.settings} text={text} setText={setText} />
+  )
+}
+
+function LogWindow({
+  settings,
+  text,
+  setText,
+}: {
+  settings: SettingsStatusView
+  text: string
+  setText: (value: string) => void
+}) {
   const { view, displayedPeriod, selection, error, addProblem, select, reload, add } = useLogView()
   const { period, detail, query } = selection
   const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
@@ -46,9 +70,6 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   // listening could not be started.
   const [listenError, setListenError] = useState<string | null>(null)
   const input = useRef<EntryInputHandle>(null)
-  // What is typed in the entry field, which the running time in the footer
-  // depends on.
-  const [text, setText] = useState('')
   // Asked for again whenever the view is a new one, as the log may have changed.
   const isDay = displayedPeriod === 'day'
   const footer = useFooter(
@@ -275,7 +296,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList view={view} period={displayedPeriod} />
       <div className="entry-line">
-        <EntryInput ref={input} onSubmit={add} onTextChange={setText} />
+        <EntryInput ref={input} onSubmit={add} initialText={text} onTextChange={setText} />
         {dayFooter?.sinceLastMinutes != null && (
           <span className="since-last" role="timer" aria-label="Time since the last entry">
             {formatMinutes(dayFooter.sinceLastMinutes)}

@@ -477,3 +477,44 @@ pub enum AtOfficeView {
     /// Present for `present_minutes`, `minutes` beyond the goal.
     Overtime { present_minutes: i64, minutes: i64 },
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreferenceValues {
+    pub hours: f64,
+    pub office_hours: f64,
+    pub virtual_midnight: String,
+    pub detail_level: DetailLevelView,
+    pub log_order: String,
+    pub report_style: ReportStyleView,
+    pub name: String,
+    pub completion: bool,
+    pub log_file: Option<String>,
+    pub language: Option<String>,
+    pub autostart: bool,
+    pub close_to_tray: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Preferences {
+    pub revision: u32,
+    pub values: PreferenceValues,
+    pub settings_path: String,
+    pub default_log_path: String,
+    pub status: SettingsStatusView,
+    pub document_error: Option<String>,
+    pub unknown_keys: Vec<String>,
+    pub missing: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+#[ts(export)]
+pub enum PreferenceError {
+    Validation(String),
+    Conflict(String),
+    Io(String),
+}

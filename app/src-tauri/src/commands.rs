@@ -104,7 +104,7 @@ pub fn open_in_editor(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
 }
 
 /// Hands the log file at `path` to `open`, if there is one.
-fn open_log_file(
+pub(crate) fn open_log_file(
     path: &Path,
     open: impl FnOnce(String) -> Result<(), String>,
 ) -> Result<(), CommandError> {
@@ -152,7 +152,7 @@ pub(crate) fn add_entry_at(
     if config.log_file_unknown {
         return Err(CommandError::io(format!(
             "The entry was not added, because the settings file {} does not tell which log \
-             file to use. Fix that file and restart rs-timelog.",
+             file to use. Fix that file and reload settings.",
             config.settings_path.display()
         )));
     }

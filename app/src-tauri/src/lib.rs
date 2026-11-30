@@ -6,6 +6,7 @@ pub mod first_start;
 pub mod gtimelog_env;
 pub mod input;
 pub mod log_cache;
+pub mod preferences;
 pub mod report;
 pub mod settings_store;
 pub mod state;
@@ -43,6 +44,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            preferences::get_preferences,
+            preferences::save_preferences,
+            preferences::reload_preferences,
             commands::get_startup_state,
             commands::complete_first_start,
             commands::get_log_view,

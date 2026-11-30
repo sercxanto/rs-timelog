@@ -48,15 +48,17 @@ export interface EntryInputHandle {
  * gives the parent a way to put the cursor into the field.
  */
 export function EntryInput({
+  initialText = '',
   onSubmit,
   onTextChange,
   ref,
 }: {
+  initialText?: string
   onSubmit: (text: string) => Promise<void>
   onTextChange?: (text: string) => void
   ref?: Ref<EntryInputHandle>
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText)
   // Why the last submit failed, and the text it did not add if the field holds
   // other text by now. `maybeWritten` says that it may be in the file after all.
   const [failure, setFailure] = useState<{
@@ -72,7 +74,7 @@ export function EntryInput({
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
   // The text in the field, which is ahead of `text` until React has rendered.
-  const current = useRef('')
+  const current = useRef(initialText)
   // A second submit while one is under way could add an entry twice over.
   const pending = useRef(false)
   // Number of the latest request for suggestions whose response may be shown.
@@ -80,7 +82,7 @@ export function EntryInput({
   // Where paging through the history has got to, 0 for the text as typed, and
   // that text.
   const position = useRef(0)
-  const undo = useRef('')
+  const undo = useRef(initialText)
   // Changed by the user's every change, which outdates the steps under way.
   const edits = useRef(0)
   // The steps through the history, one after the other.

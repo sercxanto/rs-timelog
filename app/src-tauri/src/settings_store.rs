@@ -31,21 +31,37 @@ pub fn load(path: &Path) -> SettingsLoad {
 /// Like [`load`], and says what the file tells about the log file, which is of
 /// use even if the file cannot be used otherwise.
 pub fn load_with_log_file(path: &Path) -> (SettingsLoad, LogFileEntry) {
+    let (load, entry, _) = read_document(path);
+    (load, entry)
+}
+
+/// Read the active configuration and its editable revision from the same bytes.
+pub(crate) fn read_document(path: &Path) -> (SettingsLoad, LogFileEntry, Option<SettingsDocument>) {
     let invalid = |why: &dyn Display| SettingsLoad::Invalid(format!("{}: {why}", path.display()));
-    match Snapshot::read(path) {
-        Ok(None) => (SettingsLoad::Missing, LogFileEntry::Absent),
-        Err(e) => (invalid(&e), LogFileEntry::Unreadable),
-        Ok(Some(snapshot)) => {
-            let entry = match checked_log_entry(&snapshot.content) {
-                Ok(entry) => entry,
-                Err(e) => return (invalid(&e), LogFileEntry::Unreadable),
-            };
-            match Settings::from_toml(&snapshot.content) {
-                Ok(settings) => (SettingsLoad::Loaded(settings), entry),
-                Err(e) => (invalid(&e), entry),
-            }
+    let original = match Snapshot::read(path) {
+        Ok(original) => original,
+        Err(error) => return (invalid(&error), LogFileEntry::Unreadable, None),
+    };
+    let (load, entry) = if let Some(snapshot) = &original {
+        let entry = match checked_log_entry(&snapshot.content) {
+            Ok(entry) => entry,
+            Err(e) => return (invalid(&e), LogFileEntry::Unreadable, None),
+        };
+        match Settings::from_toml(&snapshot.content) {
+            Ok(settings) => (SettingsLoad::Loaded(settings), entry),
+            Err(e) => return (invalid(&e), entry, None),
         }
-    }
+    } else {
+        (SettingsLoad::Missing, LogFileEntry::Absent)
+    };
+    (
+        load,
+        entry,
+        Some(SettingsDocument {
+            path: path.to_owned(),
+            original,
+        }),
+    )
 }
 
 fn checked_log_entry(content: &str) -> io::Result<LogFileEntry> {
@@ -210,18 +226,33 @@ impl SettingsDocument {
     /// Save only changed fields, provided the opened file is still current.
     /// Both resolved log paths (before and after editing) are protected.
     pub fn save(self, settings: &Settings, env: &timelog_core::Env) -> io::Result<()> {
-        let old = self.settings()?;
+        Self::save_open(&mut Some(self), settings, env)
+    }
+
+    /// Retain the opening snapshot on pre-commit failures for a corrected draft.
+    pub(crate) fn save_open(
+        document: &mut Option<Self>,
+        settings: &Settings,
+        env: &timelog_core::Env,
+    ) -> io::Result<()> {
+        let opened = document.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "reload settings before saving",
+            )
+        })?;
+        let old = opened.settings()?;
         let old_log = crate::state::resolve_log_path(&old, env);
         let new_log = crate::state::resolve_log_path(settings, env);
         if let Some(path) = &settings.log_file {
             timelog_core::settings::resolve_override(path, env.home).map_err(invalid)?;
         }
-        ensure_distinct(&self.path, &old_log)?;
-        ensure_distinct(&self.path, &new_log)?;
+        ensure_distinct(&opened.path, &old_log)?;
+        ensure_distinct(&opened.path, &new_log)?;
         let serialized = settings.to_toml().map_err(invalid)?;
-        let text = if let Some(file) = &self.original {
+        let text = if let Some(file) = &opened.original {
             if old == *settings {
-                self.check_current()?;
+                opened.check_current()?;
                 return Ok(());
             }
             let before = parse_doc(&old.to_toml().map_err(invalid)?)?;
@@ -231,10 +262,10 @@ impl SettingsDocument {
             serialized
         };
         Settings::from_toml(&text).map_err(invalid)?;
-        let target = self
+        let target = opened
             .original
             .as_ref()
-            .map_or_else(|| self.path.clone(), |f| f.target.clone());
+            .map_or_else(|| opened.path.clone(), |f| f.target.clone());
         let parent = target
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -243,14 +274,14 @@ impl SettingsDocument {
         let mut temp = NamedTempFile::new_in(parent)?;
         temp.write_all(text.as_bytes())?;
         temp.as_file().sync_all()?;
-        ensure_distinct(&self.path, &old_log)?;
-        ensure_distinct(&self.path, &new_log)?;
-        self.check_current()?;
+        ensure_distinct(&opened.path, &old_log)?;
+        ensure_distinct(&opened.path, &new_log)?;
+        opened.check_current()?;
         // MoveFileExW cannot replace the existing destination while our own
         // snapshot still holds it open. Keep both identities alive through
         // the final comparison, then release the snapshot before renaming.
-        let existing = self.original.is_some();
-        drop(self);
+        let existing = opened.original.is_some();
+        drop(document.take());
         if existing {
             temp.persist(target)?;
         } else {
@@ -261,10 +292,13 @@ impl SettingsDocument {
 
     fn check_current(&self) -> io::Result<()> {
         if !Snapshot::read(&self.path).is_ok_and(|current| current == self.original) {
-            return Err(io::Error::other(format!(
-                "{} changed; reload settings before saving",
-                self.path.display()
-            )));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} changed; reload settings before saving",
+                    self.path.display()
+                ),
+            ));
         }
         Ok(())
     }

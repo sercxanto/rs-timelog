@@ -39,6 +39,14 @@ impl Config {
     /// file which an unusable one still names.
     pub fn load(settings_path: PathBuf) -> Self {
         let (load, log_file) = settings_store::load_with_log_file(&settings_path);
+        Self::from_load(settings_path, load, log_file)
+    }
+
+    pub(crate) fn from_load(
+        settings_path: PathBuf,
+        load: SettingsLoad,
+        log_file: LogFileEntry,
+    ) -> Self {
         let first_start =
             (startup_state_for(&load) == StartupKind::FirstStart).then(GtimelogValues::default);
         let mut log_file_unknown = false;
@@ -105,6 +113,7 @@ pub(crate) fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
 /// `cache`.
 pub struct AppState {
     config: Mutex<Config>,
+    pub(crate) preferences: Mutex<crate::preferences::Session>,
     /// Watches the log file in use, if it can be watched.
     watcher: Mutex<Option<LogWatcher>>,
     /// The log file as last read, for display only: nothing is ever appended
@@ -116,6 +125,7 @@ impl AppState {
     pub fn new(config: Config) -> Self {
         Self {
             config: Mutex::new(config),
+            preferences: Mutex::default(),
             watcher: Mutex::new(None),
             cache: Mutex::new(None),
         }
@@ -151,6 +161,10 @@ impl AppState {
         }
         let kept = cache.insert(LogCache::new(path.to_path_buf(), read_log(path)?));
         Ok(f(kept))
+    }
+
+    pub(crate) fn clear_cache(&self) {
+        *self.lock_cache() = None;
     }
 
     fn lock_cache(&self) -> MutexGuard<'_, Option<LogCache>> {

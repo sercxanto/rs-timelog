@@ -25,7 +25,7 @@ pub fn get_report(
     report_at(&state, request, now())
 }
 
-fn report_at(
+pub(crate) fn report_at(
     state: &AppState,
     request: ReportRequest,
     now: NaiveDateTime,
@@ -101,7 +101,7 @@ pub async fn save_report(
 }
 
 /// Writes the complete preview beside its destination and publishes it under a free name.
-fn export_report(
+pub(crate) fn export_report(
     state: &AppState,
     path: Option<PathBuf>,
     text: &str,

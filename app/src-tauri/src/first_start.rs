@@ -136,7 +136,7 @@ pub fn startup_state(
 }
 
 /// What the main window says about the settings of `config`.
-fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
+pub(crate) fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
     SettingsStatusView {
         error: config.settings_error.clone(),
         adding_disabled: config.log_file_unknown,

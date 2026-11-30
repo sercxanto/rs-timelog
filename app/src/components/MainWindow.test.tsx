@@ -751,4 +751,23 @@ describe('MainWindow', () => {
       expect(list.scrollTop).toBe(500)
     })
   })
+
+  it('keeps the entry draft and discards delayed suggestions when preferences switch logs', async () => {
+    const { user } = await setup()
+    const late = deferred<{ text: string; label: string }[]>()
+    vi.mocked(getSuggestions).mockReturnValue(late.promise)
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    await user.type(field, 'draft')
+    const next = logView({ periodLabel: 'Log B' })
+    vi.mocked(getLogView).mockResolvedValue(next)
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    expect(await screen.findByRole('heading', { name: 'Log B' })).toBeTruthy()
+    await act(() => late.resolve([{ text: 'draft A', label: 'draft A' }]))
+    expect(screen.queryByText('draft A')).toBeNull()
+    expect((screen.getByRole('combobox', { name: 'New entry' }) as HTMLInputElement).value).toBe(
+      'draft',
+    )
+  })
 })
