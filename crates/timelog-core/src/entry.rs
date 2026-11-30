@@ -79,6 +79,19 @@ pub fn classify(title: &str) -> EntryKind {
     }
 }
 
+/// Splits a title into its optional category and its activity text.
+/// A title ending in `:` without a `: ` separator names a category on its own.
+pub fn split_category(title: &str) -> (Option<&str>, &str) {
+    if let Some((category, activity)) = title.split_once(": ") {
+        (Some(category.trim()), activity.trim())
+    } else if title.ends_with(':') {
+        let (category, _) = title.split_once(':').expect("a trailing colon is present");
+        (Some(category.trim()), "")
+    } else {
+        (None, title)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +164,19 @@ mod tests {
         assert_eq!(classify("Urlaub ***"), EntryKind::Ignored);
         assert_eq!(classify("a***b"), EntryKind::Ignored);
         assert_eq!(classify("Projekt"), EntryKind::Work);
+    }
+
+    #[test]
+    fn splits_one_level_of_category_using_the_first_applicable_separator() {
+        for (title, expected) in [
+            ("Project: Review: Notes", (Some("Project"), "Review: Notes")),
+            ("Project:   Review", (Some("Project"), "Review")),
+            ("Project:", (Some("Project"), "")),
+            ("Project:Nested:", (Some("Project"), "")),
+            ("Project:Nested: Review", (Some("Project:Nested"), "Review")),
+            ("Project:Nested", (None, "Project:Nested")),
+        ] {
+            assert_eq!(split_category(title), expected, "{title}");
+        }
     }
 }

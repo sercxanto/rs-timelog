@@ -4,10 +4,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AddEntryResult } from './bindings/AddEntryResult'
-import type { DayView } from './bindings/DayView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
+import type { LogView } from './bindings/LogView'
+import type { LogViewRequest } from './bindings/LogViewRequest'
+import type { ReportRequest } from './bindings/ReportRequest'
+import type { ReportView } from './bindings/ReportView'
 import type { StartupState } from './bindings/StartupState'
 import type { SuggestionView } from './bindings/SuggestionView'
 
@@ -21,9 +24,9 @@ export function completeFirstStart(choice: FirstStartChoice): Promise<void> {
   return invoke('complete_first_start', { choice })
 }
 
-/** The view of the day `date` (`YYYY-MM-DD`), without one that of today. */
-export function getDayView(date?: string): Promise<DayView> {
-  return invoke('get_day_view', { date })
+/** Projects the log for the requested period, detail and search. */
+export function getLogView(request: LogViewRequest): Promise<LogView> {
+  return invoke('get_log_view', { request })
 }
 
 /**
@@ -58,6 +61,21 @@ export function browseHistory(
  */
 export function getFooter(date: string, text: string): Promise<FooterView> {
   return invoke('get_footer', { date, text })
+}
+
+/** Builds a report preview from the current contents of the log file. */
+export function getReport(request: ReportRequest): Promise<ReportView> {
+  return invoke('get_report', { request })
+}
+
+/** Copies the preview to the system clipboard. */
+export function copyReport(text: string): Promise<void> {
+  return invoke('copy_report', { text })
+}
+
+/** Offers to save the preview, returning false when the dialog was cancelled. */
+export function saveReport(report: ReportView): Promise<boolean> {
+  return invoke('save_report', { report })
 }
 
 /** Opens the log file in the program the system uses for it. */

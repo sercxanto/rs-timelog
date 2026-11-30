@@ -20,8 +20,10 @@ dirs = "7"
 log = "0.4"
 # 0.8 leaves out the events for reading a file, which 0.7 passes on.
 notify-debouncer-mini = "0.8"
+same-file = "1"
 serde.workspace = true
 tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
@@ -29,6 +31,7 @@ tempfile = "3"
 timelog-core = { path = "../../crates/timelog-core" }
 timelog-file = { path = "../../crates/timelog-file" }
 ts-rs = "12"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 serde_json = "1"

@@ -1,36 +1,67 @@
 import { useEffect, useRef } from 'react'
-import type { DayEntryView } from '../bindings/DayEntryView'
+import type { LogView } from '../bindings/LogView'
+import type { PeriodView } from '../bindings/PeriodView'
 import { formatMinutes } from '../format'
 
-/** The entries of the day `date`, one per row. */
-export function EntryList(props: { date: string | undefined; entries: DayEntryView[] }) {
-  const { date, entries } = props
+export function EntryList({
+  view,
+  period,
+}: {
+  view: LogView | null
+  period: PeriodView | undefined
+}) {
   const list = useRef<HTMLDivElement>(null)
-  const last = entries.at(-1)
-  // Tells one latest entry from another. Not by the line, which changes with any
-  // line added further up.
-  const latest = last && JSON.stringify([last.time, last.durationMinutes, last.text])
+  const { anchorDate, detail, rows } = view ?? {}
+  const finalSection = rows?.kind === 'chronological' ? rows.sections.at(-1) : undefined
+  const last = finalSection?.entries.at(-1)
+  // Using its content rather than its line keeps the scroll position when a
+  // reload only inserts or removes lines earlier in the log.
+  const latest =
+    last && JSON.stringify([finalSection?.date, last.time, last.durationMinutes, last.text])
 
-  // Like gtimelog, show the latest entries of a long day. Reading the day again
-  // must not take the user away from the entries looked at.
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [date, latest])
+    if (list.current) {
+      list.current.scrollTop = detail === 'chronological' ? list.current.scrollHeight : 0
+    }
+  }, [anchorDate, period, detail, latest])
 
   return (
     <div className="entry-list" ref={list}>
       <table aria-label="Entries">
-        <tbody>
-          {entries.map((entry) => (
-            <tr key={entry.line} className={`entry-${entry.kind}`}>
-              <td className="entry-time">{entry.time}</td>
-              <td className="entry-duration">
-                {entry.durationMinutes === null ? '' : formatMinutes(entry.durationMinutes)}
-              </td>
-              <td className="entry-text">{entry.text}</td>
-            </tr>
+        {rows?.kind === 'chronological' &&
+          rows.sections.map((section) => (
+            <tbody key={section.date}>
+              {period !== 'day' && (
+                <tr>
+                  <th colSpan={3} scope="rowgroup">
+                    {section.label}
+                  </th>
+                </tr>
+              )}
+              {section.entries.map((entry) => (
+                <tr key={entry.line} className={`entry-${entry.kind}`}>
+                  <td className="entry-time">{entry.time}</td>
+                  <td className="entry-duration">
+                    {entry.durationMinutes === null ? '' : formatMinutes(entry.durationMinutes)}
+                  </td>
+                  <td className="entry-text">{entry.text}</td>
+                </tr>
+              ))}
+            </tbody>
           ))}
-        </tbody>
+        {rows?.kind === 'aggregated' && (
+          <tbody>
+            {rows.groups.map((group, index) => (
+              <tr
+                key={JSON.stringify([group.kind, group.label, index])}
+                className={`entry-${group.kind}`}
+              >
+                <td className="entry-duration">{formatMinutes(group.durationMinutes)}</td>
+                <td className="entry-text">{group.label}</td>
+              </tr>
+            ))}
+          </tbody>
+        )}
       </table>
     </div>
   )

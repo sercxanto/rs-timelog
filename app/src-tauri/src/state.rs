@@ -392,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn reading_the_day_refreshes_the_cache() {
+    fn reading_a_view_again_refreshes_the_cache() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("timelog.txt");
         fs::write(&path, LOG).unwrap();
@@ -405,7 +405,15 @@ mod tests {
             .unwrap()
             .and_hms_opt(12, 0, 0)
             .unwrap();
-        crate::commands::day_view_at(&state, None, now).unwrap();
+        crate::commands::log_view_at(
+            &state,
+            &crate::dto::LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
         assert_eq!(candidates(&state, &path), ["Review", "Mail", "arrived"]);
     }
 

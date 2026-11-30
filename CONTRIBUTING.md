@@ -12,8 +12,8 @@ They are written in German.
 - [Briefing](rs-timelog-briefing.md): part of the design. Its section "Fakten zu gtimelog" is the
   binding description of the behaviour to reproduce. Where the two differ, the design wins.
 - [Plan of stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md) and
-  [plan of stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md). Each stage gets its own
-  plan.
+  [plan of stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md), and
+  [plan of stage 3](docs/superpowers/plans/2026-11-29-etappe-3-ansichten-und-berichte.md).
 
 [Open points](docs/open-points.md) lists what reviews have left open. Check it when planning a
 stage, and delete entries that are done.

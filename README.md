@@ -19,15 +19,16 @@ incompatible format (`+project @task`).
 
 ## Status
 
-rs-timelog is at stage 2 of 4 and does less than gtimelog. There is no release yet. On macOS
-it has only had a short trial, and it has not been run on Windows yet.
+rs-timelog is at stage 3 of 4 and does less than gtimelog. There is no release yet. On macOS
+it has had a short trial. The Windows debug build has run in CI. Installer and portable app
+checks on a Windows desktop are pending.
 
 What works:
 
-- The window shows one day: each entry with its end time and duration, and below them the totals of
-  work and slacking with those of the week, and for today the time left, the time at the office and
-  the time since the last entry. A window showing today switches to the new day by itself after
-  the virtual midnight. You can go to other days.
+- The window shows work and slacking for a day, week or month. You can browse periods, group
+  entries by title or category, and search. See [Reviewing entries](#reviewing-entries).
+- You can preview, copy and save text reports for a day, week, month or custom date range. See
+  [Reports](#reports).
 - Typing a text and pressing Enter (or **Add**) appends an entry ending now, or at a time you give
   in front of the text. `**` in the text marks slacking, `***` marks an entry that counts towards
   neither total. While you type, earlier entries are suggested. See
@@ -49,7 +50,7 @@ What works:
 
 Not there yet:
 
-- Grouped and category views, week and month views, search, reports
+- CSV export
 - Tray icon, autostart, a settings dialog
 - Translations (the interface is English only)
 
@@ -228,9 +229,25 @@ A time correction you typed stays in front of the suggestion you pick. Suggestio
 last 1000 different entries. Set `completion = false` in the [settings](#settings) to switch the
 list off; Page Up and Page Down still work.
 
+## Reviewing entries
+
+Use **Period** to select a day, week (Monday to Sunday) or calendar month. Use the arrow buttons
+to move by one period and **Today** to return to the period containing the current virtual day.
+A view following today advances automatically at virtual midnight. You can also use Alt+Left,
+Alt+Right and Alt+Home when focus is outside an editable field.
+
+Use **View** to list entries in time order, group them by activity title, or summarize work by
+category. Grouping by title keeps work and slacking separate. A colon followed by a space
+separates a category from the activity title, as in `Project A: Review`.
+
+**Search** matches part of a title, including its category, in chronological and grouped views.
+In the category view it matches category names. Capitalization matters. Search shows the time
+for matching entries. Each entry keeps its original duration and the regular period totals still
+cover all entries.
+
 ### Footer
 
-Below the entries, for the day shown:
+Week and month views show work, slacking and averages per day with entries. For the day shown:
 
 - **Work** and **Slacking** of the day, with the sums of its week (Monday to Sunday) and the
   average per day on which there is an entry.
@@ -246,14 +263,25 @@ Below the entries, for the day shown:
 It is updated every 5 seconds and whenever you change the text. `hours = 0` hides the time left,
 `office-hours = 0` the time at the office.
 
+## Reports
+
+Open **Reports…** to preview the period being viewed, or choose another period or a custom date
+range. Both dates of a custom range are included, using your virtual midnight. Reports cover the
+whole selected period, regardless of the search in the main window.
+
+**Plain** lists activities and category totals. **Categorized** lists activities under their
+categories and summarizes the categories by duration. **Copy** and **Save…** use the preview text.
+Saving creates a UTF-8 text file at a new path. Choose a fresh filename if the one you want is
+already in use.
+
 ## Differences from gtimelog
 
 rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
 
 - **Order of the suggestions:** the entries used last come first, and there are at most 50.
   gtimelog shows all that fit, with the oldest on top.
-- **Search:** each typed character needs its own place in the suggestion. gtimelog lets one place
-  fit several characters, so there `ll` finds `Mail`.
+- **Suggestion matching:** each typed character needs its own place in the suggestion. gtimelog lets one
+  place fit several characters, so there `ll` finds `Mail`.
 - **Time correction and suggestions:** a time correction typed in front of the text stays in front
   of a suggestion, and of an entry you page to with Page Up and Page Down. gtimelog does not keep
   it.
@@ -283,10 +311,10 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | `virtual-midnight` | `"02:00"` | time at which a new day starts, `"HH:MM"` in quotes | yes |
 | `hours` | `8.0` | hours of work per day, 0 to 24; 0 hides the time left | yes |
 | `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24; 0 hides the time at the office | yes |
-| `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` | no, stored for later |
-| `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` | no, stored for later |
-| `report-style` | `"plain"` | `"plain"` or `"categorized"` | no, stored for later |
-| `name` | `""` | your name for report headings | no, stored for later |
+| `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` | initial view |
+| `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` | grouped view order (`"task-list"` sorts by name until a task list is available) |
+| `report-style` | `"plain"` | `"plain"` or `"categorized"` | initial report style |
+| `name` | `""` | your name for report headings | yes |
 | `completion` | `true` | suggestions while typing, `true` or `false` | yes |
 | `language` | not set | language of the interface | no, stored for later |
 | `autostart` | `false` | start at login, `true` or `false` | no, stored for later |

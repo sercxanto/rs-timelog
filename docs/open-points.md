@@ -1,18 +1,35 @@
-# Open points after stage 2
+# Open points through stage 3
 
-What the reviews of stages 1 and 2 left open, as of 2026-11-29. Findings that have been fixed since
-are left out. Check this list when planning a stage, and delete entries that are done. "Design"
-means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+What the reviews have left open, as of 2026-11-30. Check this list when planning a stage, and delete entries
+that are done. "Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
 
 ## Stage 1 is merged but not finished
 
 By design section 12 a stage ends with installable test builds from the CI for all three systems.
 The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942458) (commit
-`dca8e0f`) built them, with all its jobs green. Still open:
+`dca8e0f`) built them, with all its jobs green. The real-log comparison for success criterion 2
+in design section 2 passed with the stage 3 build, as recorded below. A trial tag `v0.1.0` still
+needs its own approval.
 
-1. The owner tests the builds and compares the totals of the real log file with gtimelog (success
-   criterion 2 in design section 2).
-2. A trial tag `v0.1.0` creates a release. It needs its own approval.
+## Stage 3 package and desktop checks
+
+[CI run 46284654270](https://github.com/sercxanto/rs-timelog/actions/runs/46284654270) passed
+and produced Linux, Windows and macOS test packages for commit `172e3eb`.
+
+- The owner tested the downloaded build on macOS 26.7.3 (Apple Silicon) with a synthetic log.
+  Weekly navigation and search, both report styles, a custom date range, clipboard, and native
+  saving passed. Cancelling the save dialog and protecting the test log also worked as expected.
+- The Windows acceptance passed on Windows 25H2 (build 26200.9974), as reported on 2026-11-30.
+  The test used a synthetic log and covered weekly navigation and search, report preview,
+  clipboard, native saving, cancellation, and protection of the test log. The portable and
+  installed apps started successfully.
+- The Linux debug build passed both export checks on an isolated X11 desktop with a synthetic log.
+  The test compared the clipboard and the saved file to the preview, and confirmed that the log
+  bytes stayed the same.
+- On 2026-11-30, a local real-log comparison against gtimelog 0.12.0 found matching work and
+  slacking totals for day, week, and month at virtual midnights of 02:00 and 00:00.
+- Before a trial release, check the AppImage on a Linux desktop, including the editor and GSettings
+  import described below.
 
 ## Not verified yet
 
@@ -20,7 +37,7 @@ The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942
 | --- | --- |
 | macOS: dropping text on the input field. On the owner's Mac (2026-11-28) the app was built and ran, picked up changes made in an editor, refused pasted text of two lines, its file dialog worked, the totals of a sample log were right and the Rust tests passed. | a Mac |
 | macOS: the **Open Anyway** and Control-click steps in the README. On the owner's Mac (2026-11-28) macOS called a downloaded CI build damaged; it started once the quarantine mark was removed. | a Mac |
-| Windows: the installer, the portable app and `rs-timelog-cli` start (only the tests have run there) | Windows |
+| Windows: `rs-timelog-cli` starts on a desktop | Windows |
 | Windows: dropping text on the input field probably does nothing, because Tauri's `dragDropEnabled` is on by default | Windows |
 | Windows and macOS: the README steps for `rs-timelog-cli` | those systems |
 | CI: the release job, which downloads the artifacts and publishes them, only runs for a tag | the trial tag |
@@ -45,7 +62,7 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Left from stage 2
 
-- Keyboard shortcuts of gtimelog, such as Alt+Left and Alt+Right, are not implemented.
+- Stage 3 implements Alt+Left, Alt+Right and Alt+Home. The remaining gtimelog shortcuts are open.
 - Time corrections accept ASCII digits only and white space as Rust counts it, not any Unicode
   digit and Python's white space (U+001C to U+001F as well). Chosen on purpose (it matches the
   deviations for the timestamp below), but not gtimelog's behaviour. See the README, "Differences

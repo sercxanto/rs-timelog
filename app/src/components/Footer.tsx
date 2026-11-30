@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react'
+import type { LogView } from '../bindings/LogView'
+import type { SearchTotalsView } from '../bindings/SearchTotalsView'
 import type { AtOfficeView } from '../bindings/AtOfficeView'
 import type { FooterView } from '../bindings/FooterView'
 import type { TimeLeftView } from '../bindings/TimeLeftView'
@@ -32,7 +35,7 @@ function atOfficeText(atOffice: AtOfficeView): string {
  * The sums of the day and of its week, and for today what is left of the working
  * time and how long the user has been at the office.
  */
-export function Footer({ footer }: { footer: FooterView }) {
+export function Footer({ footer, children }: { footer: FooterView; children?: ReactNode }) {
   const { day, week, perDay } = footer
   const field = (key: keyof TotalsView) => details(week[key], perDay?.[key])
   return (
@@ -41,6 +44,32 @@ export function Footer({ footer }: { footer: FooterView }) {
       <p>{`Slacking: ${formatMinutes(day.slackMinutes)} (${field('slackMinutes')})`}</p>
       {footer.timeLeft && <p>{timeLeftText(footer.timeLeft)}</p>}
       {footer.atOffice && <p>{atOfficeText(footer.atOffice)}</p>}
+      {children}
     </footer>
+  )
+}
+
+export function PeriodFooter({ view }: { view: LogView }) {
+  const { totals, perDay, searchTotals } = view
+  const amount = (key: keyof TotalsView) => {
+    const total = formatMinutes(totals[key])
+    return perDay ? `${total} (${formatMinutes(perDay[key])} per day)` : total
+  }
+  return (
+    <footer className="footer">
+      <p>Work: {amount('workMinutes')}</p>
+      <p>Slacking: {amount('slackMinutes')}</p>
+      {searchTotals && <SearchTime totals={searchTotals} />}
+    </footer>
+  )
+}
+
+export function SearchTime({ totals }: { totals: SearchTotalsView }) {
+  const week = totals.weekMinutes === null ? '' : `${formatMinutes(totals.weekMinutes)} this week, `
+  return (
+    <p>
+      Matching time: {formatMinutes(totals.matchingMinutes)} ({week}
+      {formatMinutes(totals.perDayMinutes)} per day)
+    </p>
   )
 }

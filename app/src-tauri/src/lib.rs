@@ -6,6 +6,7 @@ pub mod first_start;
 pub mod gtimelog_env;
 pub mod input;
 pub mod log_cache;
+pub mod report;
 pub mod settings_store;
 pub mod state;
 pub mod view;
@@ -33,6 +34,7 @@ pub fn run() {
             focus_main_window(app)
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
@@ -43,12 +45,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_startup_state,
             commands::complete_first_start,
-            commands::get_day_view,
+            commands::get_log_view,
             commands::add_entry,
             commands::open_in_editor,
             input::get_suggestions,
             input::browse_history,
-            input::get_footer
+            input::get_footer,
+            report::get_report,
+            report::copy_report,
+            report::save_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running rs-timelog");

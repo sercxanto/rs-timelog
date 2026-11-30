@@ -14,8 +14,12 @@ function logFile(): string {
 
 /** The lines of the log file which are not blank, all of them entries of today. */
 function entryLines(): string[] {
-  const lines = fs.readFileSync(logFile(), 'utf8').split(/\r?\n/)
-  return lines.filter((line) => line.trim() !== '')
+  const today =
+    fs
+      .readFileSync(logFile(), 'utf8')
+      .split(/\r?\n\r?\n/)
+      .at(-1) ?? ''
+  return today.split(/\r?\n/).filter((line) => line.trim() !== '')
 }
 
 /** The last line of the log file which is not blank. */
@@ -25,6 +29,7 @@ function lastLine(): string {
 
 const entryField = () => $('[role="combobox"][aria-label="New entry"]')
 const entries = () => $('table[aria-label="Entries"]')
+const selection = (label: string) => $(`//label[normalize-space(text())="${label}"]/select`)
 
 /**
  * Waits until the last line of the log file ends with `end`, and the table shows
@@ -95,6 +100,40 @@ describe('rs-timelog', () => {
     const separator = content === '' || content.endsWith('\n') ? '' : '\n'
     fs.appendFileSync(logFile(), `${separator}${timestamp(new Date())}: from outside\n`)
     await expect(entries()).toHaveText(expect.stringContaining('from outside'), { wait: 5000 })
+  })
+
+  it('searches_a_grouped_week_and_previews_its_report', async () => {
+    await selection('Period').selectByAttribute('value', 'week')
+    const previousWeek = $('button[aria-label="Previous week"]')
+    await expect(previousWeek).toBeEnabled()
+    await previousWeek.click()
+    await selection('View').selectByAttribute('value', 'grouped')
+    await expect(entries()).toHaveText(expect.stringContaining('Mail'))
+    await $('input[type="search"]').setValue('Projekt Alpha')
+
+    const rows = entries().$$('tr')
+    await expect(rows).toBeElementsArrayOfSize(1)
+    await expect(rows[0].$('.entry-text')).toHaveText('Projekt Alpha: Workshop')
+    await expect(rows[0].$('.entry-duration')).toHaveText('0:45')
+
+    const reports = $('button=Reports…')
+    await reports.click()
+    const dialog = $('dialog')
+    await expect(dialog).toBeDisplayed()
+    const preview = dialog.$('textarea[aria-label="Report preview"]')
+    await expect(preview).toHaveValue(expect.stringMatching(/^Projekt Alpha: Workshop +45 min$/m))
+    await expect(preview).toHaveValue(expect.stringMatching(/^Mail +30 min$/m))
+    await dialog.$('button=Close').click()
+    await expect($('dialog[open]')).not.toExist()
+    await expect(reports).toBeFocused()
+
+    await $('button=Clear search').click()
+    await selection('View').selectByAttribute('value', 'chronological')
+    await selection('Period').selectByAttribute('value', 'day')
+    await $('button=Today').click()
+    await expect(entryField()).toBeDisplayed()
+    await expect(entries()).toHaveText(expect.stringContaining('from outside'))
+    await expect(entries().$$('tr')).toBeElementsArrayOfSize(entryLines().length)
   })
 
   it('a_second_start_brings_back_the_first_window', async () => {

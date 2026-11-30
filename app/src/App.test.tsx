@@ -3,14 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   completeFirstStart,
-  getDayView,
+  getLogView,
   getFooter,
   getStartupState,
   onLogChanged,
   onWindowFocus,
 } from './api'
 import { App } from './App'
-import { dayView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
+import { logView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
 import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
@@ -32,12 +32,12 @@ describe('App', () => {
     expect(screen.queryByRole('button')).toBeNull()
     expect(entryField()).toBeNull()
     // Reading the log would use the file chosen before the user has.
-    expect(getDayView).not.toHaveBeenCalled()
+    expect(getLogView).not.toHaveBeenCalled()
   })
 
   it('shows_the_main_window_after_an_earlier_first_start', async () => {
     vi.mocked(getStartupState).mockResolvedValue({ kind: 'ready', settings: settingsStatus() })
-    vi.mocked(getDayView).mockResolvedValue(dayView())
+    vi.mocked(getLogView).mockResolvedValue(logView())
     render(<App />)
     expect(await screen.findByRole('heading', { name: '2026-11-26' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
@@ -49,7 +49,7 @@ describe('App', () => {
       settings: settingsStatus({ error: '/config/settings.toml: bad escape' }),
     })
     // The warning is there although the day cannot be read.
-    vi.mocked(getDayView).mockRejectedValue({ kind: 'io', message: 'unreadable' })
+    vi.mocked(getLogView).mockRejectedValue({ kind: 'io', message: 'unreadable' })
     render(<App />)
     expect(await screen.findByText('Settings file is invalid – using defaults.')).toBeTruthy()
     expect(screen.getByText('/config/settings.toml: bad escape')).toBeTruthy()
@@ -66,12 +66,12 @@ describe('App', () => {
       settings: settingsStatus({ error: 'bad', logPath: '/chosen/timelog.txt' }),
     })
     vi.mocked(completeFirstStart).mockResolvedValue(undefined)
-    vi.mocked(getDayView).mockResolvedValue(dayView())
+    vi.mocked(getLogView).mockResolvedValue(logView())
     const user = userEvent.setup()
     render(<App />)
     const button = await screen.findByRole('button', { name: 'Continue' })
     expect(entryField()).toBeNull()
-    expect(getDayView).not.toHaveBeenCalled()
+    expect(getLogView).not.toHaveBeenCalled()
 
     await user.click(button)
 
@@ -88,6 +88,6 @@ describe('App', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       'command get_startup_state not found',
     )
-    expect(getDayView).not.toHaveBeenCalled()
+    expect(getLogView).not.toHaveBeenCalled()
   })
 })

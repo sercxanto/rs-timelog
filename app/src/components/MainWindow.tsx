@@ -1,14 +1,24 @@
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { DetailLevelView } from '../bindings/DetailLevelView'
+import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import { onLogChanged, onWindowFocus, openInEditor } from '../api'
 import { errorMessage, formatMinutes } from '../format'
-import { useDayView } from '../useDayView'
+import { useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
 import { EntryList } from './EntryList'
-import { Footer } from './Footer'
+import { Footer, PeriodFooter, SearchTime } from './Footer'
 import { LogFileNotice } from './LogFileNotice'
+import { ReportDialog } from './ReportDialog'
 import { SettingsWarning } from './SettingsWarning'
 
 /**
@@ -20,11 +30,15 @@ function keepFocus(event: MouseEvent) {
 }
 
 /**
- * One day of the log: its entries, the field for new ones and the footer.
+ * The selected period of the log, with the field for new entries.
  * `settings` is what the app found out about its settings at the start.
  */
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
-  const { view, error, addProblem, show, reload, add } = useDayView()
+  const { view, displayedPeriod, selection, error, addProblem, select, reload, add } = useLogView()
+  const { period, detail, query } = selection
+  const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
+    null,
+  )
   // Of its own, as reading the day again on a change or the focus must not make
   // it go away.
   const [editorError, setEditorError] = useState<string | null>(null)
@@ -36,15 +50,68 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   // depends on.
   const [text, setText] = useState('')
   // Asked for again whenever the view is a new one, as the log may have changed.
-  const footer = useFooter(view?.date, text, view)
+  const isDay = displayedPeriod === 'day'
+  const footer = useFooter(
+    isDay || view?.followsToday ? view?.anchorDate : undefined,
+    isDay ? text : '',
+    view,
+  )
+  const dayFooter = isDay && footer?.date === view?.anchorDate ? footer : null
 
   // The footer knows the clock: when it says that the day shown as today is over,
   // go to the new day. It is not the first answer which counts but every new
   // one, so a day that cannot be left does not make the window reload for ever.
-  const dayIsOver = !!view?.isToday && footer?.date === view.date && !footer.isToday
+  const dayIsOver = !!view?.followsToday && footer?.date === view.anchorDate && !footer.isToday
   useEffect(() => {
     if (dayIsOver) void reload()
   }, [footer, dayIsOver, reload])
+
+  const previous = displayedPeriod === period ? view?.previousDate : null
+  const next = displayedPeriod === period ? view?.nextDate : null
+  const navigate = useCallback(
+    (target: 'previous' | 'next' | 'today') => {
+      const date = target === 'previous' ? previous : target === 'next' ? next : null
+      if (date || target === 'today') void select({ date: date ?? null })
+    },
+    [previous, next, select],
+  )
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.defaultPrevented
+      )
+        return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, dialog[open]'))
+      )
+        return
+
+      switch (event.key) {
+        case 'ArrowLeft':
+          navigate('previous')
+          break
+        case 'ArrowRight':
+          navigate('next')
+          break
+        case 'Home':
+          navigate('today')
+          break
+        default:
+          return
+      }
+      event.preventDefault()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [navigate])
 
   // Other programs change the log file too. The focus is there for the cases in
   // which the file cannot be watched. Coming back to the window also means that
@@ -55,7 +122,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       onLogChanged(reload),
       onWindowFocus(() => {
         void reload()
-        input.current?.focus()
+        if (!document.querySelector('dialog[open]')) input.current?.focus()
       }),
     ]
     void Promise.allSettled(listening).then((results) => {
@@ -79,7 +146,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
     }
   }, [reload])
 
-  /** Reads the day again, at the request of the user. */
+  /** Reads the log again at the request of the user. */
   function reloadAfresh() {
     setEditorError(null)
     void reload()
@@ -96,27 +163,34 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
 
   return (
     <div className="main-window">
-      <header className="day-navigation">
+      <header className="log-navigation">
         <button
           type="button"
           onMouseDown={keepFocus}
-          aria-label="Previous day"
-          disabled={!view}
-          onClick={() => void show(view?.prevDate)}
+          aria-label={`Previous ${period}`}
+          aria-keyshortcuts="Alt+ArrowLeft"
+          disabled={!previous}
+          onClick={() => navigate('previous')}
         >
           ◀
         </button>
-        <h1>{view?.date}</h1>
+        <h1>{view?.periodLabel}</h1>
         <button
           type="button"
           onMouseDown={keepFocus}
-          aria-label="Next day"
-          disabled={!view}
-          onClick={() => void show(view?.nextDate)}
+          aria-label={`Next ${period}`}
+          aria-keyshortcuts="Alt+ArrowRight"
+          disabled={!next}
+          onClick={() => navigate('next')}
         >
           ▶
         </button>
-        <button type="button" onMouseDown={keepFocus} onClick={() => void show()}>
+        <button
+          type="button"
+          onMouseDown={keepFocus}
+          aria-keyshortcuts="Alt+Home"
+          onClick={() => navigate('today')}
+        >
           Today
         </button>
         <button type="button" onMouseDown={keepFocus} onClick={reloadAfresh}>
@@ -125,7 +199,57 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
         <button type="button" onMouseDown={keepFocus} onClick={() => void editLog()}>
           Open in editor
         </button>
+        <button
+          type="button"
+          disabled={!view || !displayedPeriod}
+          onClick={(event) => {
+            if (!view || !displayedPeriod) return
+            event.currentTarget.focus()
+            setReport({
+              period: displayedPeriod,
+              anchorDate: view.anchorDate,
+              reportStyle: view.reportStyle,
+            })
+          }}
+        >
+          Reports…
+        </button>
       </header>
+      <div className="log-controls">
+        <label>
+          Period
+          <select
+            value={period}
+            onChange={(event) => void select({ period: event.target.value as PeriodView })}
+          >
+            <option value="day">Day</option>
+            <option value="week">Week</option>
+            <option value="month">Month</option>
+          </select>
+        </label>
+        <label>
+          View
+          <select
+            value={detail ?? view?.detail ?? 'chronological'}
+            onChange={(event) => void select({ detail: event.target.value as DetailLevelView })}
+          >
+            <option value="chronological">Chronological</option>
+            <option value="grouped">Grouped by title</option>
+            <option value="summary">By category</option>
+          </select>
+        </label>
+        <label className="log-search">
+          Search
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => void select({ query: event.target.value })}
+          />
+        </label>
+        <button type="button" disabled={!query} onClick={() => void select({ query: '' })}>
+          Clear search
+        </button>
+      </div>
       {error && (
         <p role="alert" className="banner banner-error">
           {error}
@@ -149,16 +273,23 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
       <SettingsWarning status={settings} />
       {view && <LogFileNotice view={view} addingDisabled={settings.addingDisabled} />}
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
-      <EntryList date={view?.date} entries={view?.entries ?? []} />
+      <EntryList view={view} period={displayedPeriod} />
       <div className="entry-line">
         <EntryInput ref={input} onSubmit={add} onTextChange={setText} />
-        {footer?.date === view?.date && footer?.sinceLastMinutes != null && (
+        {dayFooter?.sinceLastMinutes != null && (
           <span className="since-last" role="timer" aria-label="Time since the last entry">
-            {formatMinutes(footer.sinceLastMinutes)}
+            {formatMinutes(dayFooter.sinceLastMinutes)}
           </span>
         )}
       </div>
-      {footer && footer.date === view?.date && <Footer footer={footer} />}
+      {dayFooter ? (
+        <Footer footer={dayFooter}>
+          {view?.searchTotals && <SearchTime totals={view.searchTotals} />}
+        </Footer>
+      ) : (
+        view && (!isDay || view.searchTotals) && <PeriodFooter view={view} />
+      )}
+      {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
     </div>
   )
 }

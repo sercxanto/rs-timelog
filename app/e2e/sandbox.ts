@@ -46,8 +46,9 @@ export function timestamp(date: Date): string {
 
 /**
  * Gives the app a log file and settings of its own: a new temporary folder with a
- * log file of two entries, and a settings file naming it. Sets the environment of
- * this process, which `tauri-driver` and the app inherit, so call it before
+ * log file with entries for today and the previous week, and a settings file
+ * naming it. Sets the environment of this process, which `tauri-driver` and the
+ * app inherit, so call it before
  * starting `tauri-driver`. The path of the log file goes to `RS_TIMELOG_E2E_LOG`.
  */
 export function createSandbox(): void {
@@ -59,10 +60,22 @@ export function createSandbox(): void {
   if (/['\r\n]/.test(logFile)) throw new Error(`The path ${logFile} does not fit into TOML.`)
 
   const now = Date.now()
+  const lastWeek = new Date(now)
+  lastWeek.setDate(lastWeek.getDate() - 7)
   const minutesAgo = (minutes: number) => timestamp(new Date(now - minutes * 60_000))
+  const lastWeekMinutesAgo = (minutes: number) =>
+    timestamp(new Date(lastWeek.getTime() - minutes * 60_000))
   fs.writeFileSync(
     logFile,
-    `${minutesAgo(60)}: arrived\n${minutesAgo(30)}: Projekt Alpha: Review\n`,
+    [
+      `${lastWeekMinutesAgo(90)}: arrived`,
+      `${lastWeekMinutesAgo(60)}: Mail`,
+      `${lastWeekMinutesAgo(15)}: Projekt Alpha: Workshop`,
+      '',
+      `${minutesAgo(60)}: arrived`,
+      `${minutesAgo(30)}: Projekt Alpha: Review`,
+      '',
+    ].join('\n'),
   )
 
   let configFolder: string
