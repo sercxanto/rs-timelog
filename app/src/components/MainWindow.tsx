@@ -217,18 +217,17 @@ function LogWindow({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [navigate])
 
+  const refreshOnReturn = useCallback(() => {
+    void reload()
+    if (!document.querySelector('dialog[open]')) input.current?.focus()
+  }, [reload])
+
   // Other programs change the log file too. The focus is there for the cases in
   // which the file cannot be watched. Coming back to the window also means that
   // the user wants to type.
   useEffect(() => {
     let ended = false
-    const listening = [
-      onLogChanged(reload),
-      onWindowFocus(() => {
-        void reload()
-        if (!document.querySelector('dialog[open]')) input.current?.focus()
-      }),
-    ]
+    const listening = [onLogChanged(reload), onWindowFocus(refreshOnReturn)]
     void Promise.allSettled(listening).then((results) => {
       if (ended) return
       const reasons = results.flatMap((result) =>
@@ -248,11 +247,15 @@ function LogWindow({
           () => {},
         )
     }
-  }, [language, reload])
+  }, [language, refreshOnReturn, reload])
 
   useEffect(() => {
     const stop = onMenuAction((action) => {
-      if (document.querySelector('dialog[open]')) return
+      if (action === 'show') {
+        refreshOnReturn()
+        return
+      }
+      if (action !== 'editor' && document.querySelector('dialog[open]')) return
       const buttons = menu.current?.querySelectorAll<HTMLButtonElement>('[data-menu-action]')
       Array.from(buttons ?? [])
         .find((button) => button.dataset.menuAction === action)
@@ -264,7 +267,7 @@ function LogWindow({
         () => {},
       )
     }
-  }, [])
+  }, [refreshOnReturn])
 
   /** Reads the log again at the request of the user. */
   function reloadAfresh() {

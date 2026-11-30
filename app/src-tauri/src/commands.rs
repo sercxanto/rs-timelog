@@ -29,7 +29,7 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
     });
     // A settings file that has appeared meanwhile may name another log file.
     watch_log_file(&app);
-    crate::app_menu::update(&app);
+    crate::desktop::update_menus(&app);
     startup
 }
 

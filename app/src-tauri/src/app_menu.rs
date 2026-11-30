@@ -1,23 +1,18 @@
 //! The application menu for the main window, in the chosen app language.
 
 use tauri::{
-    AppHandle, Emitter, Manager,
+    AppHandle, Emitter,
     menu::{Menu, MenuEvent, MenuItem, Submenu},
 };
 use timelog_core::Language;
 
-use crate::{MAIN_WINDOW_LABEL, state::AppState};
+use crate::{MAIN_WINDOW_LABEL, desktop};
 
 const ACTION_EVENT: &str = "application-menu-action";
 const QUIT: &str = "app-quit";
 const ACTIONS: [&str; 5] = ["editor", "reload", "reports", "settings", "about"];
 
-pub(crate) fn update(app: &AppHandle) {
-    let (language, ready) = {
-        let state = app.state::<AppState>();
-        let config = state.lock();
-        (config.language(), config.first_start.is_none())
-    };
+pub(crate) fn update(app: &AppHandle, language: Language, ready: bool) {
     if let Err(error) = install(app, language, ready) {
         log::warn!("Could not set the application menu: {error}");
     }
@@ -148,10 +143,14 @@ fn mac_menu(
 pub(crate) fn handle_event(app: &AppHandle, event: MenuEvent) {
     let action = event.id().as_ref();
     if action == QUIT {
-        app.exit(0);
-    } else if ACTIONS.contains(&action)
-        && let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, ACTION_EVENT, action)
-    {
-        log::warn!("Could not deliver the application menu action {action}: {error}");
+        desktop::quit_app(app.clone());
+    } else if ACTIONS.contains(&action) {
+        emit_action(app, action);
+    }
+}
+
+pub(crate) fn emit_action(app: &AppHandle, action: &str) {
+    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, ACTION_EVENT, action) {
+        log::warn!("Could not deliver the desktop action {action}: {error}");
     }
 }

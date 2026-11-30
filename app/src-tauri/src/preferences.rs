@@ -246,14 +246,14 @@ pub fn save_preferences(
         changes,
         crate::log_change_emitter(&app),
     )?;
-    crate::app_menu::update(&app);
+    crate::desktop::update_menus(&app);
     Ok(applied)
 }
 
 #[tauri::command(async)]
 pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Preferences {
     let applied = reload(&state, crate::log_change_emitter(&app));
-    crate::app_menu::update(&app);
+    crate::desktop::update_menus(&app);
     applied
 }
 #[cfg(test)]

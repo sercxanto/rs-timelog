@@ -596,6 +596,32 @@ describe('MainWindow', () => {
     expect(document.activeElement).toBe(field)
   })
 
+  it('reloads and focuses the entry when asked to show an already focused window', async () => {
+    await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    screen.getByRole('searchbox', { name: 'Search' }).focus()
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('show'))
+    expect(document.activeElement).toBe(field)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
+    expect(rows()).toEqual([])
+  })
+
+  it('keeps focus inside an open dialog while showing the window and reloading', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    const dialog = screen.getByRole('dialog')
+    const focused = document.activeElement
+    expect(dialog.contains(focused)).toBe(true)
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('show'))
+    expect(document.activeElement).toBe(focused)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
+    expect(rows()).toEqual([])
+  })
+
   it('header_buttons_leave_the_focus_in_the_entry_field', async () => {
     const { user } = await setup()
     const field = screen.getByRole('combobox', { name: 'New entry' })

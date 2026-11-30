@@ -2,6 +2,7 @@
 
 mod app_menu;
 pub mod commands;
+mod desktop;
 pub mod dto;
 pub mod first_start;
 pub mod gtimelog_env;
@@ -28,31 +29,40 @@ const MAIN_WINDOW_LABEL: &str = "main";
 /// The event telling the user interface that the log file has changed.
 const LOG_CHANGED_EVENT: &str = "log-changed";
 
-/// Runs the app until its window is closed.
+/// Runs the desktop app until the process exits.
 pub fn run() {
     tauri::Builder::default()
         // First, as the plugin has to end a second instance before anything else
         // of it starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_main_window(app)
+            desktop::focus_main_window(app)
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .on_menu_event(app_menu::handle_event)
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION,
+                )
+                .build(),
+        )
+        .on_menu_event(desktop::handle_menu_event)
+        .on_window_event(desktop::handle_window_event)
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
             app.manage(AppState::new(Config::load(settings_path)));
             watch_log_file(app.handle());
-            app_menu::update(app.handle());
+            desktop::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             preferences::get_preferences,
             preferences::save_preferences,
             preferences::reload_preferences,
-            desktop_platform,
-            quit_app,
+            desktop::desktop_platform,
+            desktop::quit_app,
             commands::get_startup_state,
             commands::complete_first_start,
             commands::get_log_view,
@@ -65,35 +75,14 @@ pub fn run() {
             report::copy_report,
             report::save_report
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running rs-timelog");
-}
-
-#[tauri::command]
-fn desktop_platform() -> &'static str {
-    std::env::consts::OS
-}
-
-#[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
-}
-
-/// Brings the main window forward, for the user starting the app a second time.
-fn focus_main_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
-        log::warn!("There is no window {MAIN_WINDOW_LABEL} to bring forward");
-        return;
-    };
-    if let Err(error) = window.unminimize() {
-        log::warn!("Could not restore the window: {error}");
-    }
-    if let Err(error) = window.show() {
-        log::warn!("Could not show the window: {error}");
-    }
-    if let Err(error) = window.set_focus() {
-        log::warn!("Could not focus the window: {error}");
-    }
+        .build(tauri::generate_context!())
+        .expect("error while building rs-timelog")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+                desktop::focus_main_window(_app);
+            }
+        });
 }
 
 /// Watches the log file in use, in place of the one watched before, and tells
