@@ -104,6 +104,14 @@ select {
   background: var(--error);
 }
 
+.modal-alert {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-height: 30vh;
+  overflow: auto;
+}
+
 /* Long messages and lists must not push the entry field out of the window. */
 .main-window > .banner {
   flex-shrink: 0;

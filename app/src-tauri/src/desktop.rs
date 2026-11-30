@@ -107,7 +107,7 @@ pub(crate) fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         SHOW_WINDOW => focus_main_window(app),
         OPEN_EDITOR => {
             focus_main_window(app);
-            app_menu::emit_action(app, "editor");
+            app_menu::emit_action(app, "tray-editor");
         }
         QUIT => quit_app(app.clone()),
         _ => app_menu::handle_event(app, event),

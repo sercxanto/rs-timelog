@@ -622,6 +622,34 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
+  it('keeps the native application menu editor action behind a modal', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('editor'))
+    expect(openInEditor).not.toHaveBeenCalled()
+  })
+
+  it('shows a tray editor error inside the active settings dialog without moving focus', async () => {
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    const cancel = await within(dialog).findByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    const message = 'Could not open /logs/timelog.txt'
+    vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('tray-editor'))
+    expect(openInEditor).toHaveBeenCalledOnce()
+    expect(within(dialog).getByRole('alert').textContent).toBe(message)
+    expect(document.activeElement).toBe(cancel)
+    await user.click(cancel)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe(message)
+  })
+
   it('header_buttons_leave_the_focus_in_the_entry_field', async () => {
     const { user } = await setup()
     const field = screen.getByRole('combobox', { name: 'New entry' })

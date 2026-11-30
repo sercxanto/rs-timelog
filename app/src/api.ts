@@ -132,7 +132,8 @@ export function quitApp(): Promise<void> {
   return invoke('quit_app')
 }
 
-export type MenuAction = 'show' | 'editor' | 'reload' | 'reports' | 'settings' | 'about'
+export type MenuAction =
+  'show' | 'tray-editor' | 'editor' | 'reload' | 'reports' | 'settings' | 'about'
 
 export function onMenuAction(cb: (action: MenuAction) => void): Promise<() => void> {
   return getCurrentWindow().listen<MenuAction>('application-menu-action', ({ payload }) =>

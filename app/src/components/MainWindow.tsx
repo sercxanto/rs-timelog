@@ -14,6 +14,7 @@ import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import { onLogChanged, onMenuAction, onWindowFocus, openInEditor, quitApp } from '../api'
 import { formatMinutes } from '../format'
+import { ModalAlertContext } from '../modalAlert'
 import {
   LanguageContext,
   catalogFor,
@@ -42,6 +43,8 @@ function keepFocus(event: MouseEvent) {
   event.preventDefault()
 }
 
+type ActionError = { message: string; fromTray: boolean }
+
 /**
  * The selected period of the log, with the field for new entries.
  * `settings` is what the app found out about its settings at the start.
@@ -50,6 +53,8 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [applied, setApplied] = useState({ settings, generation: 0 })
   const draft = useEntryDraft()
   const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
+  // Refreshing or focusing the log must leave an action error visible.
+  const [actionError, setActionError] = useState<ActionError | null>(null)
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -72,6 +77,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   useEffect(() => {
     function apply(event: Event) {
       const status = (event as CustomEvent<SettingsStatusView>).detail
+      setActionError(null)
       setApplied((previous) => ({ settings: status, generation: previous.generation + 1 }))
     }
     window.addEventListener('preferences-applied', apply)
@@ -79,31 +85,35 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   }, [])
   return (
     <LanguageContext value={language}>
-      <LogWindow
-        key={applied.generation}
-        settings={applied.settings}
-        draft={draft}
-        addProblem={addProblem}
-        setAddProblem={setAddProblem}
-        initialQuery={query}
-        focusEntryOnMount={applied.generation === 0}
-        onQuery={setQuery}
-        settingsButton={settingsButton}
-        onSettings={() => {
-          setSaved(false)
-          setEditing(true)
-        }}
-        saved={saved}
-      />
-      {editing && (
-        <SettingsDialog
-          onClose={finishEditing}
-          onSaved={() => {
-            setSaved(true)
-            finishEditing()
+      <ModalAlertContext value={actionError?.fromTray ? actionError.message : null}>
+        <LogWindow
+          key={applied.generation}
+          settings={applied.settings}
+          draft={draft}
+          addProblem={addProblem}
+          setAddProblem={setAddProblem}
+          actionError={actionError}
+          setActionError={setActionError}
+          initialQuery={query}
+          focusEntryOnMount={applied.generation === 0}
+          onQuery={setQuery}
+          settingsButton={settingsButton}
+          onSettings={() => {
+            setSaved(false)
+            setEditing(true)
           }}
+          saved={saved}
         />
-      )}
+        {editing && (
+          <SettingsDialog
+            onClose={finishEditing}
+            onSaved={() => {
+              setSaved(true)
+              finishEditing()
+            }}
+          />
+        )}
+      </ModalAlertContext>
     </LanguageContext>
   )
 }
@@ -113,6 +123,8 @@ function LogWindow({
   draft,
   addProblem,
   setAddProblem,
+  actionError,
+  setActionError,
   initialQuery,
   focusEntryOnMount,
   onQuery,
@@ -124,6 +136,8 @@ function LogWindow({
   draft: EntryDraft
   addProblem: AppendProblem | null
   setAddProblem: (problem: AppendProblem | null) => void
+  actionError: ActionError | null
+  setActionError: (error: ActionError | null) => void
   initialQuery: string
   focusEntryOnMount: boolean
   onQuery: (query: string) => void
@@ -142,9 +156,6 @@ function LogWindow({
   const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
     null,
   )
-  // Of its own, as reading the day again on a change or the focus must not make
-  // it go away.
-  const [actionError, setActionError] = useState<string | null>(null)
   const [about, setAbout] = useState(false)
   const aboutHeading = useId()
   // Why the log file and the focus of the window are not listened to, if the
@@ -249,13 +260,29 @@ function LogWindow({
     }
   }, [language, refreshOnReturn, reload])
 
+  const runMenuAction = useCallback(
+    async (action: () => Promise<void>, fromTray = false) => {
+      setActionError(null)
+      try {
+        await action()
+      } catch (failure) {
+        setActionError({ message: localizedError(failure, language), fromTray })
+      }
+    },
+    [language, setActionError],
+  )
+
   useEffect(() => {
     const stop = onMenuAction((action) => {
       if (action === 'show') {
         refreshOnReturn()
         return
       }
-      if (action !== 'editor' && document.querySelector('dialog[open]')) return
+      if (action === 'tray-editor') {
+        void runMenuAction(openInEditor, true)
+        return
+      }
+      if (document.querySelector('dialog[open]')) return
       const buttons = menu.current?.querySelectorAll<HTMLButtonElement>('[data-menu-action]')
       Array.from(buttons ?? [])
         .find((button) => button.dataset.menuAction === action)
@@ -267,21 +294,12 @@ function LogWindow({
         () => {},
       )
     }
-  }, [refreshOnReturn])
+  }, [refreshOnReturn, runMenuAction])
 
   /** Reads the log again at the request of the user. */
   function reloadAfresh() {
     setActionError(null)
     void reload()
-  }
-
-  async function runMenuAction(action: () => Promise<void>) {
-    setActionError(null)
-    try {
-      await action()
-    } catch (failure) {
-      setActionError(localizedError(failure, language))
-    }
   }
 
   function search(next: string) {
@@ -433,7 +451,7 @@ function LogWindow({
       )}
       {actionError && (
         <p role="alert" className="banner banner-error">
-          {actionError}
+          {actionError.message}
         </p>
       )}
       <SettingsWarning status={settings} />

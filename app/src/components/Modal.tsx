@@ -1,4 +1,5 @@
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type KeyboardEvent, type ReactNode, useContext, useLayoutEffect, useRef } from 'react'
+import { ModalAlertContext } from '../modalAlert'
 
 /** Opens a modal and keeps keyboard navigation inside it, including at the edges. */
 export function Modal({
@@ -13,6 +14,7 @@ export function Modal({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const alert = useContext(ModalAlertContext)
 
   useLayoutEffect(() => {
     const element = dialog.current
@@ -72,6 +74,11 @@ export function Modal({
         onDismiss()
       }}
     >
+      {alert && (
+        <p role="alert" className="banner banner-error modal-alert">
+          {alert}
+        </p>
+      )}
       {children}
     </dialog>
   )
