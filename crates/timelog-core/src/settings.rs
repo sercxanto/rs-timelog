@@ -202,7 +202,8 @@ fn salvage_from_lines(content: &str) -> LogFileEntry {
                 || (table.contains_key(LOG_FILE_KEY) && !starts_with_key(line));
         }
         let key = line.split_once('=').map_or(*line, |(key, _)| key);
-        key.contains("\\u")
+        has_nested_escaped_key(line)
+            || key.contains("\\u")
             || key.contains("\\U")
             || is_log_file_entry(&line.replace("log_file", LOG_FILE_KEY))
                 && line.contains("log_file")
@@ -232,6 +233,37 @@ fn salvage_from_lines(content: &str) -> LogFileEntry {
         Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
         _ => LogFileEntry::Unreadable,
     }
+}
+
+/// On an otherwise unparseable line, look for escaped basic strings in
+/// key position, including after the opening brace of an inline table.
+/// Skip literal strings, comments and the interiors of ordinary values.
+fn has_nested_escaped_key(line: &str) -> bool {
+    let mut chars = line.char_indices();
+    while let Some((start, quote)) = chars.next() {
+        if quote == '#' {
+            break;
+        }
+        if !matches!(quote, '"' | '\'') {
+            continue;
+        }
+        let mut escaped = false;
+        while let Some((end, c)) = chars.next() {
+            if quote == '"' && c == '\\' {
+                escaped |= matches!(chars.next(), Some((_, 'u' | 'U')));
+            } else if c == quote {
+                if escaped && line[end + 1..].trim_start().starts_with(['=', '.']) {
+                    return true;
+                }
+                break;
+            } else if escaped && chars.as_str().is_empty() {
+                // An unfinished quoted key following a table or dotted-key
+                // separator cannot safely be classified as absent.
+                return line[..start].trim_end().ends_with(['{', ',', '.']);
+            }
+        }
+    }
+    false
 }
 
 /// Whether `line`, which has no leading whitespace, starts with the key, bare
@@ -778,6 +810,26 @@ hours = broken"#
                     "{line}{suffix}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn damaged_inline_tables_distinguish_escaped_keys_from_escaped_values() {
+        for (line, expected) in [
+            (
+                r#"extension = { "log\u002dfile" = '/mine', broken = }"#,
+                LogFileEntry::Unreadable,
+            ),
+            (
+                r#"extension = { name = "\u0041", broken = }"#,
+                LogFileEntry::Absent,
+            ),
+            (
+                r#"extension = { name = 'text "key\u0041" = value', broken = }"#,
+                LogFileEntry::Absent,
+            ),
+        ] {
+            assert_eq!(salvage_log_file(line), expected, "{line}");
         }
     }
 

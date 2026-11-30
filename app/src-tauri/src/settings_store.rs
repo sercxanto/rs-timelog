@@ -209,7 +209,7 @@ impl SettingsDocument {
 
     /// Save only changed fields, provided the opened file is still current.
     /// Both resolved log paths (before and after editing) are protected.
-    pub fn save(&self, settings: &Settings, env: &timelog_core::Env) -> io::Result<()> {
+    pub fn save(self, settings: &Settings, env: &timelog_core::Env) -> io::Result<()> {
         let old = self.settings()?;
         let old_log = crate::state::resolve_log_path(&old, env);
         let new_log = crate::state::resolve_log_path(settings, env);
@@ -234,7 +234,7 @@ impl SettingsDocument {
         let target = self
             .original
             .as_ref()
-            .map_or(self.path.as_path(), |f| &f.target);
+            .map_or_else(|| self.path.clone(), |f| f.target.clone());
         let parent = target
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -246,7 +246,12 @@ impl SettingsDocument {
         ensure_distinct(&self.path, &old_log)?;
         ensure_distinct(&self.path, &new_log)?;
         self.check_current()?;
-        if self.original.is_some() {
+        // MoveFileExW cannot replace the existing destination while our own
+        // snapshot still holds it open. Keep both identities alive through
+        // the final comparison, then release the snapshot before renaming.
+        let existing = self.original.is_some();
+        drop(self);
+        if existing {
             temp.persist(target)?;
         } else {
             temp.persist_noclobber(target)?;
@@ -485,6 +490,8 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), [0xff]);
         #[cfg(unix)]
         {
+            fs::write(&path, b"hours = 7\n").unwrap();
+            let doc = SettingsDocument::open(&path).unwrap();
             fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink("absent", &path).unwrap();
             let error = doc
@@ -682,7 +689,7 @@ mod tests {
             let result = doc.save(&changed(), &test_env(&link));
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-            assert_eq!(doc.settings().unwrap(), active);
+            assert_eq!(load(&link), SettingsLoad::Loaded(active));
             assert_eq!(fs::read_link(link).unwrap(), target);
             assert_eq!(fs::read(target).unwrap(), b"hours = 7\n");
             assert_eq!(names(dir.path()), ["linked.toml", "settings.toml"]);
