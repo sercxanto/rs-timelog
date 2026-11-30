@@ -38,6 +38,7 @@ export const en = {
   entryMaybeNotAdded: (text: string) => `Maybe not added: ${text}`,
   keyboardHelp:
     'Use the arrow keys to select a suggestion and Page Up or Page Down to browse past entries.',
+  startupFailed: 'rs-timelog could not start.',
   welcome: 'Welcome to rs-timelog',
   logFile: 'Log file',
   chooseLogFile: 'Choose log file',

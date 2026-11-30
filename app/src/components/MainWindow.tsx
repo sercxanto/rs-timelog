@@ -86,6 +86,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
         addProblem={addProblem}
         setAddProblem={setAddProblem}
         initialQuery={query}
+        focusEntryOnMount={applied.generation === 0}
         onQuery={setQuery}
         settingsButton={settingsButton}
         onSettings={() => {
@@ -113,6 +114,7 @@ function LogWindow({
   addProblem,
   setAddProblem,
   initialQuery,
+  focusEntryOnMount,
   onQuery,
   settingsButton,
   onSettings,
@@ -123,6 +125,7 @@ function LogWindow({
   addProblem: AppendProblem | null
   setAddProblem: (problem: AppendProblem | null) => void
   initialQuery: string
+  focusEntryOnMount: boolean
   onQuery: (query: string) => void
   settingsButton: RefObject<HTMLButtonElement | null>
   onSettings: () => void
@@ -435,7 +438,7 @@ function LogWindow({
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList view={view} period={displayedPeriod} />
       <div className="entry-line">
-        <EntryInput ref={input} onSubmit={add} draft={draft} />
+        <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
         {dayFooter?.sinceLastMinutes != null && (
           <span className="since-last" role="timer" aria-label={text.timeSinceLastEntry}>
             {formatMinutes(dayFooter.sinceLastMinutes)}

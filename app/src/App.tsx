@@ -1,23 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getStartupState } from './api'
+import type { LanguageView } from './bindings/LanguageView'
 import type { StartupState } from './bindings/StartupState'
 import { FirstStart } from './components/FirstStart'
 import { MainWindow } from './components/MainWindow'
-import { localizedError } from './i18n'
+import { catalogFor, localizedError } from './i18n'
 
 /** The dialog of the first start or the main window. */
 export function App() {
   const [startup, setStartup] = useState<StartupState | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    getStartupState().then(setStartup, (failure) => setError(localizedError(failure, 'en')))
+  const refreshStartup = useCallback((language: LanguageView) => {
+    void getStartupState().then(setStartup, (failure) =>
+      setError(`${catalogFor(language).startupFailed} ${localizedError(failure, language)}`),
+    )
   }, [])
 
-  // The settings are known only once they are saved.
-  function firstStartDone() {
-    getStartupState().then(setStartup, (failure) => setError(localizedError(failure, 'en')))
-  }
+  useEffect(() => {
+    refreshStartup('en')
+  }, [refreshStartup])
 
   if (error) {
     return (
@@ -29,7 +31,9 @@ export function App() {
   // The main window reads the log file, which the user may still have to choose.
   if (!startup) return null
   if (startup.kind === 'firstStart') {
-    return <FirstStart info={startup.info} onDone={firstStartDone} />
+    const { info } = startup
+    // Ask again once the settings are saved, using the known language for errors.
+    return <FirstStart info={info} onDone={() => refreshStartup(info.language)} />
   }
   return <MainWindow settings={startup.settings} />
 }

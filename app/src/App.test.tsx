@@ -84,11 +84,42 @@ describe('App', () => {
     expect(screen.getByText('Log file in use: /chosen/timelog.txt')).toBeTruthy()
   })
 
+  it.each([
+    ['IPC connection failed', 'IPC connection failed'],
+    [
+      {
+        message: 'Could not open the settings file.',
+        localized: {
+          code: 'firstStartOpenSettings',
+          path: '/config/settings.toml',
+          detail: null,
+          field: null,
+          value: null,
+        },
+      },
+      'Die Einstellungsdatei /config/settings.toml konnte nicht geöffnet werden.',
+    ],
+  ])(
+    'reports a startup failure in German after the German first start',
+    async (failure, message) => {
+      vi.mocked(getStartupState)
+        .mockResolvedValueOnce({ kind: 'firstStart', info: firstStartInfo({ language: 'de' }) })
+        .mockRejectedValueOnce(failure)
+      vi.mocked(completeFirstStart).mockResolvedValue(undefined)
+      const user = userEvent.setup()
+      render(<App />)
+      await user.click(await screen.findByRole('button', { name: 'Weiter' }))
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(`rs-timelog konnte nicht gestartet werden. ${message}`)
+      expect(document.documentElement.lang).toBe('de')
+    },
+  )
+
   it('says_why_it_cannot_start', async () => {
     vi.mocked(getStartupState).mockRejectedValue('command get_startup_state not found')
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'command get_startup_state not found',
+      'rs-timelog could not start. command get_startup_state not found',
     )
     expect(getLogView).not.toHaveBeenCalled()
   })

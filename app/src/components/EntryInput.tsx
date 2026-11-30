@@ -49,11 +49,13 @@ export function EntryInput({
   draft,
   onSubmit,
   onTextChange,
+  focusOnMount = true,
   ref,
 }: {
   draft: EntryDraft
   onSubmit: (text: string) => Promise<void>
   onTextChange?: (text: string) => void
+  focusOnMount?: boolean
   ref?: Ref<EntryInputHandle>
 }) {
   const language = useLanguage()
@@ -90,8 +92,8 @@ export function EntryInput({
     [],
   )
   useEffect(() => {
-    if (!document.querySelector('dialog[open]')) input.current?.focus()
-  }, [])
+    if (focusOnMount && !document.querySelector('dialog[open]')) input.current?.focus()
+  }, [focusOnMount])
 
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 

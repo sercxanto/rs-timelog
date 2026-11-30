@@ -871,15 +871,19 @@ it('applies saved preferences immediately and restores focus without clearing ei
   await user.selectOptions(dialog.getByRole('combobox', { name: 'Default view' }), 'grouped')
   const changed = preferences({ language: 'de', detailLevel: 'grouped' })
   changed.status.language = 'de'
-  vi.mocked(savePreferences).mockImplementation(async () => {
-    vi.mocked(getLogView).mockResolvedValue(
-      logView({ detail: 'grouped', logPath: '/logs/other.log' }),
-    )
-    vi.mocked(getFooter).mockResolvedValue(footerView({ atOffice: null, timeLeft: null }))
-    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: changed.status }))
-    return changed
-  })
+  const pending = deferred<typeof changed>()
+  vi.mocked(savePreferences).mockReturnValue(pending.promise)
   await user.click(dialog.getByRole('button', { name: 'Save' }))
+  vi.mocked(getLogView).mockResolvedValue(
+    logView({ detail: 'grouped', logPath: '/logs/other.log' }),
+  )
+  vi.mocked(getFooter).mockResolvedValue(footerView({ atOffice: null, timeLeft: null }))
+  // The real API publishes the refreshed settings before its save promise
+  // completes. Flush both updates in one render to exercise the focus handoff.
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: changed.status }))
+    pending.resolve(changed)
+  })
   expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
     1,
     expect.objectContaining({ language: 'de', detailLevel: 'grouped' }),
