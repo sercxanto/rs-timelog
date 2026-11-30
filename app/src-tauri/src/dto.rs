@@ -215,6 +215,7 @@ pub struct AddEntryResult {
     pub view: Option<DayView>,
     /// What is wrong although the entry is in the file, ready to be shown.
     pub problem: Option<String>,
+    pub warnings: Vec<MessageView>,
 }
 
 /// Whether the log file is there.
@@ -287,6 +288,24 @@ pub enum DiagnosticKindView {
     ByteOrderMark,
 }
 
+/// The effective language for UI text, including before settings exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum LanguageView {
+    En,
+    De,
+}
+
+impl From<timelog_core::Language> for LanguageView {
+    fn from(value: timelog_core::Language) -> Self {
+        match value {
+            timelog_core::Language::En => Self::En,
+            timelog_core::Language::De => Self::De,
+        }
+    }
+}
+
 /// What the user interface shows when the app starts.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -311,6 +330,7 @@ pub struct SettingsStatusView {
     pub adding_disabled: bool,
     /// The log file in use.
     pub log_path: String,
+    pub language: LanguageView,
 }
 
 /// What the dialog of the first start shows.
@@ -334,6 +354,7 @@ pub struct FirstStartInfo {
     pub office_hours: f64,
     /// Time of day at which a new day starts, as `HH:MM`.
     pub virtual_midnight: String,
+    pub language: LanguageView,
 }
 
 /// Where the settings of the first start come from.
@@ -360,6 +381,86 @@ pub enum FirstStartChoice {
     CreateNew { path: String },
 }
 
+/// Language-independent message identifiers used by the frontend catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MessageCode {
+    AppendBlocked,
+    AppendEmptyText,
+    AppendLineBreak,
+    AppendMaybeWritten,
+    AppendNotWritten,
+    AppendSettingsConflict,
+    AppendUtf16,
+    AppendWrittenNotSynced,
+    AppendWrittenNotReread,
+    FirstStartAlreadyCompleted,
+    FirstStartCreateLog,
+    FirstStartInvalidPath,
+    FirstStartNotAbsolute,
+    FirstStartNotFile,
+    FirstStartOpenSettings,
+    FirstStartPathNotUnicode,
+    FirstStartSaveSettings,
+    FirstStartSettingsAppeared,
+    FirstStartUseLog,
+    InvalidDate,
+    LogMissing,
+    OpenLog,
+    OpenLogPathNotUnicode,
+    PreferenceConflict,
+    PreferenceInvalidMidnight,
+    PreferenceIo,
+    PreferenceValidation,
+    ReadLog,
+    ReportCopy,
+    ReportDialog,
+    ReportInvalidRange,
+    ReportMissingFileName,
+    ReportPathExists,
+    ReportPathIsLog,
+    ReportSave,
+    ReportUseFile,
+}
+
+/// The values needed to render a full message, with OS errors as additional details.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MessageView {
+    pub code: MessageCode,
+    pub path: Option<String>,
+    pub value: Option<String>,
+    pub detail: Option<String>,
+}
+
+impl MessageView {
+    pub fn new(code: MessageCode) -> Self {
+        Self {
+            code,
+            path: None,
+            value: None,
+            detail: None,
+        }
+    }
+
+    pub fn with_path(mut self, path: impl std::fmt::Display) -> Self {
+        self.path = Some(path.to_string());
+        self
+    }
+
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    pub fn with_detail(mut self, detail: impl std::fmt::Display) -> Self {
+        self.detail = Some(detail.to_string());
+        self
+    }
+}
+
 /// Why a command failed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -368,14 +469,16 @@ pub struct CommandError {
     pub kind: CommandErrorKind,
     /// Says what happened, ready to be shown.
     pub message: String,
+    pub localized: MessageView,
 }
 
 impl CommandError {
     /// A failure of the sort [`CommandErrorKind::Io`].
-    pub fn io(message: impl Into<String>) -> Self {
+    pub fn io(message: impl Into<String>, localized: MessageView) -> Self {
         Self {
             kind: CommandErrorKind::Io,
             message: message.into(),
+            localized,
         }
     }
 }
@@ -500,6 +603,7 @@ pub struct PreferenceValues {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Preferences {
+    pub unsupported_language: Option<String>,
     pub revision: u32,
     pub values: PreferenceValues,
     pub settings_path: String,
@@ -511,10 +615,18 @@ pub struct Preferences {
 }
 
 #[derive(Debug, Serialize, TS)]
-#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+#[serde(tag = "kind", content = "failure", rename_all = "camelCase")]
 #[ts(export)]
 pub enum PreferenceError {
-    Validation(String),
-    Conflict(String),
-    Io(String),
+    Validation(PreferenceFailure),
+    Conflict(PreferenceFailure),
+    Io(PreferenceFailure),
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreferenceFailure {
+    pub message: String,
+    pub localized: MessageView,
 }

@@ -3441,6 +3441,7 @@ dependencies = [
  "dirs",
  "log",
  "notify-debouncer-mini",
+ "objc2-foundation",
  "same-file",
  "serde",
  "serde_json",
@@ -3456,6 +3457,7 @@ dependencies = [
  "toml_edit 0.25.21+spec-1.1.0",
  "ts-rs",
  "unicode-normalization",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

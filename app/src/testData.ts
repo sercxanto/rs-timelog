@@ -50,7 +50,13 @@ export function chronologicalRows(date: string, entries: DayEntryView[]): LogVie
 
 /** Settings that are fine, changed by `changes`. */
 export function settingsStatus(changes: Partial<SettingsStatusView> = {}): SettingsStatusView {
-  return { error: null, addingDisabled: false, logPath: '/logs/timelog.txt', ...changes }
+  return {
+    language: 'en',
+    error: null,
+    addingDisabled: false,
+    logPath: '/logs/timelog.txt',
+    ...changes,
+  }
 }
 
 /** The footer of today in the middle of a working day, changed by `changes`. */
@@ -72,6 +78,7 @@ export function footerView(changes: Partial<FooterView> = {}): FooterView {
 /** A first start without any trace of gtimelog, changed by `changes`. */
 export function firstStartInfo(changes: Partial<FirstStartInfo> = {}): FirstStartInfo {
   return {
+    language: 'en',
     candidates: [],
     defaultNewPath: '/home/u/.local/share/gtimelog/timelog.txt',
     importSource: 'defaults',

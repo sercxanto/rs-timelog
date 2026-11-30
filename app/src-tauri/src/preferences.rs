@@ -1,6 +1,9 @@
 //! A dialog edits the settings document it opened. Configuration and append
 //! share one lock so an append sees one complete, durably published choice.
-use crate::dto::{PreferenceError, PreferenceValues, Preferences};
+use crate::dto::{
+    MessageCode as Code, MessageView, PreferenceError, PreferenceFailure, PreferenceValues,
+    Preferences,
+};
 use crate::settings_store::SettingsDocument;
 use crate::state::{AppState, Config, resolve_log_path, with_system_env};
 use chrono::NaiveTime;
@@ -35,24 +38,33 @@ impl From<&Settings> for PreferenceValues {
 
 impl From<io::Error> for PreferenceError {
     fn from(error: io::Error) -> Self {
+        let message = error.to_string();
+        let failure = |code| PreferenceFailure {
+            localized: MessageView::new(code).with_detail(&message),
+            message: message.clone(),
+        };
         match error.kind() {
-            io::ErrorKind::AlreadyExists => Self::Conflict(error.to_string()),
+            io::ErrorKind::AlreadyExists => Self::Conflict(failure(Code::PreferenceConflict)),
             io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-                Self::Validation(error.to_string())
+                Self::Validation(failure(Code::PreferenceValidation))
             }
-            _ => Self::Io(error.to_string()),
+            _ => Self::Io(failure(Code::PreferenceIo)),
         }
     }
 }
 
 impl PreferenceValues {
     fn into_settings(self) -> Result<Settings, PreferenceError> {
+        let invalid_midnight = || {
+            PreferenceError::Validation(PreferenceFailure {
+                message: "virtual-midnight must be HH:MM".into(),
+                localized: MessageView::new(Code::PreferenceInvalidMidnight),
+            })
+        };
         let midnight = NaiveTime::parse_from_str(&self.virtual_midnight, "%H:%M")
-            .map_err(|_| PreferenceError::Validation("virtual-midnight must be HH:MM".into()))?;
+            .map_err(|_| invalid_midnight())?;
         if self.virtual_midnight != midnight.format("%H:%M").to_string() {
-            return Err(PreferenceError::Validation(
-                "virtual-midnight must be HH:MM".into(),
-            ));
+            return Err(invalid_midnight());
         }
         Ok(Settings {
             hours: self.hours,
@@ -90,6 +102,11 @@ fn inspect(
     });
     with_system_env(|env| Preferences {
         revision: session.revision,
+        unsupported_language: values
+            .language
+            .as_ref()
+            .filter(|language| !matches!(language.as_str(), "en" | "de"))
+            .cloned(),
         values,
         settings_path: config.settings_path.display().to_string(),
         default_log_path: resolve_log_path(&Settings::default(), env)
@@ -132,10 +149,11 @@ fn save_config(
         .as_ref()
         .filter(|_| session.revision == revision)
     else {
-        return Err(PreferenceError::Conflict(format!(
-            "Reload {} before saving",
-            config.settings_path.display()
-        )));
+        return Err(PreferenceError::Conflict(PreferenceFailure {
+            message: format!("Reload {} before saving", config.settings_path.display()),
+            localized: MessageView::new(Code::PreferenceConflict)
+                .with_path(config.settings_path.display()),
+        }));
     };
     let settings = changes.into_settings()?;
     document.check_current()?;
@@ -236,6 +254,38 @@ mod tests {
         }
         .to_toml()
         .unwrap()
+    }
+
+    #[test]
+    fn old_language_is_reported_and_preserved_until_a_choice_is_made() {
+        use crate::dto::LanguageView;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "language = 'old-value'\n").unwrap();
+        let app = AppState::new(Config::load(path.clone()));
+        let preferences = open(&app);
+        assert_eq!(preferences.status.language, LanguageView::En);
+        assert_eq!(
+            preferences.unsupported_language.as_deref(),
+            Some("old-value")
+        );
+
+        let mut edited = preferences.values;
+        edited.hours = 6.5;
+        let saved = save_config(&app, preferences.revision, edited).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("language = 'old-value'")
+        );
+        assert_eq!(saved.unsupported_language.as_deref(), Some("old-value"));
+
+        let mut edited = saved.values;
+        edited.language = Some("de".into());
+        let saved = save_config(&app, saved.revision, edited).unwrap();
+        assert_eq!(saved.status.language, LanguageView::De);
+        assert_eq!(saved.unsupported_language, None);
     }
 
     #[test]

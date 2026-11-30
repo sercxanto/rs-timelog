@@ -410,7 +410,7 @@ describe('MainWindow', () => {
 
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(logView({ logFileStatus: 'missing' }))
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), problem: null })
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
     vi.mocked(getLogView).mockResolvedValue(logView())
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
@@ -442,7 +442,11 @@ describe('MainWindow', () => {
     const entries: DayEntryView[] = [
       { line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' },
     ]
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView({ entries }), problem: null })
+    vi.mocked(addEntry).mockResolvedValue({
+      view: dayView({ entries }),
+      warnings: [],
+      problem: null,
+    })
     vi.mocked(getLogView).mockResolvedValue(logView({ entries }))
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
@@ -486,7 +490,7 @@ describe('MainWindow', () => {
   it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {
     const { user } = await setup()
     const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
-    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    vi.mocked(addEntry).mockResolvedValue({ view: null, warnings: [], problem })
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(field.value).toBe('')
@@ -501,6 +505,7 @@ describe('MainWindow', () => {
     // The next entry removes it.
     vi.mocked(addEntry).mockResolvedValue({
       view: dayView({ entries: sampleEntries }),
+      warnings: [],
       problem: null,
     })
     await user.type(field, 'Next{Enter}')
@@ -830,7 +835,11 @@ describe('MainWindow', () => {
     await user.type(field(), 'second{Enter}')
     expect(addEntry).toHaveBeenCalledTimes(1)
     await act(() =>
-      writing.resolve({ view: null, problem: 'Added but could not confirm the write.' }),
+      writing.resolve({
+        view: null,
+        warnings: [],
+        problem: 'Added but could not confirm the write.',
+      }),
     )
     expect(field().value).toBe('second')
     expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()

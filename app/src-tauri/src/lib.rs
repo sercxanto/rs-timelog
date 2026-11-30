@@ -5,6 +5,7 @@ pub mod dto;
 pub mod first_start;
 pub mod gtimelog_env;
 pub mod input;
+mod locale;
 pub mod log_cache;
 pub mod preferences;
 pub mod report;

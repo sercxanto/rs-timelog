@@ -2,4 +2,4 @@
 import type { PreferenceValues } from "./PreferenceValues";
 import type { SettingsStatusView } from "./SettingsStatusView";
 
-export type Preferences = { revision: number, values: PreferenceValues, settingsPath: string, defaultLogPath: string, status: SettingsStatusView, documentError: string | null, unknownKeys: Array<string>, missing: boolean, };
+export type Preferences = { unsupportedLanguage: string | null, revision: number, values: PreferenceValues, settingsPath: string, defaultLogPath: string, status: SettingsStatusView, documentError: string | null, unknownKeys: Array<string>, missing: boolean, };

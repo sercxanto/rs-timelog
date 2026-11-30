@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use timelog_core::{
-    Env, GtimelogValues, LOG_FILE_NAME, LogFileEntry, ParsedLog, Settings, expand_tilde,
+    Env, GtimelogValues, LOG_FILE_NAME, Language, LogFileEntry, ParsedLog, Settings, expand_tilde,
     gtimelog_dirs,
 };
 use timelog_file::read_log;
@@ -70,6 +70,17 @@ impl Config {
             log_file_unknown,
             first_start,
         }
+    }
+
+    /// The language used for the current settings, including during first start.
+    pub fn language(&self) -> Language {
+        let locale = self
+            .settings
+            .language
+            .is_none()
+            .then(crate::locale::desktop_locale)
+            .flatten();
+        Language::resolve(self.settings.language.as_deref(), locale.as_deref())
     }
 
     /// The log file: the one of the settings, or else the one gtimelog uses.

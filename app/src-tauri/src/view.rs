@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use chrono::{Days, NaiveDate, NaiveTime};
+use chrono::{Datelike, Days, NaiveDate, NaiveTime};
 use timelog_core::{
-    ActivityRows, DetailLevel, Diagnostic, DiagnosticKind, Direction, EntryKind, ParsedLog, Period,
+    ActivityRows, Diagnostic, DiagnosticKind, Direction, EntryKind, Language, ParsedLog, Period,
     Settings, TimedEntry, Totals, Window, activity_view, format_hhmm, timed_entries, virtual_day,
 };
 use timelog_file::LogFileStatus;
@@ -54,6 +54,7 @@ pub fn build_log_view(
     anchor: NaiveDate,
     today: NaiveDate,
     settings: &Settings,
+    language: Language,
     request: &LogViewRequest,
     source: Source,
 ) -> LogView {
@@ -66,17 +67,19 @@ pub fn build_log_view(
         .expect("a log date has a representable period");
     let entries = timed_entries(&log.entries, window, vm);
     let days = count_days(&entries);
-    let view = activity_view(entries, detail, &settings.log_order, &request.query);
+    let view = activity_view(
+        entries,
+        detail,
+        &settings.log_order,
+        &request.query,
+        language,
+    );
     let search_totals = view.matching_minutes.map(|matching_minutes| {
         if period == Period::Day {
             let week = timed_entries(&log.entries, Window::week(anchor, vm), vm);
             let week_days = count_days(&week).max(1);
-            let week_view = activity_view(
-                week,
-                DetailLevel::Chronological,
-                &settings.log_order,
-                &request.query,
-            );
+            let week_view =
+                activity_view(week, detail, &settings.log_order, &request.query, language);
             let week_minutes = week_view.matching_minutes.unwrap_or_default();
             SearchTotalsView {
                 matching_minutes,
@@ -93,7 +96,7 @@ pub fn build_log_view(
     });
     let rows = match view.rows {
         ActivityRows::Chronological(entries) => LogRowsView::Chronological {
-            sections: day_sections(entries, vm),
+            sections: day_sections(entries, vm, language),
         },
         ActivityRows::Aggregated(groups) => LogRowsView::Aggregated {
             groups: groups
@@ -101,6 +104,18 @@ pub fn build_log_view(
                 .map(|group| ActivityGroupView {
                     label: group.label,
                     kind: entry_kind_view(group.kind),
+                    duration_minutes: group.duration.num_minutes(),
+                })
+                .collect(),
+        },
+        ActivityRows::Categories(groups) => LogRowsView::Aggregated {
+            groups: groups
+                .into_iter()
+                .map(|group| ActivityGroupView {
+                    label: language
+                        .category_label(group.category.as_deref())
+                        .to_owned(),
+                    kind: EntryKindView::Work,
                     duration_minutes: group.duration.num_minutes(),
                 })
                 .collect(),
@@ -118,7 +133,7 @@ pub fn build_log_view(
         period_label: match period {
             Period::Day => anchor.to_string(),
             Period::Week => format!("{} – {}", bounds.first, bounds.last),
-            Period::Month => anchor.format("%B %Y").to_string(),
+            Period::Month => month_label(anchor, language),
         },
         detail: detail.into(),
         report_style: settings.report_style.into(),
@@ -143,7 +158,11 @@ fn totals_view(totals: Totals, divisor: i64) -> TotalsView {
     }
 }
 
-fn day_sections(entries: Vec<TimedEntry>, vm: NaiveTime) -> Vec<LogDaySectionView> {
+fn day_sections(
+    entries: Vec<TimedEntry>,
+    vm: NaiveTime,
+    language: Language,
+) -> Vec<LogDaySectionView> {
     let mut sections = Vec::<LogDaySectionView>::new();
     let mut current = None;
     for entry in entries {
@@ -151,7 +170,7 @@ fn day_sections(entries: Vec<TimedEntry>, vm: NaiveTime) -> Vec<LogDaySectionVie
         if current != Some(date) {
             sections.push(LogDaySectionView {
                 date: date.to_string(),
-                label: date.format("%A, %Y-%m-%d").to_string(),
+                label: day_label(date, language),
                 entries: Vec::new(),
             });
             current = Some(date);
@@ -163,6 +182,46 @@ fn day_sections(entries: Vec<TimedEntry>, vm: NaiveTime) -> Vec<LogDaySectionVie
             .push(entry_view(entry));
     }
     sections
+}
+
+fn month_label(date: NaiveDate, language: Language) -> String {
+    const MONTHS_DE: [&str; 12] = [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ];
+    match language {
+        Language::En => date.format("%B %Y").to_string(),
+        Language::De => format!("{} {}", MONTHS_DE[date.month0() as usize], date.year()),
+    }
+}
+
+fn day_label(date: NaiveDate, language: Language) -> String {
+    const DAYS_DE: [&str; 7] = [
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag",
+        "Sonntag",
+    ];
+    match language {
+        Language::En => date.format("%A, %Y-%m-%d").to_string(),
+        Language::De => format!(
+            "{}, {date}",
+            DAYS_DE[date.weekday().num_days_from_monday() as usize]
+        ),
+    }
 }
 
 fn file_status_view(status: LogFileStatus) -> LogFileStatusView {
@@ -258,6 +317,7 @@ mod tests {
             d(2026, 11, 30),
             d(2026, 12, 1),
             &timelog_core::Settings::default(),
+            Language::En,
             &crate::dto::LogViewRequest {
                 period: crate::dto::PeriodView::Month,
                 ..Default::default()

@@ -1,0 +1,182 @@
+import type { MessageCode } from '../bindings/MessageCode'
+import type { MessageView } from '../bindings/MessageView'
+import type { PeriodView } from '../bindings/PeriodView'
+
+export const en = {
+  period: 'Period',
+  periods: { day: 'Day', week: 'Week', month: 'Month' },
+  previous: (period: PeriodView) =>
+    ({ day: 'Previous day', week: 'Previous week', month: 'Previous month' })[period],
+  next: (period: PeriodView) =>
+    ({ day: 'Next day', week: 'Next week', month: 'Next month' })[period],
+  today: 'Today',
+  reload: 'Reload',
+  reloadLog: 'Reload log',
+  openEditor: 'Open in editor',
+  reports: 'Reports',
+  openReports: 'Reports…',
+  settings: 'Settings',
+  about: 'About rs-timelog',
+  quit: 'Quit',
+  showWindow: 'Show window',
+  view: 'View',
+  views: { chronological: 'Chronological', grouped: 'Grouped by title', summary: 'By category' },
+  search: 'Search',
+  clearSearch: 'Clear search',
+  watchFailed: (detail: string) =>
+    `Changes of the log file are not noticed by themselves: ${detail}. Use Reload.`,
+  entries: 'Entries',
+  newEntry: 'New entry',
+  suggestions: 'Suggestions',
+  timeSinceLastEntry: 'Time since the last entry',
+  add: 'Add',
+  severalLines:
+    'Nothing was inserted: the text has more than one line, but an entry is a single line.',
+  entryNotAdded: (text: string) => `Not added: ${text}`,
+  entryMaybeNotAdded: (text: string) => `Maybe not added: ${text}`,
+  keyboardHelp:
+    'Use the arrow keys to select a suggestion and Page Up or Page Down to browse past entries.',
+  welcome: 'Welcome to rs-timelog',
+  logFile: 'Log file',
+  chooseLogFile: 'Choose log file',
+  useLogFile: (path: string) => `Use ${path}`,
+  createLogFile: (path: string) => `Create new file at ${path}`,
+  chooseOtherFile: 'Choose other file…',
+  continue: 'Continue',
+  importDefaults: 'No gtimelog settings found – using defaults',
+  importNone: (source: string) =>
+    `No settings to take over from gtimelog (${source}) – using defaults`,
+  importKeys: (source: string, keys: string) => `Settings taken from gtimelog (${source}): ${keys}`,
+  firstStartSummary: (hours: number, office: number, midnight: string) =>
+    `Work per day: ${hours} h · Office hours: ${office} h · A new day starts at ${midnight}`,
+  reportCustom: 'Custom range',
+  reportStyle: 'Style',
+  reportStyles: { plain: 'Plain', categorized: 'Categorized' },
+  reportFrom: 'From',
+  reportTo: 'To',
+  reportPreview: 'Report preview',
+  reportLoading: 'Loading report…',
+  reportEnterDates: 'Enter both dates.',
+  reportCopied: 'Report copied.',
+  reportSaved: 'Report saved.',
+  copy: 'Copy',
+  saveAs: 'Save…',
+  close: 'Close',
+  work: (time: string) => `Work: ${time}`,
+  slack: (time: string) => `Slacking: ${time}`,
+  weekTime: (time: string) => `${time} this week`,
+  weekTimePerDay: (week: string, day: string) => `${week} this week, ${day} per day`,
+  timePerDay: (time: string, day: string) => `${time} (${day} per day)`,
+  dayTime: (time: string, context: string) => `${time} (${context})`,
+  workLeft: (time: string, until: string) => `Time left: ${time} (until ${until})`,
+  workOvertime: (finishedAt: string, overtime: string) =>
+    `Time left: 0:00 (should have finished at ${finishedAt}, ${overtime} overtime)`,
+  officeLeft: (present: string, left: string) => `At office: ${present} (${left} left)`,
+  officeOvertime: (present: string, overtime: string) =>
+    `At office: ${present} (${overtime} overtime)`,
+  searchTime: (matching: string, perDay: string, week: string | null) =>
+    week === null
+      ? `Matching time: ${matching} (${perDay} per day)`
+      : `Matching time: ${matching} (${week} this week, ${perDay} per day)`,
+  diagnostic: {
+    invalidLine: 'not an entry',
+    outOfOrder: 'older than a line above',
+    invalidUtf8: 'not valid UTF-8',
+    byteOrderMark: 'byte order mark',
+  },
+  diagnosticCount: (lines: number) =>
+    lines === 1 ? '1 line needs attention' : `${lines} lines need attention`,
+  diagnosticFile: (path: string) => `In ${path}:`,
+  diagnosticLine: (line: number, description: string) => `Line ${line} (${description}):`,
+  settingsInvalid: 'Settings file is invalid – using defaults.',
+  settingsBlocked:
+    'Adding entries is disabled, because the settings file does not tell which log file to use. Fix it and reload settings.',
+  logInUse: (path: string) => `Log file in use: ${path}`,
+  folderMissing: (path: string) =>
+    `The folder of the log file does not exist: ${path}. Adding entries will fail: rs-timelog does not create the folder.`,
+  logMissing: (path: string) => `The log file does not exist: ${path}.`,
+  logWillBeCreated: (path: string) =>
+    `The log file does not exist yet: ${path}. The first entry will create it.`,
+  preferences: {
+    hours: 'Work per day (hours)',
+    officeHours: 'Office hours per day',
+    virtualMidnight: 'Virtual midnight',
+    detailLevel: 'Default view',
+    logOrder: 'Activity order',
+    orders: {
+      'start-time': 'Start time',
+      name: 'Name',
+      duration: 'Duration',
+      'task-list': 'Task list (by name)',
+    },
+    reportStyle: 'Report style',
+    name: 'Name in reports',
+    completion: 'Show suggestions while typing',
+    defaultPath: (path: string) => `Use default log file: ${path}`,
+    customPath: 'Use a different log file',
+    choosePath: 'Choose file…',
+    language: 'Language',
+    systemLanguage: 'System language',
+    unsupportedLanguage: (value: string) =>
+      `This settings file uses the unsupported language “${value}”. English is shown until you select a language.`,
+    closeToTray: 'Keep running in the system tray when the window closes',
+    macClose: 'On macOS, closing the window keeps rs-timelog available in the Dock.',
+    autostart: 'Start rs-timelog when I log in',
+    reload: 'Reload settings',
+    file: (path: string) => `Settings file: ${path}`,
+    unknownKeys: (keys: string) => `Additional settings retained in the file: ${keys}`,
+    missingLogPath: 'The active log file cannot be determined.',
+    saved: 'Settings saved.',
+    cancel: 'Cancel',
+    save: 'Save',
+  },
+  messages: {
+    appendBlocked: ({ path }) =>
+      `The entry was not added because the settings file ${path} does not identify the log file. Fix the file and reload settings.`,
+    appendEmptyText: () => 'There is no text to add.',
+    appendLineBreak: () => 'An entry must fit on a single line.',
+    appendMaybeWritten: ({ path }) =>
+      `Could not save the entry to ${path}. Some or all of it may have been written. Check the end of the file before trying again.`,
+    appendNotWritten: ({ path }) =>
+      `Could not save the entry to ${path}. Nothing was written. You can try again.`,
+    appendSettingsConflict: ({ path }) =>
+      `The entry was not added to ${path} because it conflicts with the settings file.`,
+    appendUtf16: ({ path }) =>
+      `Nothing was added to ${path} because the log file is encoded as UTF-16.`,
+    appendWrittenNotSynced: ({ path }) =>
+      `The entry was added to ${path}, but the system could not confirm that it is safely on disk.`,
+    appendWrittenNotReread: ({ path }) =>
+      `The entry was added, but ${path} could not be read again.`,
+    firstStartAlreadyCompleted: () => 'The first start has already been completed.',
+    firstStartCreateLog: ({ path }) => `Could not create the log file ${path}.`,
+    firstStartInvalidPath: ({ path }) => `The log file path ${path} is invalid.`,
+    firstStartNotAbsolute: ({ path }) => `Choose an absolute path. “${path}” is relative.`,
+    firstStartNotFile: ({ path }) => `${path} is not a file.`,
+    firstStartOpenSettings: ({ path }) => `Could not open the settings file ${path}.`,
+    firstStartPathNotUnicode: ({ path }) =>
+      `The path ${path} contains invalid Unicode and cannot be saved.`,
+    firstStartSaveSettings: ({ path }) => `Could not save the settings to ${path}.`,
+    firstStartSettingsAppeared: ({ path }) =>
+      `A settings file now exists at ${path}. Restart rs-timelog to use it.`,
+    firstStartUseLog: ({ path }) => `Could not use the log file ${path}.`,
+    invalidDate: ({ value }) => `“${value}” is not a valid date (YYYY-MM-DD).`,
+    logMissing: ({ path }) => `Log file does not exist: ${path}.`,
+    openLog: ({ path }) => `Could not open ${path} in the editor.`,
+    openLogPathNotUnicode: ({ path }) =>
+      `Could not open ${path} because the path contains invalid Unicode.`,
+    preferenceConflict: () => 'Settings have changed. Reload settings before saving.',
+    preferenceInvalidMidnight: () => 'Enter virtual midnight in HH:MM format.',
+    preferenceIo: () => 'The settings could not be saved.',
+    preferenceValidation: () => 'One or more settings are invalid.',
+    readLog: ({ path }) => `Could not read ${path}.`,
+    reportCopy: () => 'Could not copy the report.',
+    reportDialog: () => 'Could not open the save dialog.',
+    reportInvalidRange: () => 'The report end date must be on or after its start date.',
+    reportMissingFileName: () => 'Choose a file name for the report.',
+    reportPathExists: ({ path }) => `${path} already exists. Choose a new file name.`,
+    reportPathIsLog: () =>
+      'The report cannot be saved as the log file. Choose a different file name.',
+    reportSave: ({ path }) => `Could not save ${path}.`,
+    reportUseFile: () => 'Could not use the chosen file.',
+  } satisfies Record<MessageCode, (message: MessageView) => string>,
+}
