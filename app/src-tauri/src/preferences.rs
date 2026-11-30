@@ -33,6 +33,18 @@ impl From<&Settings> for PreferenceValues {
     }
 }
 
+impl From<io::Error> for PreferenceError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::AlreadyExists => Self::Conflict(error.to_string()),
+            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
+                Self::Validation(error.to_string())
+            }
+            _ => Self::Io(error.to_string()),
+        }
+    }
+}
+
 impl PreferenceValues {
     fn into_settings(self) -> Result<Settings, PreferenceError> {
         let midnight = NaiveTime::parse_from_str(&self.virtual_midnight, "%H:%M")
@@ -105,7 +117,7 @@ fn open(state: &AppState) -> Preferences {
     )
 }
 
-fn save(
+fn save_config(
     state: &AppState,
     revision: u32,
     changes: PreferenceValues,
@@ -115,23 +127,21 @@ fn save(
         .preferences
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if session.revision != revision || session.document.is_none() {
+    let Some(document) = session
+        .document
+        .as_ref()
+        .filter(|_| session.revision == revision)
+    else {
         return Err(PreferenceError::Conflict(format!(
             "Reload {} before saving",
             config.settings_path.display()
         )));
-    }
+    };
     let settings = changes.into_settings()?;
+    document.check_current()?;
     with_system_env(|env| {
         crate::settings_store::ensure_distinct(&config.settings_path, &config.log_path_in(env))?;
         SettingsDocument::save_open(&mut session.document, &settings, env)
-    })
-    .map_err(|e| match e.kind() {
-        io::ErrorKind::AlreadyExists => PreferenceError::Conflict(e.to_string()),
-        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-            PreferenceError::Validation(e.to_string())
-        }
-        _ => PreferenceError::Io(e.to_string()),
     })?;
     config.settings = settings;
     config.settings_error = None;
@@ -145,7 +155,7 @@ fn save(
     ))
 }
 
-fn reload(state: &AppState) -> Preferences {
+fn reload_config(state: &AppState) -> Preferences {
     let mut config = state.lock();
     let path = config.settings_path.clone();
     let (load, entry, document) = crate::settings_store::read_document(&path);
@@ -168,6 +178,23 @@ fn reload(state: &AppState) -> Preferences {
     )
 }
 
+fn save(
+    state: &AppState,
+    revision: u32,
+    changes: PreferenceValues,
+    emit: impl Fn(&'static str) + Send + 'static,
+) -> Result<Preferences, PreferenceError> {
+    let applied = save_config(state, revision, changes)?;
+    crate::watch_log_events(state, emit);
+    Ok(applied)
+}
+
+fn reload(state: &AppState, emit: impl Fn(&'static str) + Send + 'static) -> Preferences {
+    let applied = reload_config(state);
+    crate::watch_log_events(state, emit);
+    applied
+}
+
 #[tauri::command(async)]
 pub fn get_preferences(state: State<'_, AppState>) -> Preferences {
     open(&state)
@@ -180,16 +207,17 @@ pub fn save_preferences(
     expected_revision: u32,
     changes: PreferenceValues,
 ) -> Result<Preferences, PreferenceError> {
-    let applied = save(&state, expected_revision, changes)?;
-    crate::watch_log_file(&app);
-    Ok(applied)
+    save(
+        &state,
+        expected_revision,
+        changes,
+        crate::log_change_emitter(&app),
+    )
 }
 
 #[tauri::command(async)]
 pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Preferences {
-    let applied = reload(&state);
-    crate::watch_log_file(&app);
-    applied
+    reload(&state, crate::log_change_emitter(&app))
 }
 #[cfg(test)]
 mod tests {
@@ -211,6 +239,67 @@ mod tests {
     }
 
     #[test]
+    fn replacing_the_open_document_with_a_directory_or_invalid_bytes_is_a_conflict() {
+        for directory in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("settings.toml");
+            let log = dir.path().join("sample.txt");
+            // Some systems hold an existing file name until all handles close.
+            // Opening a missing destination exercises the directory conflict there too.
+            if !directory {
+                fs::write(&path, config_for(&log)).unwrap();
+            }
+            let mut config = Config::load(path.clone());
+            config.settings.log_file = Some(log);
+            let state = AppState::new(config);
+            let prefs = open(&state);
+            if directory {
+                fs::create_dir(&path).unwrap();
+            } else {
+                fs::write(&path, [0xff]).unwrap();
+            }
+            assert!(matches!(
+                save_config(&state, prefs.revision, prefs.values),
+                Err(PreferenceError::Conflict(_))
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_the_open_document_with_a_dangling_link_is_a_conflict() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, config_for(&dir.path().join("sample.txt"))).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        let prefs = open(&state);
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing"), &path).unwrap();
+        assert!(matches!(
+            save_config(&state, prefs.revision, prefs.values),
+            Err(PreferenceError::Conflict(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_revision_is_io_and_can_be_retried_when_access_is_restored() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, config_for(&dir.path().join("sample.txt"))).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        let prefs = open(&state);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&path).is_ok() {
+            return;
+        }
+        let failed = save_config(&state, prefs.revision, prefs.values.clone());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(failed, Err(PreferenceError::Io(_))), "{failed:?}");
+        save_config(&state, prefs.revision, prefs.values).unwrap();
+    }
+    #[test]
     fn repaired_file_needs_reload_before_the_disabled_editor_can_save() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("settings.toml");
@@ -219,9 +308,9 @@ mod tests {
         fs::write(&path, config_for(&dir.path().join("safe.txt"))).unwrap();
         let prefs = open(&state);
         assert!(prefs.document_error.is_some());
-        assert!(save(&state, prefs.revision, prefs.values).is_err());
+        assert!(save_config(&state, prefs.revision, prefs.values).is_err());
         assert!(state.lock().log_file_unknown);
-        assert!(reload(&state).document_error.is_none());
+        assert!(reload_config(&state).document_error.is_none());
     }
 
     #[test]
@@ -236,7 +325,7 @@ mod tests {
         let state = AppState::new(Config::load(path.clone()));
         fs::write(&path, "log-file = 42\n").unwrap();
         for _ in 0..2 {
-            let damaged = reload(&state);
+            let damaged = reload_config(&state);
             assert!(damaged.document_error.is_some() && damaged.status.adding_disabled);
             assert!(
                 crate::commands::add_entry_at(&state, "blocked", now, timelog_file::read_log)
@@ -246,7 +335,7 @@ mod tests {
             assert_eq!(fs::read(&b).unwrap(), b"# original B\n");
         }
         fs::write(&path, config_for(&b)).unwrap();
-        let repaired = reload(&state);
+        let repaired = reload_config(&state);
         assert_eq!(repaired.status.log_path, b.to_str().unwrap());
         assert!(repaired.document_error.is_none() && !repaired.status.adding_disabled);
         crate::commands::add_entry_at(&state, "only once", now, timelog_file::read_log).unwrap();
@@ -291,9 +380,27 @@ mod tests {
             input::suggestions(&state, "Activity").unwrap()[0].text,
             "Activity A"
         );
-        let mut prefs = open(&state);
+        let (old_send, old_events) = mpsc::channel();
+        let mut prefs = reload(&state, move |event| {
+            let _ = old_send.send(event);
+        });
+        fs::write(&a, old).unwrap();
+        assert_eq!(
+            old_events.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "log-changed"
+        );
+        let (send, recv) = mpsc::channel();
         prefs.values.log_file = Some(b.to_str().unwrap().into());
-        save(&state, prefs.revision, prefs.values).unwrap();
+        save(&state, prefs.revision, prefs.values, move |event| {
+            let _ = send.send(event);
+        })
+        .unwrap();
+        // Drain duplicate notifications queued by a platform watcher.
+        while old_events.try_recv().is_ok() {}
+        assert_eq!(
+            old_events.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
         assert_eq!(view().log_path, b.to_str().unwrap());
         assert_eq!(
             input::suggestions(&state, "Activity").unwrap()[0].text,
@@ -337,16 +444,16 @@ mod tests {
                 .message
                 .contains("log file")
         );
-        let (send, recv) = mpsc::channel();
-        state.watch_log(move || {
-            let _ = send.send(());
-        });
+
         writeln!(
             fs::OpenOptions::new().append(true).open(&b).unwrap(),
             "2026-11-26 10:00: External B"
         )
         .unwrap();
-        recv.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            recv.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "log-changed"
+        );
         view();
         assert_eq!(
             input::suggestions(&state, "External").unwrap()[0].text,
@@ -381,14 +488,14 @@ mod tests {
         let rev = opened.revision;
         let mut changes = opened.values;
         changes.log_file = Some("relative".into());
-        assert!(save(&state, rev, changes.clone()).is_err());
+        assert!(save_config(&state, rev, changes.clone()).is_err());
         assert_eq!(state.log_path(), a);
         changes.log_file = Some(b.to_str().unwrap().into());
-        let applied = save(&state, rev, changes.clone()).unwrap();
+        let applied = save_config(&state, rev, changes.clone()).unwrap();
         assert_eq!(state.log_path(), b);
         fs::write(&path, "hours = 7\n").unwrap();
         assert!(matches!(
-            save(&state, applied.revision, changes),
+            save_config(&state, applied.revision, changes),
             Err(PreferenceError::Conflict(_))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "hours = 7\n");

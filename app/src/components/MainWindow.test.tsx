@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
+  browseHistory,
   getLogView,
   getFooter,
   getSuggestions,
@@ -769,5 +770,69 @@ describe('MainWindow', () => {
     expect((screen.getByRole('combobox', { name: 'New entry' }) as HTMLInputElement).value).toBe(
       'draft',
     )
+  })
+  it('retains the pending append, draft and warning across a preferences reload', async () => {
+    const { user } = await setup()
+    const waiting = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValue(waiting.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'unfinished{Enter}')
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await act(() =>
+      waiting.reject({ kind: 'maybeWritten', message: 'Check the log before retrying.' }),
+    )
+    expect(field().value).toBe('unfinished')
+    expect(await screen.findByText('Check the log before retrying.')).toBeTruthy()
+    expect(addEntry).toHaveBeenCalledTimes(1)
+  })
+  it('ignores a history result from the previous log while retaining the shared draft', async () => {
+    const { user } = await setup()
+    const late = deferred<Awaited<ReturnType<typeof browseHistory>>>()
+    vi.mocked(browseHistory).mockReturnValue(late.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'draft{PageUp}')
+    expect(browseHistory).toHaveBeenCalled()
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await act(() => late.resolve({ text: 'draft from A', position: 1 }))
+    expect(field().value).toBe('draft')
+  })
+
+  it('receives subsequent log changes through the new listener after applying preferences', async () => {
+    await setup()
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    const listener = vi.mocked(onLogChanged).mock.lastCall![0]
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({
+        entries: [
+          { line: 2, time: '10:00', durationMinutes: 15, text: 'external B', kind: 'work' },
+        ],
+      }),
+    )
+    await act(async () => listener())
+    expect(rows()).toEqual([['10:00', '0:15', 'external B']])
+  })
+
+  it('preserves a late durability warning and prevents resubmission while append is pending', async () => {
+    const { user } = await setup()
+    const writing = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValue(writing.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'first{Enter}')
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await user.type(field(), 'second{Enter}')
+    expect(addEntry).toHaveBeenCalledTimes(1)
+    await act(() =>
+      writing.resolve({ view: null, problem: 'Added but could not confirm the write.' }),
+    )
+    expect(field().value).toBe('second')
+    expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()
   })
 })

@@ -11,6 +11,7 @@ import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import { onLogChanged, onWindowFocus, openInEditor } from '../api'
 import { errorMessage, formatMinutes } from '../format'
+import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
 import { useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
@@ -35,7 +36,8 @@ function keepFocus(event: MouseEvent) {
  */
 export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [applied, setApplied] = useState({ settings, generation: 0 })
-  const [text, setText] = useState('')
+  const draft = useEntryDraft()
+  const [addProblem, setAddProblem] = useState<string | null>(null)
   useEffect(() => {
     function apply(event: Event) {
       const status = (event as CustomEvent<SettingsStatusView>).detail
@@ -45,20 +47,28 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
     return () => window.removeEventListener('preferences-applied', apply)
   }, [])
   return (
-    <LogWindow key={applied.generation} settings={applied.settings} text={text} setText={setText} />
+    <LogWindow
+      key={applied.generation}
+      settings={applied.settings}
+      draft={draft}
+      addProblem={addProblem}
+      setAddProblem={setAddProblem}
+    />
   )
 }
 
 function LogWindow({
   settings,
-  text,
-  setText,
+  draft,
+  addProblem,
+  setAddProblem,
 }: {
   settings: SettingsStatusView
-  text: string
-  setText: (value: string) => void
+  draft: EntryDraft
+  addProblem: string | null
+  setAddProblem: (problem: string | null) => void
 }) {
-  const { view, displayedPeriod, selection, error, addProblem, select, reload, add } = useLogView()
+  const { view, displayedPeriod, selection, error, select, reload, add } = useLogView(setAddProblem)
   const { period, detail, query } = selection
   const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
     null,
@@ -74,7 +84,7 @@ function LogWindow({
   const isDay = displayedPeriod === 'day'
   const footer = useFooter(
     isDay || view?.followsToday ? view?.anchorDate : undefined,
-    isDay ? text : '',
+    isDay ? draft.text : '',
     view,
   )
   const dayFooter = isDay && footer?.date === view?.anchorDate ? footer : null
@@ -296,7 +306,7 @@ function LogWindow({
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList view={view} period={displayedPeriod} />
       <div className="entry-line">
-        <EntryInput ref={input} onSubmit={add} initialText={text} onTextChange={setText} />
+        <EntryInput ref={input} onSubmit={add} draft={draft} />
         {dayFooter?.sinceLastMinutes != null && (
           <span className="since-last" role="timer" aria-label="Time since the last entry">
             {formatMinutes(dayFooter.sinceLastMinutes)}

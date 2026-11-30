@@ -83,12 +83,19 @@ fn focus_main_window(app: &AppHandle) {
 /// Watches the log file in use, in place of the one watched before, and tells
 /// the user interface about its changes.
 fn watch_log_file(app: &AppHandle) {
+    watch_log_events(&app.state::<AppState>(), log_change_emitter(app));
+}
+
+fn log_change_emitter(app: &AppHandle) -> impl Fn(&'static str) + Send + 'static {
     let handle = app.clone();
-    // The callback only sends the event: it must not wait for the state, which
-    // a command replacing the watcher may be holding.
-    app.state::<AppState>().watch_log(move || {
-        if let Err(error) = handle.emit(LOG_CHANGED_EVENT, ()) {
-            log::warn!("Could not send {LOG_CHANGED_EVENT}: {error}");
+    move |event| {
+        if let Err(error) = handle.emit(event, ()) {
+            log::warn!("Could not send {event}: {error}");
         }
-    });
+    }
+}
+
+fn watch_log_events(state: &AppState, emit: impl Fn(&'static str) + Send + 'static) {
+    // A callback must not acquire the config lock during watcher replacement.
+    state.watch_log(move || emit(LOG_CHANGED_EVENT));
 }

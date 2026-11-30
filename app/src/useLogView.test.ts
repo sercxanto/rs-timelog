@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addEntry, getLogView } from './api'
@@ -32,9 +33,14 @@ function onThe26th({ date }: LogViewRequest): Promise<LogView> {
   return Promise.resolve(date === yesterday.anchorDate ? yesterday : today)
 }
 
+function useViewWithAppendStatus() {
+  const [addProblem, setAddProblem] = useState<string | null>(null)
+  return { ...useLogView(setAddProblem), addProblem }
+}
+
 /** Renders the hook and waits for the first view. */
 async function setup() {
-  const hook = renderHook(() => useLogView())
+  const hook = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(hook.result.current.view).not.toBeNull())
   return hook.result
 }
@@ -259,7 +265,7 @@ describe('useLogView', () => {
 
 it('a_late_search_cannot_replace_the_newer_view', async () => {
   vi.mocked(getLogView).mockResolvedValue(logView())
-  const { result } = renderHook(useLogView)
+  const { result } = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(result.current.view).not.toBeNull())
 
   const olderSearch = deferred<LogView>()
@@ -284,7 +290,7 @@ it('an_append_does_not_undo_navigation', async () => {
   const adding = deferred<AddEntryResult>()
   vi.mocked(addEntry).mockReturnValue(adding.promise)
   vi.mocked(getLogView).mockResolvedValue(logView())
-  const { result } = renderHook(useLogView)
+  const { result } = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(result.current.view).not.toBeNull())
 
   let done!: Promise<void>

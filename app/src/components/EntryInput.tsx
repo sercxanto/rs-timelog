@@ -13,7 +13,7 @@ import {
 } from 'react'
 import { browseHistory, getSuggestions } from '../api'
 import type { SuggestionView } from '../bindings/SuggestionView'
-import { errorMessage } from '../format'
+import type { EntryDraft } from '../useEntryDraft'
 import { SuggestionList } from './SuggestionList'
 
 const LINE_BREAK = /[\r\n]/
@@ -48,24 +48,17 @@ export interface EntryInputHandle {
  * gives the parent a way to put the cursor into the field.
  */
 export function EntryInput({
-  initialText = '',
+  draft,
   onSubmit,
   onTextChange,
   ref,
 }: {
-  initialText?: string
+  draft: EntryDraft
   onSubmit: (text: string) => Promise<void>
   onTextChange?: (text: string) => void
   ref?: Ref<EntryInputHandle>
 }) {
-  const [text, setText] = useState(initialText)
-  // Why the last submit failed, and the text it did not add if the field holds
-  // other text by now. `maybeWritten` says that it may be in the file after all.
-  const [failure, setFailure] = useState<{
-    message: string
-    notAdded: string | null
-    maybeWritten: boolean
-  } | null>(null)
+  const { text, failure, current, put } = draft
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([])
@@ -73,16 +66,12 @@ export function EntryInput({
   const [selected, setSelected] = useState<number | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  // The text in the field, which is ahead of `text` until React has rendered.
-  const current = useRef(initialText)
-  // A second submit while one is under way could add an entry twice over.
-  const pending = useRef(false)
   // Number of the latest request for suggestions whose response may be shown.
   const latestSuggestions = useRef(0)
   // Where paging through the history has got to, 0 for the text as typed, and
   // that text.
   const position = useRef(0)
-  const undo = useRef(initialText)
+  const undo = useRef(text)
   // Changed by the user's every change, which outdates the steps under way.
   const edits = useRef(0)
   // The steps through the history, one after the other.
@@ -93,6 +82,13 @@ export function EntryInput({
   const compositionEnded = useRef<number | null>(null)
   const listId = useId()
 
+  // An old history response must never replace the draft in the new log.
+  useLayoutEffect(
+    () => () => {
+      edits.current += 1
+    },
+    [],
+  )
   useEffect(() => input.current?.focus(), [])
 
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
@@ -133,12 +129,6 @@ export function EntryInput({
   function forgetHistory() {
     position.current = 0
     edits.current += 1
-  }
-
-  /** Puts `next` into the field. */
-  function put(next: string) {
-    current.current = next
-    setText(next)
   }
 
   /** What the user has typed or pasted. */
@@ -209,32 +199,9 @@ export function EntryInput({
   async function submit() {
     setRefused(false)
     close()
-    const entry = current.current
-    if (pending.current || !entry.trim()) return
-    pending.current = true
     forgetHistory()
-    setFailure(null)
-    // The field is free at once, and the text comes back if it is not added.
-    put('')
-    try {
-      await onSubmit(entry)
-    } catch (rejection) {
-      const message = errorMessage(rejection)
-      const maybeWritten =
-        typeof rejection === 'object' &&
-        rejection !== null &&
-        'kind' in rejection &&
-        rejection.kind === 'maybeWritten'
-      if (current.current === '') {
-        put(entry)
-        setFailure({ message, notAdded: null, maybeWritten })
-      } else {
-        setFailure({ message, notAdded: entry, maybeWritten })
-      }
-    } finally {
-      pending.current = false
-      input.current?.focus()
-    }
+    await draft.submit(onSubmit)
+    input.current?.focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {

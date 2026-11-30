@@ -9,11 +9,10 @@ type Selection = Omit<LogViewRequest, 'refresh'>
 const initialSelection: Selection = { date: null, period: 'day', detail: null, query: '' }
 
 /** The requested log view and the last successful response. */
-export function useLogView() {
+export function useLogView(setAddProblem: (problem: string | null) => void) {
   const [displayed, setDisplayed] = useState<{ view: LogView; period: PeriodView } | null>(null)
   const [selection, setSelection] = useState(initialSelection)
   const [error, setError] = useState<string | null>(null)
-  const [addProblem, setAddProblem] = useState<string | null>(null)
   const wanted = useRef(initialSelection)
   const latest = useRef(0)
   const refreshing = useRef<Promise<LogView> | null>(null)
@@ -90,7 +89,7 @@ export function useLogView() {
         void load(false)
       }
     },
-    [choose, load],
+    [choose, load, setAddProblem],
   )
 
   useEffect(() => {
@@ -102,7 +101,6 @@ export function useLogView() {
     displayedPeriod: displayed?.period,
     selection,
     error,
-    addProblem,
     select,
     reload,
     add,

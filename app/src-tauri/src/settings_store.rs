@@ -97,6 +97,12 @@ impl Snapshot {
             }
         }
         let target = fs::canonicalize(path)?;
+        if fs::metadata(&target)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                target.display().to_string(),
+            ));
+        }
         let mut file = fs::File::open(&target)?;
         let identity = Handle::from_file(file.try_clone()?)?;
         let mut content = String::new();
@@ -290,17 +296,27 @@ impl SettingsDocument {
         Ok(())
     }
 
-    fn check_current(&self) -> io::Result<()> {
-        if !Snapshot::read(&self.path).is_ok_and(|current| current == self.original) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!(
-                    "{} changed; reload settings before saving",
-                    self.path.display()
-                ),
-            ));
+    pub(crate) fn check_current(&self) -> io::Result<()> {
+        match Snapshot::read(&self.path) {
+            Ok(current) if current == self.original => return Ok(()),
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidData
+                        | io::ErrorKind::NotFound
+                        | io::ErrorKind::IsADirectory
+                        | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(e) => return Err(e),
         }
-        Ok(())
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} changed; reload settings before saving",
+                self.path.display()
+            ),
+        ))
     }
 }
 
@@ -506,6 +522,21 @@ mod tests {
         save(&path, &draft).unwrap();
         assert_eq!(fs::read(log).unwrap(), b"synthetic log");
         assert_eq!(load(&path), SettingsLoad::Loaded(draft));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checking_a_revision_preserves_the_read_error_kind() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, path) = settings_file(b"hours = 7");
+        let doc = SettingsDocument::open(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&path).is_err() {
+            assert_eq!(
+                doc.check_current().unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
     }
 
     #[test]
