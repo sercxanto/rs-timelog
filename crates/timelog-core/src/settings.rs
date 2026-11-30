@@ -185,19 +185,29 @@ fn has_log_file_key(value: &toml::Value) -> bool {
 fn salvage_from_lines(content: &str) -> LogFileEntry {
     // A lone CR ends no line in TOML, but must not hide an entry here.
     let lines: Vec<&str> = content.split(['\n', '\r']).map(str::trim_start).collect();
-    // A quoted key (also in an inline table) may spell log-file with Unicode
-    // escapes. With broken syntax its position is not reliably recoverable.
-    if lines.iter().any(|line| {
-        !line.starts_with('#')
-            && (line.contains("\\u") || line.contains("\\U"))
-            && !starts_with_key(line)
-            && (line.contains('=') || line.starts_with('['))
-    }) {
-        return LogFileEntry::Unreadable;
-    }
-    if lines.iter().any(|line| {
-        line.contains("log_file") && is_log_file_entry(&line.replace("log_file", LOG_FILE_KEY))
-    }) {
+    // An independently parseable line has unambiguous keys and values even
+    // when a different line broke the document. Detect nested and escaped
+    // keys without mistaking escapes or prose in string values for keys.
+    let ambiguous = lines.iter().any(|line| {
+        if line.starts_with('#')
+            || ![LOG_FILE_KEY, "log_file", "\\u", "\\U"]
+                .iter()
+                .any(|s| line.contains(s))
+        {
+            return false;
+        }
+        if let Ok(table) = toml::from_str::<toml::Table>(line) {
+            return table.contains_key("log_file")
+                || table.values().any(has_log_file_key)
+                || (table.contains_key(LOG_FILE_KEY) && !starts_with_key(line));
+        }
+        let key = line.split_once('=').map_or(*line, |(key, _)| key);
+        key.contains("\\u")
+            || key.contains("\\U")
+            || is_log_file_entry(&line.replace("log_file", LOG_FILE_KEY))
+                && line.contains("log_file")
+    });
+    if ambiguous {
         return LogFileEntry::Unreadable;
     }
     let mut entries = (0..lines.len()).filter(|&at| is_log_file_entry(lines[at]));
@@ -753,6 +763,22 @@ hours = broken"#
             ),
             LogFileEntry::Unreadable
         );
+    }
+
+    #[test]
+    fn damaged_toml_preserves_the_path_decision_for_dotted_keys_and_escaped_values() {
+        for (line, expected) in [
+            ("extension.log-file.child = 'x'", LogFileEntry::Unreadable),
+            (r#"name = "\u0041""#, LogFileEntry::Absent),
+        ] {
+            for suffix in ["", "\nhours = broken"] {
+                assert_eq!(
+                    salvage_log_file(&format!("{line}{suffix}")),
+                    expected,
+                    "{line}{suffix}"
+                );
+            }
+        }
     }
 
     #[test]

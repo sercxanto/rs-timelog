@@ -255,7 +255,7 @@ impl SettingsDocument {
     }
 
     fn check_current(&self) -> io::Result<()> {
-        if Snapshot::read(&self.path)? != self.original {
+        if !Snapshot::read(&self.path).is_ok_and(|current| current == self.original) {
             return Err(io::Error::other(format!(
                 "{} changed; reload settings before saving",
                 self.path.display()
@@ -268,10 +268,12 @@ impl SettingsDocument {
 pub fn ensure_distinct(settings: &Path, log: &Path) -> io::Result<()> {
     let same = match same_file::is_same_file(settings, log) {
         Ok(result) => result,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            settings == log || crate::report::is_log_path(settings, log.to_owned())?
+        }
         Err(e) => return Err(e),
     };
-    if same || settings == log || crate::report::is_log_path(settings, log.to_owned())? {
+    if same {
         return Err(invalid(format!(
             "settings and log refer to the same file: {}",
             settings.display()
@@ -450,6 +452,54 @@ mod tests {
     }
 
     #[test]
+    fn separate_existing_files_with_case_only_name_differences_are_usable() {
+        let (dir, path) = settings_file(b"hours = 7\n");
+        let log = dir.path().join("SETTINGS.toml");
+        if log.exists() {
+            return;
+        } // This filesystem folds case.
+        fs::write(&log, b"synthetic log").unwrap();
+        ensure_distinct(&path, &log).unwrap();
+        let draft = Settings {
+            log_file: Some(log.clone()),
+            ..changed()
+        };
+        save(&path, &draft).unwrap();
+        assert_eq!(fs::read(log).unwrap(), b"synthetic log");
+        assert_eq!(load(&path), SettingsLoad::Loaded(draft));
+    }
+
+    #[test]
+    fn unreadable_external_replacement_names_path_and_requests_reload() {
+        let (_dir, path) = settings_file(b"hours = 7\n");
+        let doc = SettingsDocument::open(&path).unwrap();
+        fs::write(&path, [0xff]).unwrap();
+        let error = doc
+            .save(&changed(), &test_env(&path))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("reload") && error.contains(path.to_str().unwrap()),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), [0xff]);
+        #[cfg(unix)]
+        {
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink("absent", &path).unwrap();
+            let error = doc
+                .save(&changed(), &test_env(&path))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("reload") && error.contains(path.to_str().unwrap()),
+                "{error}"
+            );
+            assert_eq!(fs::read_link(path).unwrap(), Path::new("absent"));
+        }
+    }
+
+    #[test]
     fn missing_file_is_missing() {
         let directory = TempDir::new().unwrap();
         assert_eq!(
@@ -614,6 +664,28 @@ mod tests {
             assert!(!target.exists());
             assert!(matches!(load(&first), SettingsLoad::Invalid(_)));
             assert_eq!(names(&config), ["second.toml", "settings.toml"]);
+        }
+
+        #[test]
+        fn temporary_file_creation_failure_preserves_opened_settings_and_link() {
+            use std::os::unix::fs::PermissionsExt;
+            let (dir, target) = settings_file(b"hours = 7\n");
+            let link = dir.path().join("linked.toml");
+            symlink(&target, &link).unwrap();
+            let doc = SettingsDocument::open(&link).unwrap();
+            let active = doc.settings().unwrap();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+            if NamedTempFile::new_in(dir.path()).is_ok() {
+                fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+                return; // A privileged test process can bypass directory permissions.
+            }
+            let result = doc.save(&changed(), &test_env(&link));
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(doc.settings().unwrap(), active);
+            assert_eq!(fs::read_link(link).unwrap(), target);
+            assert_eq!(fs::read(target).unwrap(), b"hours = 7\n");
+            assert_eq!(names(dir.path()), ["linked.toml", "settings.toml"]);
         }
 
         #[test]
