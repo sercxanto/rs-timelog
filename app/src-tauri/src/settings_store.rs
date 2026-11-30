@@ -2,16 +2,15 @@
 //!
 //! This is about the settings file only. The log file is never touched here.
 
+use same_file::Handle;
 use std::fmt::Display;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use toml_edit::DocumentMut;
 
 use tempfile::NamedTempFile;
 use timelog_core::{LogFileEntry, Settings, salvage_log_file};
-
-/// How many symbolic links in a row are followed, as many as Linux does.
-const MAX_LINKS: usize = 40;
 
 /// What reading the settings file gave.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,68 +32,266 @@ pub fn load(path: &Path) -> SettingsLoad {
 /// use even if the file cannot be used otherwise.
 pub fn load_with_log_file(path: &Path) -> (SettingsLoad, LogFileEntry) {
     let invalid = |why: &dyn Display| SettingsLoad::Invalid(format!("{}: {why}", path.display()));
-    match fs::read_to_string(path) {
-        Ok(content) => match Settings::from_toml(&content) {
-            Ok(settings) => {
-                let entry = settings
-                    .log_file
-                    .clone()
-                    .map_or(LogFileEntry::Absent, LogFileEntry::Path);
-                (SettingsLoad::Loaded(settings), entry)
+    match Snapshot::read(path) {
+        Ok(None) => (SettingsLoad::Missing, LogFileEntry::Absent),
+        Err(e) => (invalid(&e), LogFileEntry::Unreadable),
+        Ok(Some(snapshot)) => {
+            let entry = match checked_log_entry(&snapshot.content) {
+                Ok(entry) => entry,
+                Err(e) => return (invalid(&e), LogFileEntry::Unreadable),
+            };
+            match Settings::from_toml(&snapshot.content) {
+                Ok(settings) => (SettingsLoad::Loaded(settings), entry),
+                Err(e) => (invalid(&e), entry),
             }
-            Err(error) => (invalid(&error), salvage_log_file(&content)),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            (SettingsLoad::Missing, LogFileEntry::Absent)
         }
-        // Whatever the file says about the log file is not known.
-        Err(error) => (invalid(&error), LogFileEntry::Unreadable),
     }
 }
 
-/// Writes the settings file at `path`, creating missing directories. If `path`
-/// is a symbolic link, the file it leads to is written and the link stays.
-///
-/// The settings are written to a temporary file next to that file, which then
-/// takes its place. So the file is complete at any time.
-///
-/// # Errors
-///
-/// Fails if a directory or the file cannot be written. An existing file is then
-/// left as it is.
-pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
-    let path = &link_target(path)?;
-    // A bare file name has the empty path as its parent.
-    let directory = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(directory)?;
-    // Dropping the temporary file removes it, should anything fail.
-    let mut file = NamedTempFile::new_in(directory)?;
-    file.write_all(settings.to_toml().as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
+fn checked_log_entry(content: &str) -> io::Result<LogFileEntry> {
+    let entry = salvage_log_file(content);
+    match &entry {
+        LogFileEntry::Path(path) => {
+            timelog_core::settings::resolve_override(path, &dirs::home_dir().unwrap_or_default())
+                .map_err(|e| invalid(format!("{e}: {path:?}")))?;
+        }
+        LogFileEntry::Unreadable => {
+            return Err(invalid(
+                "ambiguous or unreadable log-file (check log_file and nested keys)",
+            ));
+        }
+        LogFileEntry::Absent => {}
+    }
+    Ok(entry)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Snapshot {
+    target: PathBuf,
+    identity: Handle,
+    content: String,
+}
+
+impl Snapshot {
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            other => {
+                other?;
+            }
+        }
+        let target = fs::canonicalize(path)?;
+        let mut file = fs::File::open(&target)?;
+        let identity = Handle::from_file(file.try_clone()?)?;
+        let mut content = String::new();
+        file.read_to_string(&mut content)?;
+        Ok(Some(Self {
+            target,
+            identity,
+            content,
+        }))
+    }
+}
+
+/// The exact file and bytes present when an edit started.
+#[derive(Debug)]
+pub struct SettingsDocument {
+    path: PathBuf,
+    original: Option<Snapshot>,
+}
+
+fn invalid(error: impl Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn parse_doc(text: &str) -> io::Result<DocumentMut> {
+    text.parse().map_err(invalid)
+}
+
+/// Replace only the original token ranges. Reprinting even a lossless TOML
+/// tree would normalize the BOM and CRLF in untouched parts of the document.
+fn edit_document(source: &str, before: &DocumentMut, after: &DocumentMut) -> io::Result<String> {
+    let doc = toml_edit::Document::parse(source).map_err(invalid)?;
+    let mut edits = Vec::new();
+    let mut added = String::new();
+    let newline = if source.lines().next().is_some()
+        && source
+            .split_once('\n')
+            .is_some_and(|(first, _)| first.ends_with('\r'))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    for (key, value) in after.iter() {
+        if before.get(key).map(ToString::to_string) == Some(value.to_string()) {
+            continue;
+        }
+        let text = value.to_string();
+        if let Some(span) = doc.get(key).and_then(|item| item.span()) {
+            edits.push((span, text.trim().to_owned()));
+        } else {
+            added.push_str(&format!("{key} = {}{newline}", text.trim()));
+        }
+    }
+    for (key, _) in before.iter() {
+        if !after.contains_key(key) {
+            let key_start = doc
+                .key(key)
+                .and_then(|k| k.span())
+                .ok_or_else(|| invalid("missing TOML key span"))?
+                .start;
+            let value_end = doc[key]
+                .span()
+                .ok_or_else(|| invalid("missing TOML value span"))?
+                .end;
+            edits.push((key_start..value_end, String::new()));
+        }
+    }
+    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut result = source.to_owned();
+    for (span, replacement) in edits {
+        result.replace_range(span, &replacement);
+    }
+    let start = if source.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    result.insert_str(start, &added);
+    Ok(result)
+}
+
+impl SettingsDocument {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let original = Snapshot::read(path)?;
+        if let Some(file) = &original {
+            Settings::from_toml(&file.content).map_err(invalid)?;
+            checked_log_entry(&file.content)?;
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            original,
+        })
+    }
+
+    pub fn is_missing(&self) -> bool {
+        self.original.is_none()
+    }
+
+    pub fn settings(&self) -> io::Result<Settings> {
+        self.original
+            .as_ref()
+            .map_or(Ok(Settings::default()), |file| {
+                Settings::from_toml(&file.content).map_err(invalid)
+            })
+    }
+
+    pub fn unknown_keys(&self) -> io::Result<Vec<String>> {
+        let Some(file) = &self.original else {
+            return Ok(vec![]);
+        };
+        let defaults = parse_doc(&Settings::default().to_toml().map_err(invalid)?)?;
+        Ok(parse_doc(&file.content)?
+            .iter()
+            .filter(|(key, _)| {
+                !defaults.contains_key(key) && !matches!(*key, "log-file" | "language")
+            })
+            .map(|(key, _)| match key {
+                "gtk-completion" => format!("{key} (rs-timelog: completion)"),
+                _ if defaults.contains_key(&key.replace('_', "-")) => {
+                    format!("{key} (rs-timelog: {})", key.replace('_', "-"))
+                }
+                _ => key.to_owned(),
+            })
+            .collect())
+    }
+
+    /// Save only changed fields, provided the opened file is still current.
+    /// Both resolved log paths (before and after editing) are protected.
+    pub fn save(&self, settings: &Settings, env: &timelog_core::Env) -> io::Result<()> {
+        let old = self.settings()?;
+        let old_log = crate::state::resolve_log_path(&old, env);
+        let new_log = crate::state::resolve_log_path(settings, env);
+        if let Some(path) = &settings.log_file {
+            timelog_core::settings::resolve_override(path, env.home).map_err(invalid)?;
+        }
+        ensure_distinct(&self.path, &old_log)?;
+        ensure_distinct(&self.path, &new_log)?;
+        let serialized = settings.to_toml().map_err(invalid)?;
+        let text = if let Some(file) = &self.original {
+            if old == *settings {
+                self.check_current()?;
+                return Ok(());
+            }
+            let before = parse_doc(&old.to_toml().map_err(invalid)?)?;
+            let after = parse_doc(&serialized)?;
+            edit_document(&file.content, &before, &after)?
+        } else {
+            serialized
+        };
+        Settings::from_toml(&text).map_err(invalid)?;
+        let target = self
+            .original
+            .as_ref()
+            .map_or(self.path.as_path(), |f| &f.target);
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent)?;
+        let mut temp = NamedTempFile::new_in(parent)?;
+        temp.write_all(text.as_bytes())?;
+        temp.as_file().sync_all()?;
+        ensure_distinct(&self.path, &old_log)?;
+        ensure_distinct(&self.path, &new_log)?;
+        self.check_current()?;
+        if self.original.is_some() {
+            temp.persist(target)?;
+        } else {
+            temp.persist_noclobber(target)?;
+        }
+        Ok(())
+    }
+
+    fn check_current(&self) -> io::Result<()> {
+        if Snapshot::read(&self.path)? != self.original {
+            return Err(io::Error::other(format!(
+                "{} changed; reload settings before saving",
+                self.path.display()
+            )));
+        }
+        Ok(())
+    }
+}
+
+pub fn ensure_distinct(settings: &Path, log: &Path) -> io::Result<()> {
+    let same = match same_file::is_same_file(settings, log) {
+        Ok(result) => result,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if same || settings == log || crate::report::is_log_path(settings, log.to_owned())? {
+        return Err(invalid(format!(
+            "settings and log refer to the same file: {}",
+            settings.display()
+        )));
+    }
     Ok(())
 }
 
-/// The file that writing to `path` goes to: `path` itself, or what it leads to
-/// if it is a symbolic link. That file need not exist yet.
-fn link_target(path: &Path) -> io::Result<PathBuf> {
-    let mut path = path.to_path_buf();
-    for _ in 0..=MAX_LINKS {
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_symlink() => {
-                let target = fs::read_link(&path)?;
-                // A relative target starts at the directory of its link.
-                path = path.parent().unwrap_or(Path::new("")).join(target);
-            }
-            Ok(_) => return Ok(path),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
-            Err(error) => return Err(error),
-        }
+#[cfg(test)]
+fn test_env(path: &Path) -> timelog_core::Env<'_> {
+    timelog_core::Env {
+        home: path.parent().unwrap(),
+        var: &|_| None,
+        is_dir: &|_| false,
     }
-    Err(io::Error::other("too many levels of symbolic links"))
+}
+
+#[cfg(test)]
+fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+    SettingsDocument::open(path)?.save(settings, &test_env(path))
 }
 
 #[cfg(test)]
@@ -129,6 +326,127 @@ mod tests {
             name: "Max".to_string(),
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn an_edit_preserves_unrelated_bytes_and_a_noop_preserves_every_byte() {
+        let original = "# mine\nhours  =  7 # daily\nlog-file = '~/entries'\nvirtual_midnight = '05:00'\n[extension]\nx = 3\n";
+        let (_dir, path) = settings_file(original.as_bytes());
+        let SettingsLoad::Loaded(mut settings) = load(&path) else {
+            panic!()
+        };
+        save(&path, &settings).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        settings.hours = 6.5;
+        save(&path, &settings).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("  7", "  6.5")
+        );
+    }
+
+    #[test]
+    fn external_changes_replacements_and_concurrent_creation_conflict() {
+        let (_dir, path) = settings_file(b"hours = 7\n");
+        for replace in [false, true] {
+            let document = SettingsDocument::open(&path).unwrap();
+            if replace {
+                let bytes = fs::read(&path).unwrap();
+                fs::rename(&path, path.with_extension("old")).unwrap();
+                fs::write(&path, bytes).unwrap();
+            } else {
+                fs::write(&path, b"# changed elsewhere\n").unwrap();
+            }
+            let external = fs::read(&path).unwrap();
+            assert!(document.save(&changed(), &test_env(&path)).is_err());
+            assert_eq!(fs::read(&path).unwrap(), external);
+        }
+        let new_path = path.with_extension("new");
+        let missing = SettingsDocument::open(&new_path).unwrap();
+        fs::write(&new_path, b"# concurrent").unwrap();
+        assert!(missing.save(&changed(), &test_env(&path)).is_err());
+        assert_eq!(fs::read(new_path).unwrap(), b"# concurrent");
+    }
+
+    #[test]
+    fn foreign_keys_are_named_and_known_spellings_have_suggestions() {
+        let (_dir, path) = settings_file(
+            b"virtual_midnight = '03:00'\ngtk-completion = false\n[extension]\nvalue = 1",
+        );
+        let warnings = SettingsDocument::open(&path)
+            .unwrap()
+            .unknown_keys()
+            .unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("virtual_midnight") && w.contains("virtual-midnight"))
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("gtk-completion") && w.contains("rs-timelog: completion"))
+        );
+        assert!(warnings.contains(&"extension".to_owned()));
+    }
+
+    #[test]
+    fn invalid_path_or_settings_log_alias_keeps_both_files() {
+        let (dir, path) = settings_file(b"hours = 7\n");
+        let alias = dir.path().join("log");
+        fs::hard_link(&path, &alias).unwrap();
+        for log_file in [alias.clone(), PathBuf::from("relative")] {
+            let draft = Settings {
+                log_file: Some(log_file),
+                ..changed()
+            };
+            assert!(
+                SettingsDocument::open(&path)
+                    .unwrap()
+                    .save(&draft, &test_env(&path))
+                    .is_err()
+            );
+            assert_eq!(fs::read(&path).unwrap(), b"hours = 7\n");
+            assert_eq!(fs::read(&alias).unwrap(), b"hours = 7\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_settings_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        save(&path, &changed()).unwrap();
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn relative_paths_require_manual_correction() {
+        let original = b"log-file = 'relative/log'\n";
+        let (_dir, path) = settings_file(original);
+        let (loaded, entry) = load_with_log_file(&path);
+        assert!(matches!(loaded, SettingsLoad::Invalid(_)));
+        assert_eq!(entry, LogFileEntry::Unreadable);
+        assert!(SettingsDocument::open(&path).is_err());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn editing_one_value_preserves_a_bom_and_crlf() {
+        let original = "\u{feff}# mine\r\nhours = 7 # daily\r\n";
+        let (_dir, path) = settings_file(original.as_bytes());
+        let doc = SettingsDocument::open(&path).unwrap();
+        let mut settings = doc.settings().unwrap();
+        settings.hours = 5.5;
+        doc.save(&settings, &test_env(&path)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("7", "5.5")
+        );
     }
 
     #[test]
@@ -189,12 +507,12 @@ mod tests {
 
     #[test]
     fn says_what_the_file_tells_about_the_log_file() {
-        let named = || LogFileEntry::Path(PathBuf::from("/data/log.txt"));
+        let named = || LogFileEntry::Path(PathBuf::from("~/data/log.txt"));
         for (content, usable, entry) in [
-            (&b"log-file = \"/data/log.txt\"\n"[..], true, named()),
+            (&b"log-file = \"~/data/log.txt\"\n"[..], true, named()),
             (b"hours = 5\n", true, LogFileEntry::Absent),
             (
-                b"log-file = \"/data/log.txt\"\nhours = 30\n",
+                b"log-file = \"~/data/log.txt\"\nhours = 30\n",
                 false,
                 named(),
             ),
@@ -202,7 +520,7 @@ mod tests {
             (b"log-file = 5\n", false, LogFileEntry::Unreadable),
             // A file that cannot be read as text, whatever its lines say.
             (
-                b"log-file = \"/data/log.txt\"\nname = \"Zo\xEB\"\n",
+                b"log-file = \"~/data/log.txt\"\nname = \"Zo\xEB\"\n",
                 false,
                 LogFileEntry::Unreadable,
             ),
@@ -277,7 +595,7 @@ mod tests {
         }
 
         #[test]
-        fn a_chain_of_relative_links_is_followed_to_a_target_still_missing() {
+        fn a_dangling_chain_of_relative_links_is_reported_and_preserved() {
             let directory = TempDir::new().unwrap();
             let config = directory.path().join("config");
             fs::create_dir(&config).unwrap();
@@ -286,15 +604,15 @@ mod tests {
             let second = config.join("second.toml");
             symlink("second.toml", &first).unwrap();
             symlink("../dotfiles/settings.toml", &second).unwrap();
-            assert_eq!(load(&first), SettingsLoad::Missing);
+            assert!(matches!(load(&first), SettingsLoad::Invalid(_)));
 
-            save(&first, &changed()).unwrap();
+            assert!(save(&first, &changed()).is_err());
 
             assert!(links_to(&first, "second.toml"));
             assert!(links_to(&second, "../dotfiles/settings.toml"));
             let target = directory.path().join("dotfiles/settings.toml");
-            assert!(target.symlink_metadata().unwrap().is_file());
-            assert_eq!(load(&first), SettingsLoad::Loaded(changed()));
+            assert!(!target.exists());
+            assert!(matches!(load(&first), SettingsLoad::Invalid(_)));
             assert_eq!(names(&config), ["second.toml", "settings.toml"]);
         }
 

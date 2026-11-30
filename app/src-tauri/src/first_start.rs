@@ -171,6 +171,11 @@ pub fn complete(
             settings_path.display()
         )));
     }
+    let document = settings_store::SettingsDocument::open(settings_path)
+        .map_err(|e| CommandError::io(e.to_string()))?;
+    if !document.is_missing() {
+        return Err(CommandError::io("Settings appeared; reload settings"));
+    }
     let log_file = match choice {
         FirstStartChoice::UseExisting { path } => {
             let path = chosen_path(path, env)?;
@@ -179,6 +184,9 @@ pub fn complete(
         }
         FirstStartChoice::CreateNew { path } => {
             let path = chosen_path(path, env)?;
+            settings_store::ensure_distinct(settings_path, &path).map_err(|e| {
+                CommandError::io(format!("Could not create log file {}: {e}", path.display()))
+            })?;
             create_unless_there(&path)?;
             path
         }
@@ -186,7 +194,7 @@ pub fn complete(
     let mut settings = Settings::default();
     import.apply_to(&mut settings);
     settings.log_file = Some(log_file);
-    settings_store::save(settings_path, &settings).map_err(|error| {
+    document.save(&settings, env).map_err(|error| {
         CommandError::io(format!(
             "Could not save the settings to {}: {error}",
             settings_path.display()
@@ -225,6 +233,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
             "Not an absolute path: {chosen:?}"
         )));
     }
+    timelog_core::settings::resolve_override(&path, env.home).map_err(CommandError::io)?;
     Ok(path)
 }
 

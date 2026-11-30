@@ -146,7 +146,7 @@ fn parent_folder(path: &Path) -> &Path {
 }
 
 /// Compare the resolved parents and follow log links even if their final target is absent.
-fn is_log_path(destination: &Path, mut log_path: PathBuf) -> io::Result<bool> {
+pub(crate) fn is_log_path(destination: &Path, mut log_path: PathBuf) -> io::Result<bool> {
     for _ in 0..40 {
         let Some(name) = log_path.file_name() else {
             return Ok(false);

@@ -157,6 +157,8 @@ pub(crate) fn add_entry_at(
         )));
     }
     let path = config.log_path();
+    crate::settings_store::ensure_distinct(&config.settings_path, &path)
+        .map_err(|e| CommandError::io(e.to_string()))?;
     let vm = config.settings.virtual_midnight;
     // Whether the entry is in the file, however it ended.
     let not_synced = match append_entry(&path, now, text, vm) {
@@ -532,6 +534,22 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn adding_through_a_log_alias_preserves_settings_bytes() {
+        let directory = TempDir::new().unwrap();
+        let alias = directory.path().join("log");
+        let settings = Settings {
+            log_file: Some(alias.clone()),
+            ..Settings::default()
+        }
+        .to_toml()
+        .unwrap();
+        let config = loaded(&directory, &settings);
+        fs::hard_link(&config.settings_path, &alias).unwrap();
+        assert!(add_to(&config, "Mail", at(26, 10, 0)).is_err());
+        assert_eq!(fs::read_to_string(alias).unwrap(), settings);
     }
 
     #[test]

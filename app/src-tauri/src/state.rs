@@ -92,7 +92,7 @@ pub fn with_system_env<T>(f: impl FnOnce(&Env) -> T) -> T {
 ///
 /// As the settings file is written by hand, an empty `log-file` counts as unset
 /// and a leading `~` stands for the home directory.
-fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
+pub(crate) fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
     match &settings.log_file {
         Some(path) if !path.as_os_str().is_empty() => expand_tilde(path, env.home),
         _ => gtimelog_dirs(env).data_dir.join(LOG_FILE_NAME),
@@ -248,13 +248,19 @@ mod tests {
     fn loads_the_settings_file() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("settings.toml");
-        fs::write(&path, "log-file = \"/data/log.txt\"\n").unwrap();
+        fs::write(&path, "log-file = \"~/data/log.txt\"\n").unwrap();
         let config = Config::load(path.clone());
         assert_eq!(config.settings_path, path);
         assert_eq!(config.settings_error, None);
-        assert_eq!(config.log_path(), Path::new("/data/log.txt"));
+        assert_eq!(
+            config.log_path(),
+            dirs::home_dir().unwrap().join("data/log.txt")
+        );
         // The shared state answers alike.
-        assert_eq!(AppState::new(config).log_path(), Path::new("/data/log.txt"));
+        assert_eq!(
+            AppState::new(config).log_path(),
+            dirs::home_dir().unwrap().join("data/log.txt")
+        );
     }
 
     /// Watches the log file of `state`; every change sends to the receiver.
@@ -461,11 +467,11 @@ mod tests {
 
     #[test]
     fn an_invalid_settings_file_gives_the_defaults_except_for_the_log_file() {
-        let config = invalid("log-file = \"/data/log.txt\"\nname = \"Max\"\nhours = \"x\"\n");
+        let config = invalid("log-file = \"~/data/log.txt\"\nname = \"Max\"\nhours = \"x\"\n");
         assert_eq!(
             config.settings,
             Settings {
-                log_file: Some(PathBuf::from("/data/log.txt")),
+                log_file: Some(PathBuf::from("~/data/log.txt")),
                 ..Settings::default()
             }
         );
@@ -479,13 +485,17 @@ mod tests {
     #[test]
     fn the_log_file_that_can_still_be_read_is_used() {
         for content in [
-            "log-file = \"/data/log.txt\"\nhours = 30\n",
-            "log-file = \"/data/log.txt\"\nvirtual-midnight = 03:00\n",
-            "virtual-midnight = 3 a.m.\nlog-file = \"/data/log.txt\"\n",
-            "name = Max\nlog-file = '/data/log.txt'\n",
+            "log-file = \"~/data/log.txt\"\nhours = 30\n",
+            "log-file = \"~/data/log.txt\"\nvirtual-midnight = 03:00\n",
+            "virtual-midnight = 3 a.m.\nlog-file = \"~/data/log.txt\"\n",
+            "name = Max\nlog-file = '~/data/log.txt'\n",
         ] {
             let config = invalid(content);
-            assert_eq!(config.log_path(), Path::new("/data/log.txt"), "{content:?}");
+            assert_eq!(
+                config.log_path(),
+                dirs::home_dir().unwrap().join("data/log.txt"),
+                "{content:?}"
+            );
             assert!(!config.log_file_unknown, "{content:?}");
         }
     }
@@ -507,7 +517,7 @@ mod tests {
         for content in [
             "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
             "log-file = 5\n",
-            "log-file = /data/log.txt\n",
+            "log-file = ~/data/log.txt\n",
         ] {
             let config = invalid(content);
             assert!(config.log_file_unknown, "{content:?}");
@@ -531,7 +541,7 @@ mod tests {
     fn without_a_log_file_entry_the_default_log_is_the_configured_one() {
         for content in [
             "hours = 30\n",
-            "name = Max\n# log-file = \"/data/log.txt\"\n",
+            "name = Max\n# log-file = \"~/data/log.txt\"\n",
             "# log-file = \"C:\\x\"\nhours = 30\n",
         ] {
             let config = invalid(content);
