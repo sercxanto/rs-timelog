@@ -233,9 +233,11 @@ fn save_config(
             ))),
         };
         if let Err(error) = result {
-            let (code, message) = match error {
-                ApplyError::System(error) => (Code::AutostartChange, error.to_string()),
-                ApplyError::SystemRollback { system, rollback } => (
+            let localized =
+                |code, message: String| (MessageView::new(code).with_detail(&message), message);
+            let (localized, message) = match error {
+                ApplyError::System(error) => (autostart::change_message(&error), error.to_string()),
+                ApplyError::SystemRollback { system, rollback } => localized(
                     Code::AutostartChangeRollback,
                     format!("{system}. {rollback}"),
                 ),
@@ -249,13 +251,13 @@ fn save_config(
                 ApplyError::RolledBack {
                     save,
                     rollback: Err(rollback),
-                } => (Code::AutostartRollback, format!("{save}. {rollback}")),
+                } => localized(Code::AutostartRollback, format!("{save}. {rollback}")),
             };
             return Err(autostart_failure(
                 backend,
                 &config.settings_path,
                 &session,
-                MessageView::new(code).with_detail(&message),
+                localized,
                 message,
             ));
         }

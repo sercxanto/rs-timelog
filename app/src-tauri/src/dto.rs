@@ -415,6 +415,7 @@ pub enum MessageCode {
     OpenLogPathNotUnicode,
     AutostartStatusRead,
     AutostartChange,
+    AutostartTemporaryMac,
     AutostartChangeRollback,
     AutostartRollback,
     PreferenceConflict,

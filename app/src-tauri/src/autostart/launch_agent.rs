@@ -1,6 +1,10 @@
 //! The app's launchd label, plist and external disable status.
 use plist::{Dictionary, Value};
-use std::{io, path::Path};
+use serde::Deserialize;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 pub(super) const LABEL: &str = "rs-timelog";
 
@@ -40,7 +44,8 @@ pub(super) fn registration(data: &[u8]) -> io::Result<Option<(String, bool)>> {
             .and_then(|arguments| arguments.first())
             .and_then(Value::as_string),
     };
-    let Some(program) = program.filter(|program| Path::new(program).is_absolute()) else {
+    // This is a macOS path even when a test host uses Windows path semantics.
+    let Some(program) = program.filter(|program| program.starts_with('/')) else {
         return Ok(None);
     };
     if arguments.is_some_and(|arguments| arguments.iter().any(|arg| arg.as_string().is_none())) {
@@ -57,6 +62,58 @@ pub(super) fn registration(data: &[u8]) -> io::Result<Option<(String, bool)>> {
         _ => return Ok(None),
     };
     Ok(Some((program.to_owned(), disabled)))
+}
+
+pub(super) fn durable_location(program: &Path, image_mounts: &[PathBuf]) -> bool {
+    const TEMPORARY: &[&str] = &[
+        "/private/var/folders",
+        "/var/folders",
+        "/private/tmp",
+        "/tmp",
+        "/private/var/tmp",
+        "/var/tmp",
+    ];
+    !TEMPORARY.iter().any(|root| program.starts_with(root))
+        && !image_mounts.iter().any(|mount| program.starts_with(mount))
+}
+
+/// The `hdiutil info -plist` inventory includes mounted filesystems and
+/// unmounted entities, such as a disk-image partition map.
+pub(super) fn image_mount_points(data: &[u8]) -> io::Result<Vec<PathBuf>> {
+    #[derive(Deserialize)]
+    struct Inventory {
+        images: Vec<Image>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct Image {
+        system_entities: Vec<Entity>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct Entity {
+        mount_point: Option<String>,
+    }
+
+    let inventory: Inventory = plist::from_bytes(data).map_err(io::Error::other)?;
+    inventory
+        .images
+        .into_iter()
+        .flat_map(|image| image.system_entities)
+        .filter_map(|entity| entity.mount_point)
+        .map(|mount| {
+            if mount.starts_with('/') {
+                Ok(mount.into())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "A disk image reported a relative mount point",
+                ))
+            }
+        })
+        .collect()
 }
 
 pub(super) fn disabled_override(output: &str) -> io::Result<Option<bool>> {
@@ -85,6 +142,51 @@ fn unknown_status() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_temporary_paths_but_accepts_installed_locations_and_permanent_volumes() {
+        let app = "rs-timelog.app/Contents/MacOS/rs-timelog";
+        let mounts = [
+            std::path::PathBuf::from("/Volumes/Time Installer"),
+            std::path::PathBuf::from("/Users/someone/CustomMount"),
+        ];
+        for (root, durable) in [
+            (
+                "/private/var/folders/ab/cdef/T/AppTranslocation/UUID/d",
+                false,
+            ),
+            ("/var/folders/ab/cdef/T/AppTranslocation/UUID/d", false),
+            ("/Volumes/Time Installer", false),
+            ("/Users/someone/CustomMount", false),
+            ("/private/tmp/synthetic", false),
+            ("/Applications", true),
+            ("/Users/someone/Applications", true),
+            ("/Volumes/Permanent Disk/Applications", true),
+            ("/Volumes/Time Installer Backup", true),
+        ] {
+            let program = Path::new(root).join(app);
+            assert_eq!(durable_location(&program, &mounts), durable, "{root}");
+        }
+    }
+
+    #[test]
+    fn reads_standard_and_custom_image_mounts_while_ignoring_unmounted_entities() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>images</key><array><dict>
+<key>system-entities</key><array>
+<dict><key>dev-entry</key><string>/dev/disk4</string></dict>
+<dict><key>mount-point</key><string>/Volumes/A &amp; B</string></dict>
+<dict><key>mount-point</key><string>/Users/example/CustomMount</string></dict>
+</array></dict></array></dict></plist>"#;
+        assert_eq!(
+            image_mount_points(xml).unwrap(),
+            [
+                PathBuf::from("/Volumes/A & B"),
+                PathBuf::from("/Users/example/CustomMount")
+            ]
+        );
+        assert!(image_mount_points(b"Invalid inventory").is_err());
+    }
 
     #[test]
     fn round_trips_executable_paths_with_xml_special_characters() {

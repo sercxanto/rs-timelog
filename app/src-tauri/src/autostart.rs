@@ -23,6 +23,18 @@ pub(crate) enum ApplyError<E> {
     },
 }
 
+pub(crate) fn change_message(error: &io::Error) -> crate::dto::MessageView {
+    use crate::dto::{MessageCode, MessageView};
+    #[cfg(target_os = "macos")]
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<macos::TemporaryTarget>())
+    {
+        return MessageView::new(MessageCode::AutostartTemporaryMac);
+    }
+    MessageView::new(MessageCode::AutostartChange).with_detail(error)
+}
+
 pub(crate) fn apply<E>(
     backend: &dyn Backend,
     desired: bool,

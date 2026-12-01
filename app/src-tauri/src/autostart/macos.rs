@@ -6,10 +6,21 @@ use nix::{
     unistd::{AccessFlags, access, getuid},
 };
 use std::{
-    fs, io,
+    env, fmt, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[derive(Debug)]
+pub(super) struct TemporaryTarget;
+
+impl fmt::Display for TemporaryTarget {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Move rs-timelog to Applications or another permanent location and reopen it before enabling login startup.")
+    }
+}
+
+impl std::error::Error for TemporaryTarget {}
 
 pub(crate) struct Native(String);
 
@@ -34,7 +45,10 @@ impl Backend for Native {
         }
         let program = Path::new(&program);
         match access(program, AccessFlags::X_OK) {
-            Ok(()) => fs::metadata(program).map(|metadata| metadata.is_file()),
+            Ok(()) => {
+                let program = program.canonicalize()?;
+                Ok(program.is_file() && is_durable(&program)?)
+            }
             Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EACCES) => Ok(false),
             Err(error) => Err(io::Error::from_raw_os_error(error as i32)),
         }
@@ -51,18 +65,45 @@ impl Backend for Native {
         if !enabled {
             return registration_file::remove(&path);
         }
+        let program = env::current_exe()?.canonicalize()?;
+        if !is_durable(&program)? {
+            return Err(io::Error::other(TemporaryTarget));
+        }
         if disable_override()? == Some(true) {
             return Err(io::Error::other(
                 "macOS has disabled this launch agent. Allow rs-timelog in Login Items before retrying.",
             ));
         }
-        let program = std::env::current_exe()?.canonicalize()?;
         let program = program
             .to_str()
             .ok_or_else(|| io::Error::other("Launch agent executable path is not Unicode"))?;
         let data = launch_agent::serialize(program, &self.0)?;
         registration_file::write(&path, &data, 0o600)
     }
+}
+
+fn is_durable(program: &Path) -> io::Result<bool> {
+    let temp = env::temp_dir();
+    let temp = temp.canonicalize().unwrap_or(temp);
+    if program.starts_with(temp) || !launch_agent::durable_location(program, &[]) {
+        return Ok(false);
+    }
+    let mounts = disk_image_mounts()?;
+    Ok(launch_agent::durable_location(program, &mounts))
+}
+
+fn disk_image_mounts() -> io::Result<Vec<PathBuf>> {
+    let output = Command::new("/usr/bin/hdiutil")
+        .args(["info", "-plist"])
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other("Could not verify the mounted disk images"));
+    }
+    let mounts = launch_agent::image_mount_points(&output.stdout)?;
+    Ok(mounts
+        .into_iter()
+        .map(|mount| mount.canonicalize().unwrap_or(mount))
+        .collect())
 }
 
 fn agent_path() -> io::Result<PathBuf> {
@@ -84,4 +125,12 @@ fn disable_override() -> io::Result<Option<bool>> {
     }
     let text = std::str::from_utf8(&output.stdout).map_err(io::Error::other)?;
     launch_agent::disabled_override(text)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_the_native_disk_image_inventory() {
+        super::disk_image_mounts().unwrap();
+    }
 }

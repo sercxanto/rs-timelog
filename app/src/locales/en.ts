@@ -189,6 +189,8 @@ export const en = {
     preferenceInvalidMidnight: () => 'Enter virtual midnight in HH:MM format.',
     autostartStatusRead: () => 'System login startup could not be checked.',
     autostartChange: () => 'System login startup could not be changed.',
+    autostartTemporaryMac: () =>
+      'Move rs-timelog to Applications or another permanent location and reopen it before enabling login startup.',
     autostartChangeRollback: () =>
       'Changing system login startup failed and the previous registration could not be restored.',
     autostartRollback: () =>
