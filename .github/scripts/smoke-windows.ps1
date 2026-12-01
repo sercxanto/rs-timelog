@@ -36,36 +36,66 @@ public static class PackageSmokeWindows {
 }
 '@
 
-function Wait-ForControl([IntPtr]$Window, [string]$Name, [switch]$Focused) {
+function Wait-ForControl {
+    param(
+        [IntPtr]$Window,
+        [string]$Name,
+        [System.Windows.Automation.ControlType[]]$Types,
+        [System.Windows.Automation.AutomationPattern]$Pattern,
+        [switch]$Focused
+    )
     $property = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
     $wait = [Diagnostics.Stopwatch]::StartNew()
+    $candidates = @()
     while ($wait.Elapsed.TotalSeconds -lt 20) {
         try {
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($Window)
-            $control = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $property)
-            if ($control -and (-not $Focused -or $control.Current.HasKeyboardFocus)) { return $control }
+            $namedControls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $property)
+            $candidates = @()
+            foreach ($control in $namedControls) {
+                $current = $control.Current
+                $typeMatches = -not $Types -or $current.ControlType -in $Types
+                $patternObject = $null
+                $patternMatches = -not $Pattern -or $control.TryGetCurrentPattern($Pattern, [ref]$patternObject)
+                if ($typeMatches -and $patternMatches -and -not $current.IsOffscreen -and
+                    (-not $Focused -or $current.HasKeyboardFocus)) {
+                    return @{ Element = $control; Pattern = $patternObject }
+                }
+                $supported = ($control.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+                $candidates += "type=$($current.ControlType.ProgrammaticName), focus=$($current.HasKeyboardFocus), patterns=[$supported]"
+            }
         } catch [System.Windows.Automation.ElementNotAvailableException] {
             # The WebView accessibility tree can be replaced during startup.
         }
         Start-Sleep -Milliseconds 250
     }
-    throw "The package window did not expose '$Name' (require focus: $Focused)."
+    $requiredTypes = ($Types | ForEach-Object { $_.ProgrammaticName }) -join ', '
+    throw "The package window did not expose '$Name' with types [$requiredTypes], pattern '$($Pattern.ProgrammaticName)' and require focus $Focused. Matches: $($candidates -join '; ')"
+}
+
+function Wait-ForEntryFocus([IntPtr]$Window) {
+    $entryTypes = @([System.Windows.Automation.ControlType]::ComboBox, [System.Windows.Automation.ControlType]::Edit)
+    $null = Wait-ForControl $Window 'New entry' -Types $entryTypes -Focused
 }
 
 function Assert-CloseToTrayEnabled([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'Synthetic package check'
-    $settingsButton = Wait-ForControl $Window 'Settings'
-    $settingsButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $option = Wait-ForControl $Window 'Keep running in the system tray when the window closes'
-    $toggle = $option.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+    Write-Output 'The packaged app displayed the synthetic log from its settings file.'
+    $button = [System.Windows.Automation.ControlType]::Button
+    $invoke = [System.Windows.Automation.InvokePattern]::Pattern
+    $settingsButton = Wait-ForControl $Window 'Settings' -Types $button -Pattern $invoke
+    $settingsButton.Pattern.Invoke()
+    $option = Wait-ForControl $Window 'Keep running in the system tray when the window closes' `
+        -Types ([System.Windows.Automation.ControlType]::CheckBox) `
+        -Pattern ([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($option.Pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
         throw 'The packaged app did not load close-to-tray = true from its synthetic settings.'
     }
-    $cancel = Wait-ForControl $Window 'Cancel'
-    $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $null = Wait-ForControl $Window 'New entry' -Focused
-    Write-Output 'The packaged app displayed the synthetic log and the enabled close-to-tray option.'
+    Write-Output 'The packaged app displayed the enabled close-to-tray option.'
+    $cancel = Wait-ForControl $Window 'Cancel' -Types $button -Pattern $invoke
+    $cancel.Pattern.Invoke()
+    Wait-ForEntryFocus $Window
 }
 
 function Wait-ForWindow([Diagnostics.Process]$App, [string]$PackageType) {
@@ -116,7 +146,7 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
         if ((Wait-ForWindow $app $PackageType) -ne $window) {
             throw "The second $PackageType launch did not restore the original window."
         }
-        $null = Wait-ForControl $window 'New entry' -Focused
+        Wait-ForEntryFocus $window
         Write-Output "$PackageType hid on window close. The second launch exited and restored the original visible window and process with focus in New entry."
     } finally {
         if (-not $app.HasExited) {
