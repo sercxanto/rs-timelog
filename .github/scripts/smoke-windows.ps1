@@ -44,6 +44,21 @@ public static class PackageSmokeWindows {
     private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
+
+    public static bool SendEscapeToAppWindow(IntPtr window) {
+        const byte escape = 0x1B;
+        const uint keyUp = 0x0002;
+        if (GetForegroundWindow() != window) {
+            return false;
+        }
+        keybd_event(escape, 0, 0, UIntPtr.Zero);
+        keybd_event(escape, 0, keyUp, UIntPtr.Zero);
+        return true;
+    }
 
     public static bool ClickAppWindow(IntPtr window, int x, int y) {
         const uint rootWindow = 2;
@@ -69,6 +84,7 @@ function Wait-ForControl {
         [string]$Name,
         [System.Windows.Automation.ControlType[]]$Types,
         [System.Windows.Automation.AutomationPattern]$Pattern,
+        [switch]$AllowOffscreen,
         [switch]$Focused
     )
     $property = [System.Windows.Automation.PropertyCondition]::new(
@@ -85,12 +101,12 @@ function Wait-ForControl {
                 $typeMatches = -not $Types -or $current.ControlType -in $Types
                 $patternObject = $null
                 $patternMatches = -not $Pattern -or $control.TryGetCurrentPattern($Pattern, [ref]$patternObject)
-                if ($typeMatches -and $patternMatches -and -not $current.IsOffscreen -and
+                if ($typeMatches -and $patternMatches -and ($AllowOffscreen -or -not $current.IsOffscreen) -and
                     (-not $Focused -or $current.HasKeyboardFocus)) {
                     return @{ Element = $control; Pattern = $patternObject }
                 }
                 $supported = ($control.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
-                $candidates += "type=$($current.ControlType.ProgrammaticName), focus=$($current.HasKeyboardFocus), patterns=[$supported]"
+                $candidates += "type=$($current.ControlType.ProgrammaticName), focus=$($current.HasKeyboardFocus), offscreen=$($current.IsOffscreen), patterns=[$supported]"
             }
         } catch [System.Windows.Automation.ElementNotAvailableException] {
             # The WebView accessibility tree can be replaced during startup.
@@ -120,15 +136,26 @@ function Assert-CloseToTrayEnabled([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'Synthetic package check'
     Write-Output 'The packaged app displayed the synthetic log from its settings file.'
     Click-Button $Window 'Settings'
-    $option = Wait-ForControl $Window 'Keep running in the system tray when the window closes' `
+    $optionName = 'Keep running in the system tray when the window closes'
+    # The dialog scrolls, and only the checked state is needed here.
+    $option = Wait-ForControl $Window $optionName -AllowOffscreen `
         -Types ([System.Windows.Automation.ControlType]::CheckBox) `
         -Pattern ([System.Windows.Automation.TogglePattern]::Pattern)
     if ($option.Pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
         throw 'The packaged app did not load close-to-tray = true from its synthetic settings.'
     }
     Write-Output 'The packaged app displayed the enabled close-to-tray option.'
-    Click-Button $Window 'Cancel'
-    Wait-ForEntryFocus $Window
+    if (-not [PackageSmokeWindows]::SendEscapeToAppWindow($Window)) {
+        throw 'The packaged app lost foreground focus while its settings dialog was open.'
+    }
+    $null = Wait-ForControl $Window 'Settings' -Types ([System.Windows.Automation.ControlType]::Button) -Focused
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($Window)
+    $optionCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $optionName)
+    if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)) {
+        throw 'The settings dialog remained open after Escape.'
+    }
+    Write-Output 'Escape dismissed the dialog and returned focus to Settings.'
 }
 
 function Wait-ForWindow([Diagnostics.Process]$App, [string]$PackageType) {
@@ -166,6 +193,7 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
             if ($app.HasExited) { throw "$PackageType exited with close-to-tray enabled." }
         } while ($app.MainWindowHandle -ne [IntPtr]::Zero -and $wait.Elapsed.TotalSeconds -lt 10)
         if ($app.MainWindowHandle -ne [IntPtr]::Zero) { throw "$PackageType did not hide its window." }
+        Write-Output "$PackageType hid on window close while the original process remained running."
 
         $second = Start-Process -FilePath $Executable -PassThru
         try {
@@ -180,7 +208,7 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
             throw "The second $PackageType launch did not restore the original window."
         }
         Wait-ForEntryFocus $window
-        Write-Output "$PackageType hid on window close. The second launch exited and restored the original visible window and process with focus in New entry."
+        Write-Output "$PackageType second launch exited and restored the original visible window and process with focus in New entry."
     } finally {
         if (-not $app.HasExited) {
             $app.Kill()
