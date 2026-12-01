@@ -413,6 +413,9 @@ pub enum MessageCode {
     LogPathNotUnicode,
     OpenLog,
     OpenLogPathNotUnicode,
+    AutostartStatusRead,
+    AutostartChange,
+    AutostartRollback,
     PreferenceConflict,
     PreferenceInvalidMidnight,
     PreferenceIo,
@@ -619,6 +622,7 @@ pub struct PreferenceValues {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Preferences {
+    pub autostart_status: AutostartStatus,
     pub unsupported_language: Option<String>,
     pub revision: u32,
     pub values: PreferenceValues,
@@ -638,6 +642,7 @@ pub enum PreferenceError {
     Validation(Box<PreferenceFailure>),
     Conflict(Box<PreferenceFailure>),
     Io(Box<PreferenceFailure>),
+    Autostart(Box<AutostartFailure>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -655,3 +660,23 @@ impl std::fmt::Display for PreferenceFailure {
 }
 
 impl std::error::Error for PreferenceFailure {}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+#[ts(export)]
+pub enum AutostartStatus {
+    Enabled,
+    Disabled,
+    Unavailable(MessageView),
+}
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AutostartFailure {
+    pub localized: MessageView,
+    pub message: String,
+    pub status: AutostartStatus,
+    pub saved: Option<bool>,
+    pub reload_required: bool,
+}

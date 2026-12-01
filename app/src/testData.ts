@@ -107,6 +107,7 @@ export function deferred<T>() {
 
 export function preferences(changes: Partial<PreferenceValues> = {}): Preferences {
   return {
+    autostartStatus: { kind: 'disabled' },
     unsupportedLanguage: null,
     revision: 1,
     values: {

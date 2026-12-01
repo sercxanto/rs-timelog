@@ -170,3 +170,45 @@ it('preserves an empty legacy language until the user chooses a supported option
   await user.click(dialog.getByRole('button', { name: 'Save' }))
   expect(savePreferences).toHaveBeenCalledWith(1, expect.objectContaining({ language: '' }))
 })
+
+it('shows actual registration and only reconciles an old preference on explicit consent', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(preferences({ autostart: true }))
+  vi.mocked(savePreferences).mockResolvedValue(preferences({ autostart: true }))
+  const { user, dialog } = await setup()
+  expect(dialog.getByText('System login startup: Off')).toBeTruthy()
+  expect(dialog.getByText('Saved preference: On')).toBeTruthy()
+  const save = dialog.getByRole('button', { name: 'Save' })
+  const reconcile = dialog.getByRole('checkbox', { name: 'Apply the saved preference on Save' })
+  await user.click(save)
+  expect(savePreferences).toHaveBeenLastCalledWith(1, expect.objectContaining({ autostart: true }))
+  await user.click(reconcile)
+  await user.click(save)
+  expect(savePreferences).toHaveBeenLastCalledWith(
+    1,
+    expect.objectContaining({ autostart: true }),
+    true,
+  )
+})
+
+it('displays the rechecked registrations after a failed rollback and keeps the draft', async () => {
+  vi.mocked(savePreferences).mockRejectedValue({
+    kind: 'autostart',
+    failure: {
+      message: 'rollback failed',
+      status: { kind: 'enabled' },
+      saved: false,
+      reloadRequired: false,
+    },
+  })
+  const { user, dialog, onClose } = await setup()
+  const startup = dialog.getByRole<HTMLInputElement>('checkbox', {
+    name: 'Start rs-timelog when I log in',
+  })
+  await user.click(startup)
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(await dialog.findByText('System login startup: On')).toBeTruthy()
+  expect(dialog.getByText('Saved preference: Off')).toBeTruthy()
+  expect(dialog.getByRole('alert').textContent).toContain('rollback failed')
+  expect(startup.checked).toBe(true)
+  expect(onClose).not.toHaveBeenCalled()
+})

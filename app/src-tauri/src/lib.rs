@@ -1,6 +1,7 @@
 //! The desktop app of rs-timelog: the Tauri shell around the domain crates.
 
 mod app_menu;
+mod autostart;
 pub mod commands;
 mod desktop;
 pub mod dto;
@@ -37,6 +38,11 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_main_window(app)
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("rs-timelog")
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
@@ -52,7 +58,9 @@ pub fn run() {
         .on_window_event(desktop::handle_window_event)
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
-            app.manage(AppState::new(Config::load(settings_path)));
+            let mut state = AppState::new(Config::load(settings_path));
+            state.autostart = Some(Box::new(autostart::Native(app.handle().clone())));
+            app.manage(state);
             watch_log_file(app.handle());
             desktop::setup(app.handle());
             Ok(())

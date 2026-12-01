@@ -1,8 +1,9 @@
 //! A dialog edits the settings document it opened. Configuration and append
 //! share one lock so an append sees one complete, durably published choice.
+use crate::autostart::{self, ApplyError, Backend};
 use crate::dto::{
-    MessageCode as Code, MessageView, PreferenceError, PreferenceFailure, PreferenceValues,
-    Preferences,
+    AutostartFailure, AutostartStatus, MessageCode as Code, MessageView, PreferenceError,
+    PreferenceFailure, PreferenceValues, Preferences,
 };
 use crate::settings_store::SettingsDocument;
 use crate::state::{AppState, Config, resolve_log_path, with_system_env};
@@ -93,6 +94,7 @@ fn inspect(
     session: &mut Session,
     config: &Config,
     document: io::Result<SettingsDocument>,
+    backend: Option<&dyn Backend>,
 ) -> Preferences {
     session.revision = session.revision.wrapping_add(1);
     session.document = None;
@@ -118,6 +120,7 @@ fn inspect(
     });
     with_system_env(|env| Preferences {
         revision: session.revision,
+        autostart_status: autostart_status(backend),
         unsupported_language: values
             .language
             .as_ref()
@@ -136,6 +139,41 @@ fn inspect(
     })
 }
 
+fn autostart_status(backend: Option<&dyn Backend>) -> AutostartStatus {
+    match backend.map(Backend::enabled) {
+        Some(Ok(true)) => AutostartStatus::Enabled,
+        Some(Ok(false)) => AutostartStatus::Disabled,
+        Some(Err(error)) => AutostartStatus::Unavailable(
+            MessageView::new(Code::AutostartStatusRead).with_detail(error),
+        ),
+        None => AutostartStatus::Unavailable(MessageView::new(Code::AutostartStatusRead)),
+    }
+}
+
+fn autostart_failure(
+    backend: Option<&dyn Backend>,
+    path: &std::path::Path,
+    session: &Session,
+    localized: MessageView,
+    message: String,
+) -> PreferenceError {
+    let status = autostart_status(backend);
+    let saved = SettingsDocument::open(path)
+        .and_then(|document| document.settings())
+        .ok()
+        .map(|settings| settings.autostart);
+    PreferenceError::Autostart(Box::new(AutostartFailure {
+        status,
+        saved,
+        reload_required: session
+            .document
+            .as_ref()
+            .is_none_or(|doc| doc.check_current().is_err()),
+        localized,
+        message,
+    }))
+}
+
 fn open(state: &AppState) -> Preferences {
     let config = state.lock();
     inspect(
@@ -148,6 +186,7 @@ fn open(state: &AppState) -> Preferences {
             Some(error) => Err(io::Error::other(error.clone())),
             None => SettingsDocument::open(&config.settings_path),
         },
+        state.autostart.as_deref(),
     )
 }
 
@@ -155,6 +194,7 @@ fn save_config(
     state: &AppState,
     revision: u32,
     changes: PreferenceValues,
+    apply_saved_autostart: bool,
 ) -> Result<Preferences, PreferenceError> {
     let mut config = state.lock();
     let mut session = state
@@ -174,10 +214,50 @@ fn save_config(
     };
     let settings = changes.into_settings()?;
     document.check_current()?;
-    with_system_env(|env| {
-        crate::settings_store::ensure_distinct(&config.settings_path, &config.log_path_in(env))?;
-        SettingsDocument::save_open(&mut session.document, &settings, env)
-    })?;
+    let requested = apply_saved_autostart || settings.autostart != document.settings()?.autostart;
+    let mut persist = || {
+        with_system_env(|env| {
+            crate::settings_store::ensure_distinct(
+                &config.settings_path,
+                &config.log_path_in(env),
+            )?;
+            SettingsDocument::save_open(&mut session.document, &settings, env)
+        })
+    };
+    if requested {
+        let backend = state.autostart.as_deref();
+        let result = match backend {
+            Some(backend) => autostart::apply(backend, settings.autostart, persist),
+            None => Err(ApplyError::System(io::Error::other(
+                "Login startup unavailable",
+            ))),
+        };
+        if let Err(error) = result {
+            let (code, message) = match error {
+                ApplyError::System(error) => (Code::AutostartChange, error.to_string()),
+                ApplyError::Save(error)
+                | ApplyError::RolledBack {
+                    save: error,
+                    rollback: Ok(()),
+                } => {
+                    return Err(error.into());
+                }
+                ApplyError::RolledBack {
+                    save,
+                    rollback: Err(rollback),
+                } => (Code::AutostartRollback, format!("{save}. {rollback}")),
+            };
+            return Err(autostart_failure(
+                backend,
+                &config.settings_path,
+                &session,
+                MessageView::new(code).with_detail(&message),
+                message,
+            ));
+        }
+    } else {
+        persist()?;
+    }
     config.settings = settings;
     config.settings_error = None;
     config.log_file_unknown = false;
@@ -187,6 +267,7 @@ fn save_config(
         &mut session,
         &config,
         SettingsDocument::open(&config.settings_path),
+        state.autostart.as_deref(),
     ))
 }
 
@@ -208,6 +289,7 @@ fn reload_config(state: &AppState) -> Preferences {
                 |issue| io::Error::other(issue.clone()),
             )
         }),
+        state.autostart.as_deref(),
     )
 }
 
@@ -215,9 +297,10 @@ fn save(
     state: &AppState,
     revision: u32,
     changes: PreferenceValues,
+    apply_saved_autostart: bool,
     emit: impl Fn(&'static str) + Send + 'static,
 ) -> Result<Preferences, PreferenceError> {
-    let applied = save_config(state, revision, changes)?;
+    let applied = save_config(state, revision, changes, apply_saved_autostart)?;
     crate::watch_log_events(state, emit);
     Ok(applied)
 }
@@ -239,11 +322,13 @@ pub fn save_preferences(
     state: State<'_, AppState>,
     expected_revision: u32,
     changes: PreferenceValues,
+    apply_saved_autostart: Option<bool>,
 ) -> Result<Preferences, PreferenceError> {
     let applied = save(
         &state,
         expected_revision,
         changes,
+        apply_saved_autostart.unwrap_or(false),
         crate::log_change_emitter(&app),
     )?;
     crate::desktop::update_menus(&app);
@@ -259,6 +344,14 @@ pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Prefere
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn save_config(
+        state: &AppState,
+        revision: u32,
+        values: PreferenceValues,
+    ) -> Result<Preferences, PreferenceError> {
+        super::save_config(state, revision, values, false)
+    }
     use std::fs;
     use tempfile::TempDir;
 
@@ -273,6 +366,78 @@ mod tests {
         }
         .to_toml()
         .unwrap()
+    }
+
+    #[test]
+    fn opening_and_saving_other_preferences_do_not_reconcile_autostart() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "autostart = true\n").unwrap();
+        let fake = crate::autostart::tests::Fake::default();
+        let mut state = AppState::new(Config::load(path.clone()));
+        state.autostart = Some(Box::new(fake.clone()));
+        let opened = open(&state);
+        assert!(opened.values.autostart);
+        assert!(matches!(opened.autostart_status, AutostartStatus::Disabled));
+        assert!(fake.state.lock().unwrap().writes.is_empty());
+
+        fake.state.lock().unwrap().fail_read = true;
+        let mut draft = opened.values;
+        draft.name = "Other preference".into();
+        let preferences = super::save_config(&state, opened.revision, draft, false).unwrap();
+        assert!(matches!(
+            preferences.autostart_status,
+            AutostartStatus::Unavailable(_)
+        ));
+        assert!(fake.state.lock().unwrap().writes.is_empty());
+        assert!(preferences.values.autostart);
+        fake.state.lock().unwrap().fail_read = false;
+
+        let preferences =
+            super::save_config(&state, preferences.revision, preferences.values, true).unwrap();
+        assert!(matches!(
+            preferences.autostart_status,
+            AutostartStatus::Enabled
+        ));
+        assert_eq!(fake.state.lock().unwrap().writes, [true]);
+        assert!(
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("autostart = true")
+        );
+    }
+
+    #[test]
+    fn failed_rollback_reports_disk_and_system_state_and_reopening_can_retry() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "autostart = false\n").unwrap();
+        let fake = crate::autostart::tests::Fake::default();
+        fake.state.lock().unwrap().fail_write = Some(false);
+        let mut state = AppState::new(Config::load(path.clone()));
+        state.autostart = Some(Box::new(fake.clone()));
+        let opened = open(&state);
+        let mut draft = opened.values;
+        draft.autostart = true;
+        draft.log_file = Some("relative.txt".into());
+        let Err(PreferenceError::Autostart(failure)) =
+            super::save_config(&state, opened.revision, draft, false)
+        else {
+            panic!("expected a structured rollback error");
+        };
+        assert_eq!(failure.localized.code, Code::AutostartRollback);
+        assert_eq!(failure.saved, Some(false));
+        assert!(matches!(failure.status, AutostartStatus::Enabled));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "autostart = false\n");
+        assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
+
+        let opened = open(&state);
+        assert!(matches!(opened.autostart_status, AutostartStatus::Enabled));
+        let mut corrected = opened.values;
+        corrected.autostart = true;
+        super::save_config(&state, opened.revision, corrected, false).unwrap();
+        assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
+        assert_eq!(fs::read_to_string(path).unwrap(), "autostart = true\n");
     }
 
     #[test]
@@ -632,7 +797,7 @@ mod tests {
         );
         let (send, recv) = mpsc::channel();
         prefs.values.log_file = Some(b.to_str().unwrap().into());
-        save(&state, prefs.revision, prefs.values, move |event| {
+        save(&state, prefs.revision, prefs.values, false, move |event| {
             let _ = send.send(event);
         })
         .unwrap();

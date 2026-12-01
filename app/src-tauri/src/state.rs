@@ -125,6 +125,7 @@ pub(crate) fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
 pub struct AppState {
     config: Mutex<Config>,
     pub(crate) preferences: Mutex<crate::preferences::Session>,
+    pub(crate) autostart: Option<Box<dyn crate::autostart::Backend>>,
     /// Watches the log file in use, if it can be watched.
     watcher: Mutex<Option<LogWatcher>>,
     /// The log file as last read, for display only: nothing is ever appended
@@ -137,6 +138,7 @@ impl AppState {
         Self {
             config: Mutex::new(config),
             preferences: Mutex::default(),
+            autostart: None,
             watcher: Mutex::new(None),
             cache: Mutex::new(None),
         }

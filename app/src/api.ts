@@ -114,10 +114,13 @@ function applyPreferences(applied: Preferences) {
 export function savePreferences(
   expectedRevision: number,
   changes: PreferenceValues,
+  applySavedAutostart?: boolean,
 ): Promise<Preferences> {
-  return invoke<Preferences>('save_preferences', { expectedRevision, changes }).then(
-    applyPreferences,
-  )
+  return invoke<Preferences>('save_preferences', {
+    expectedRevision,
+    changes,
+    applySavedAutostart,
+  }).then(applyPreferences)
 }
 
 export function reloadPreferences(): Promise<Preferences> {

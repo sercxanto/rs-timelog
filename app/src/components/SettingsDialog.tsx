@@ -1,6 +1,7 @@
 import { open } from '@tauri-apps/plugin-dialog'
 import { type SubmitEvent, useEffect, useId, useRef, useState } from 'react'
 import { getDesktopPlatform, getPreferences, reloadPreferences, savePreferences } from '../api'
+import type { PreferenceError } from '../bindings/PreferenceError'
 import type { Preferences } from '../bindings/Preferences'
 import type { PreferenceValues } from '../bindings/PreferenceValues'
 import { type Catalog, localizedError, localizeMessage, useLanguage, useTexts } from '../i18n'
@@ -62,6 +63,7 @@ export function SettingsDialog({
   const [platform, setPlatform] = useState<string | null>(null)
   const [custom, setCustom] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
+  const [applySavedAutostart, setApplySavedAutostart] = useState(false)
   const [operation, setOperation] = useState<'picker' | 'save' | 'reload' | null>(null)
   const [problem, setProblem] = useState<{ failure: unknown; conflict: boolean } | null>(null)
   const running = useRef(false)
@@ -75,6 +77,7 @@ export function SettingsDialog({
     setDraft(draftFrom(values.values))
     setCustom(values.values.logFile !== null)
     setPicked(values.values.logFile)
+    setApplySavedAutostart(false)
   }
 
   useEffect(() => {
@@ -124,7 +127,9 @@ export function SettingsDialog({
         typeof failure === 'object' &&
         failure !== null &&
         'kind' in failure &&
-        failure.kind === 'conflict'
+        (failure.kind === 'conflict' ||
+          (failure.kind === 'autostart' &&
+            (failure as Extract<PreferenceError, { kind: 'autostart' }>).failure.reloadRequired))
       setProblem((previous) => ({ failure, conflict: conflict || previous?.conflict === true }))
     } finally {
       running.current = false
@@ -154,15 +159,28 @@ export function SettingsDialog({
   const damaged = original && (original.documentErrorMessage || original.documentError !== null)
   const blocked = !original || !draft || damaged || problem?.conflict || (custom && !draft.logFile)
 
+  const failure = problem?.failure as PreferenceError | undefined
+  const autostartFailure = failure?.kind === 'autostart' ? failure.failure : null
+  const registration = autostartFailure?.status ?? original?.autostartStatus
+  const savedAutostart = autostartFailure ? autostartFailure.saved : original?.values.autostart
+  const mismatch =
+    registration &&
+    registration.kind !== 'unavailable' &&
+    typeof savedAutostart === 'boolean' &&
+    (registration.kind === 'enabled') !== savedAutostart
+  const reconcile = mismatch && draft?.autostart === savedAutostart
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (blocked || !original || !draft) return
     void run('save', async () => {
-      await savePreferences(original.revision, {
+      const values = {
         ...draft,
         hours: Number(draft.hours),
         officeHours: Number(draft.officeHours),
-      })
+      }
+      if (reconcile && applySavedAutostart) await savePreferences(original.revision, values, true)
+      else await savePreferences(original.revision, values)
       onSaved()
     })
   }
@@ -378,10 +396,45 @@ export function SettingsDialog({
               <input
                 type="checkbox"
                 checked={draft.autostart}
-                onChange={(event) => update('autostart', event.target.checked)}
+                onChange={(event) => {
+                  update('autostart', event.target.checked)
+                  setApplySavedAutostart(false)
+                }}
               />
               {labels.autostart}
             </label>
+            {registration && (
+              <div aria-live="polite">
+                <p>
+                  {registration.kind === 'unavailable'
+                    ? localizeMessage(registration.message, language)
+                    : labels.autostartStatus(
+                        registration.kind === 'enabled' ? labels.enabled : labels.disabled,
+                      )}
+                </p>
+                {(mismatch || autostartFailure || registration.kind === 'unavailable') && (
+                  <p>
+                    {labels.autostartSaved(
+                      savedAutostart === true
+                        ? labels.enabled
+                        : savedAutostart === false
+                          ? labels.disabled
+                          : labels.autostartUnknown,
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
+            {reconcile && (
+              <label className="settings-choice">
+                <input
+                  type="checkbox"
+                  checked={applySavedAutostart}
+                  onChange={(event) => setApplySavedAutostart(event.target.checked)}
+                />
+                {labels.autostartApplySaved}
+              </label>
+            )}
           </fieldset>
         )}
         {problem?.conflict && original && draft && (
