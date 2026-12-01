@@ -241,9 +241,9 @@ jobs:
               ;;
           esac
           ls -l dist
-      - name: Start the NSIS-installed program and portable executable
+      - name: Check the NSIS-installed program and portable executable
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: powershell
         run: |
           .github/scripts/smoke-windows.ps1 `
             -Installer "dist/rs-timelog_${env:VERSION}_x64-setup.exe" `
