@@ -13,6 +13,10 @@ import sys
 import time
 from urllib.request import Request, urlopen
 
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
 mode, package = sys.argv[1:]
 profile = Path(os.environ["HOME"])
 log = Path(os.environ["GTIMELOG_HOME"]) / "timelog.txt"
@@ -58,6 +62,24 @@ def stop(process):
             process.wait(timeout=5)
 
 
+def accessibility_nodes(parent):
+    yield parent
+    for index in range(parent.get_child_count()):
+        child = parent.get_child_at_index(index)
+        if child:
+            yield from accessibility_nodes(child)
+
+
+def focused_entry(pid):
+    desktop = Atspi.get_desktop(0)
+    for index in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(index)
+        if app and app.get_process_id() == pid:
+            return any(item.get_name() == "New entry" and item.get_state_set().contains(Atspi.StateType.FOCUSED)
+                       for item in accessibility_nodes(app))
+    return False
+
+
 def verify_deb():
     launcher = "/usr/share/applications/rs-timelog.desktop"
     executable = "/usr/bin/rs-timelog"
@@ -101,6 +123,9 @@ def verify_deb():
         restored_geometry = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[1:5]
         assert restored_geometry == geometry, (geometry, restored_geometry)
         print(".deb: a fresh launch restored the saved window size and position.", flush=True)
+        wait_for("the packaged app's entry field to be rendered and focused", lambda: focused_entry(pid))
+        run("xdotool", "key", "Tab")
+        wait_for("focus to leave the entry field", lambda: not focused_entry(pid))
         run("xdotool", "key", "alt+F4")
         wait_for("the main window to be hidden", lambda: window("^rs-timelog$") is None)
         assert running(pid), "Closing with close-to-tray enabled exited the installed app."
@@ -110,6 +135,7 @@ def verify_deb():
         restored_size = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[3:5]
         assert restored_size == geometry[2:], (geometry[2:], restored_size)
         assert running(pid), "The original installed process did not survive the second launch."
+        wait_for("entry focus restored by the second launch", lambda: focused_entry(pid))
         before = log.read_bytes()
         entry = "Typed directly after reopening"
         run("xdotool", "type", "--clearmodifiers", entry)
@@ -314,17 +340,6 @@ def verify_day_rollover(artifact):
 
 
 def verify_reports(execute, click):
-    import gi
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
-
-    def nodes(parent):
-        yield parent
-        for index in range(parent.get_child_count()):
-            child = parent.get_child_at_index(index)
-            if child:
-                yield from nodes(child)
-
     def report(language, open_button, copy_button, save_button, close_button, title, heading, totals):
         click(open_button)
         preview = wait_for("report preview", lambda: execute(
@@ -339,13 +354,13 @@ def verify_reports(execute, click):
         assert run("xclip", "-selection", "clipboard", "-out", capture_output=True).stdout == preview.encode()
         click(save_button)
         chooser = wait_for("the native save dialog", lambda: next((
-            item for item in nodes(Atspi.get_desktop(0))
+            item for item in accessibility_nodes(Atspi.get_desktop(0))
             if item.get_role_name() in ("file chooser", "dialog") and item.get_name() == title
         ), None))
-        name = next(item for item in nodes(chooser) if item.get_editable_text_iface())
+        name = next(item for item in accessibility_nodes(chooser) if item.get_editable_text_iface())
         destination = profile / f"report-{language}.txt"
         assert name.set_text_contents(str(destination))
-        save = next(item for item in nodes(chooser) if item.get_role_name() == "push button"
+        save = next(item for item in accessibility_nodes(chooser) if item.get_role_name() == "push button"
                     and item.get_name().lstrip("_") == "Save")
         assert save.do_action(0)
         wait_for("the complete exported report", lambda:

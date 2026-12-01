@@ -345,13 +345,13 @@ jobs:
           sudo apt-get install -y "${deb[0]}"
       - name: Check the installed program from its desktop launcher
         run: |
-          sudo apt-get install -y --no-install-recommends dbus-x11 fuse3 libglib2.0-bin openbox \
-            python3 x11-utils xauth xdotool xvfb
+          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 fuse3 gir1.2-atspi-2.0 \
+            libatk-adaptor libglib2.0-bin openbox python3-gi x11-utils xauth xdotool xvfb
           .github/scripts/smoke-linux.sh deb "$DEB"
       - name: Install AppImage smoke-test dependencies
         run: |
-          sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 gtimelog iproute2 \
-            libatk-adaptor libfaketime libfuse2 mousepad python3-gi webkit2gtk-driver xclip xdg-utils
+          sudo apt-get install -y --no-install-recommends gtimelog iproute2 libfaketime libfuse2 \
+            mousepad webkit2gtk-driver xclip xdg-utils
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}

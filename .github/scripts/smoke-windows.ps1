@@ -30,6 +30,33 @@ public static class PackageSmokeWindows {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string className, string title);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+
+    public static bool ClickAppWindow(IntPtr window, int x, int y) {
+        const uint rootWindow = 2;
+        const uint leftDown = 0x0002;
+        const uint leftUp = 0x0004;
+        if (GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), rootWindow) != window || !SetCursorPos(x, y)) {
+            return false;
+        }
+        mouse_event(leftDown, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(leftUp, 0, 0, 0, UIntPtr.Zero);
+        return true;
+    }
+
     public static IntPtr FindExplorerTaskbar() {
         return FindWindow("Shell_TrayWnd", null);
     }
@@ -79,13 +106,20 @@ function Wait-ForEntryFocus([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'New entry' -Types $entryTypes -Focused
 }
 
+function Click-Button([IntPtr]$Window, [string]$Name) {
+    $button = Wait-ForControl $Window $Name -Types ([System.Windows.Automation.ControlType]::Button)
+    $bounds = $button.Element.Current.BoundingRectangle
+    $x = [int]($bounds.Left + $bounds.Width / 2)
+    $y = [int]($bounds.Top + $bounds.Height / 2)
+    if (-not [PackageSmokeWindows]::ClickAppWindow($Window, $x, $y)) {
+        throw "The visible '$Name' button at ($x, $y) could not be clicked inside the packaged app window."
+    }
+}
+
 function Assert-CloseToTrayEnabled([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'Synthetic package check'
     Write-Output 'The packaged app displayed the synthetic log from its settings file.'
-    $button = [System.Windows.Automation.ControlType]::Button
-    $invoke = [System.Windows.Automation.InvokePattern]::Pattern
-    $settingsButton = Wait-ForControl $Window 'Settings' -Types $button -Pattern $invoke
-    $settingsButton.Pattern.Invoke()
+    Click-Button $Window 'Settings'
     $option = Wait-ForControl $Window 'Keep running in the system tray when the window closes' `
         -Types ([System.Windows.Automation.ControlType]::CheckBox) `
         -Pattern ([System.Windows.Automation.TogglePattern]::Pattern)
@@ -93,8 +127,7 @@ function Assert-CloseToTrayEnabled([IntPtr]$Window) {
         throw 'The packaged app did not load close-to-tray = true from its synthetic settings.'
     }
     Write-Output 'The packaged app displayed the enabled close-to-tray option.'
-    $cancel = Wait-ForControl $Window 'Cancel' -Types $button -Pattern $invoke
-    $cancel.Pattern.Invoke()
+    Click-Button $Window 'Cancel'
     Wait-ForEntryFocus $Window
 }
 
