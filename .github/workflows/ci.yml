@@ -322,7 +322,7 @@ jobs:
           echo "APPIMAGE_PATH=${appimage[0]}" >> "$GITHUB_ENV"
           sudo apt-get update
           sudo apt-get install -y "${deb[0]}"
-      - name: Start the installed program from its desktop launcher
+      - name: Check the installed program from its desktop launcher
         run: |
           sudo apt-get install -y --no-install-recommends dbus-x11 fuse3 libglib2.0-bin openbox \
             python3 x11-utils xauth xdotool xvfb
@@ -330,12 +330,12 @@ jobs:
       - name: Install AppImage smoke-test dependencies
         run: |
           sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 gtimelog iproute2 \
-            libatk-adaptor libfuse2 mousepad python3-gi webkit2gtk-driver xclip xdg-utils
+            libatk-adaptor libfaketime libfuse2 mousepad python3-gi webkit2gtk-driver xclip xdg-utils
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
           mise_env: e2e
-      - name: Check AppImage startup, GSettings, editor and reports on X11
+      - name: Check AppImage startup, GSettings, editor, reports and day rollover on X11
         run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
 
   release:

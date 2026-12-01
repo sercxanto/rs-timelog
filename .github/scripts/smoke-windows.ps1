@@ -19,24 +19,58 @@ $previousGtimelogHome = $env:GTIMELOG_HOME
 $wroteSettings = $false
 $movedSettings = $false
 
-function Verify-Window([string]$Executable, [string]$PackageType) {
+function Wait-ForWindow([Diagnostics.Process]$App, [string]$PackageType) {
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($wait.Elapsed.TotalSeconds -lt 45) {
+        $App.Refresh()
+        if ($App.HasExited) { throw "$PackageType exited before opening a window ($($App.ExitCode))." }
+        if ($App.MainWindowHandle -ne [IntPtr]::Zero -and $App.MainWindowTitle -eq 'rs-timelog') {
+            return $App.MainWindowHandle
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "$PackageType did not display the rs-timelog main window within 45 seconds."
+}
+
+function Verify-Window([string]$Executable, [string]$PackageType, [switch]$CloseToTray) {
     $app = Start-Process -FilePath $Executable -PassThru
     try {
-        $wait = [Diagnostics.Stopwatch]::StartNew()
-        while ($wait.Elapsed.TotalSeconds -lt 45) {
-            $app.Refresh()
-            if ($app.HasExited) { throw "$PackageType exited before opening a window ($($app.ExitCode))." }
-            if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq 'rs-timelog') {
-                Write-Output "$PackageType opened a visible main window (PID $($app.Id))."
-                return
+        $window = Wait-ForWindow $app $PackageType
+        Write-Output "$PackageType opened a visible main window (PID $($app.Id))."
+        if (-not $app.CloseMainWindow()) { throw "Could not close the $PackageType main window." }
+        if (-not $CloseToTray) {
+            if (-not $app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+                throw "$PackageType did not exit cleanly when its window closed with the default setting."
             }
-            Start-Sleep -Milliseconds 250
+            Write-Output "$PackageType exited cleanly on window close with the default setting."
+            return
         }
-        throw "$PackageType did not display the rs-timelog main window within 45 seconds."
+
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+            if ($app.HasExited) { throw "$PackageType exited with close-to-tray enabled." }
+        } while ($app.MainWindowHandle -ne [IntPtr]::Zero -and $wait.Elapsed.TotalSeconds -lt 10)
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) { throw "$PackageType did not hide its window." }
+
+        $second = Start-Process -FilePath $Executable -PassThru
+        try {
+            if (-not $second.WaitForExit(10000) -or $second.ExitCode -ne 0) {
+                throw "The second $PackageType launch did not exit cleanly."
+            }
+        } finally {
+            if (-not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
+            $second.Dispose()
+        }
+        if ((Wait-ForWindow $app $PackageType) -ne $window) {
+            throw "The second $PackageType launch did not restore the original window."
+        }
+        Write-Output "$PackageType hid on window close. The second launch exited and restored the original visible window and process."
     } finally {
         if (-not $app.HasExited) {
-            [void]$app.CloseMainWindow()
-            if (-not $app.WaitForExit(5000)) { $app.Kill(); $app.WaitForExit() }
+            $app.Kill()
+            $app.WaitForExit()
         }
         $app.Dispose()
     }
@@ -66,6 +100,8 @@ try {
     }
     Verify-Window (Join-Path $install 'rs-timelog.exe') 'NSIS-installed executable'
     Verify-Window $portablePath 'Portable executable'
+    'close-to-tray = true' | Add-Content -Encoding utf8 -LiteralPath $settings
+    Verify-Window (Join-Path $install 'rs-timelog.exe') 'NSIS-installed executable' -CloseToTray
 } finally {
     $env:GTIMELOG_HOME = $previousGtimelogHome
     if ($wroteSettings) { Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue }
