@@ -5,10 +5,24 @@ set -euo pipefail
 mode=$1
 package=$(realpath "$2")
 profile=$(mktemp -d)
-trap 'rm -rf -- "$profile"' EXIT
 config="$profile/config"
 data="$profile/data"
 runtime="$profile/runtime"
+cleanup() {
+  local status=$?
+  # The document portal can leave its FUSE mount behind when the private bus exits.
+  if mountpoint -q -- "$runtime/doc"; then
+    if ! fusermount3 -uz -- "$runtime/doc" && mountpoint -q -- "$runtime/doc"; then
+      echo "Could not detach the document portal mount at $runtime/doc." >&2
+      exit "$((status == 0 ? 1 : status))"
+    fi
+  fi
+  if ! rm -rf --one-file-system -- "$profile"; then
+    exit "$((status == 0 ? 1 : status))"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
 mkdir -p "$config" "$data" "$runtime" "$profile/log"
 chmod 700 "$runtime"
 
