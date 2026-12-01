@@ -271,9 +271,10 @@ Local packages are for testing. Official ones come from the CI only.
 ### Package smoke tests
 
 [Stage 4's plan](docs/superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
-describes the desktop acceptance checks. The [bundle job](.github/workflows/ci.yml) runs the
-[scripts](.github/scripts) on the files it later uploads. For reproduction, use the same commands
-and packages listed in that job on disposable runners or VMs with their own desktop sessions.
+describes the desktop acceptance checks. The [CI workflow](.github/workflows/ci.yml) runs the
+[scripts](.github/scripts) against the packages it builds. The Linux smoke job downloads the Linux
+artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
+use the same commands and packages on disposable runners or VMs with their own desktop sessions.
 
 - On Linux, install the `.deb` and launch it through its installed desktop file with
   `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`. Run the AppImage check with

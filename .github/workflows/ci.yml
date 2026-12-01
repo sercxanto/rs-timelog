@@ -241,21 +241,6 @@ jobs:
               ;;
           esac
           ls -l dist
-      - name: Install Linux smoke-test dependencies and the .deb
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 gir1.2-atspi-2.0 \
-            gtimelog libatk-adaptor libfuse2 libglib2.0-bin mousepad openbox python3 python3-gi \
-            webkit2gtk-driver x11-utils xauth xclip xdotool xvfb
-          sudo apt-get install -y --reinstall "./dist/rs-timelog_${VERSION}_amd64.deb"
-      - name: Start the installed Linux program from its desktop launcher
-        if: runner.os == 'Linux'
-        run: .github/scripts/smoke-linux.sh deb "dist/rs-timelog_${VERSION}_amd64.deb"
-      - name: Check AppImage startup, GSettings, editor and reports on X11
-        if: runner.os == 'Linux'
-        run: |
-          mise -E e2e install --locked
-          mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage "dist/rs-timelog_${VERSION}_amd64.AppImage"
       - name: Start the NSIS-installed program and portable executable
         if: runner.os == 'Windows'
         shell: pwsh
@@ -312,9 +297,50 @@ jobs:
           path: dist-cli/
           if-no-files-found: error
 
+  linux-package-smoke:
+    name: Linux package smoke tests
+    needs: bundle
+    # The Linux artifact may be available even when another bundle matrix job failed.
+    if: ${{ !cancelled() && needs.bundle.result != 'skipped' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: rs-timelog-ubuntu-22.04
+          path: dist
+      - name: Install the built .deb on a fresh runner
+        run: |
+          deb=(./dist/rs-timelog_*_amd64.deb)
+          appimage=(./dist/rs-timelog_*_amd64.AppImage)
+          if [ "${#deb[@]}" -ne 1 ] || [ ! -f "${deb[0]}" ] ||
+             [ "${#appimage[@]}" -ne 1 ] || [ ! -f "${appimage[0]}" ]; then
+            echo "::error::Expected one amd64 .deb and one amd64 AppImage in the Linux artifact."
+            exit 1
+          fi
+          echo "DEB=${deb[0]}" >> "$GITHUB_ENV"
+          echo "APPIMAGE_PATH=${appimage[0]}" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y "${deb[0]}"
+      - name: Start the installed program from its desktop launcher
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus-x11 libglib2.0-bin openbox \
+            python3 x11-utils xauth xdotool xvfb
+          .github/scripts/smoke-linux.sh deb "$DEB"
+      - name: Install AppImage smoke-test dependencies
+        run: |
+          sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 gtimelog iproute2 \
+            libatk-adaptor libfuse2 mousepad python3-gi webkit2gtk-driver xclip xdg-utils
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          mise_env: e2e
+      - name: Check AppImage startup, GSettings, editor and reports on X11
+        run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: bundle
+    needs: [bundle, linux-package-smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

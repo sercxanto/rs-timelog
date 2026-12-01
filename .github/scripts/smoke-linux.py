@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -14,6 +15,8 @@ mode, package = sys.argv[1:]
 profile = Path(os.environ["HOME"])
 log = Path(os.environ["GTIMELOG_HOME"]) / "timelog.txt"
 schema = "org.gtimelog"
+driver_port = 4544
+native_port = 4545
 
 
 def run(*args, **kwargs):
@@ -69,7 +72,7 @@ def verify_deb():
 
 def webdriver(method, endpoint, body=None):
     request = Request(
-        f"http://127.0.0.1:4544/{endpoint}",
+        f"http://127.0.0.1:{driver_port}/{endpoint}",
         data=None if body is None else json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
         method=method,
@@ -78,7 +81,47 @@ def webdriver(method, endpoint, body=None):
         return json.load(response)["value"]
 
 
+def listeners(port):
+    return output("ss", "-H", "-ltnp", f"sport = :{port}")
+
+
+def driver_owns_ports(pid):
+    proxy_pids = re.findall(r"pid=(\d+)", listeners(driver_port))
+    if str(pid) not in proxy_pids:
+        return False
+    for native_pid in re.findall(r"pid=(\d+)", listeners(native_port)):
+        try:
+            status = Path(f"/proc/{native_pid}/status").read_text()
+        except FileNotFoundError:
+            continue
+        if re.search(rf"^PPid:\s+{pid}$", status, re.MULTILINE):
+            return True
+    return False
+
+
+def appimage_launch_mode(pid, artifact):
+    process = Path(f"/proc/{pid}")
+    executable = Path(os.readlink(process / "exe"))
+    environment = dict(
+        os.fsdecode(pair).split("=", 1)
+        for pair in (process / "environ").read_bytes().split(b"\0")
+        if pair.startswith((b"APPIMAGE=", b"APPDIR="))
+    )
+    assert environment.get("APPIMAGE") == str(artifact), executable
+    appdir = Path(environment["APPDIR"])
+    assert executable.is_relative_to(appdir), executable
+    for mount in (process / "mountinfo").read_text().splitlines():
+        details, filesystem = mount.split(" - ", 1)
+        mountpoint = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), details.split()[4])
+        if filesystem.startswith("fuse") and Path(mountpoint) == appdir:
+            return "FUSE mount"
+    return "extract-and-run"
+
+
 def verify_appimage():
+    for port in (driver_port, native_port):
+        if listeners(port):
+            raise RuntimeError(f"WebDriver port {port} is already in use.")
     run("gsettings", "set", schema, "settings-migrated", "true")
     run("gsettings", "set", schema, "hours", "6.5")
     run("gsettings", "set", schema, "virtual-midnight", "(0, 0)")
@@ -89,14 +132,11 @@ def verify_appimage():
     artifact = profile / Path(package).name
     shutil.copy2(package, artifact)
     artifact.chmod(0o755)
-    if os.access("/dev/fuse", os.R_OK | os.W_OK):
-        print("AppImage launch uses its FUSE runtime.", flush=True)
-    else:
+    if not os.access("/dev/fuse", os.R_OK | os.W_OK):
         os.environ["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-        print("AppImage launch uses the artifact runtime's extract-and-run mode.", flush=True)
 
     driver = subprocess.Popen(
-        ("tauri-driver", "--port", "4544", "--native-port", "4545",
+        ("tauri-driver", "--port", str(driver_port), "--native-port", str(native_port),
          "--native-driver", shutil.which("WebKitWebDriver")),
     )
     session = None
@@ -104,12 +144,9 @@ def verify_appimage():
         def ready():
             if driver.poll() is not None:
                 raise RuntimeError(f"tauri-driver exited with status {driver.returncode}.")
-            try:
-                return webdriver("GET", "status").get("ready")
-            except OSError:
-                return False
+            return driver_owns_ports(driver.pid) and webdriver("GET", "status").get("ready")
 
-        wait_for("tauri-driver", ready)
+        wait_for("the new tauri-driver and its native WebDriver", ready)
         session = webdriver("POST", "session", {"capabilities": {"alwaysMatch": {
             "tauri:options": {"application": str(artifact)}
         }}})["sessionId"]
@@ -129,7 +166,8 @@ def verify_appimage():
         visible = wait_for("the AppImage main window", lambda: window("^rs-timelog$"))
         pid = int(output("xdotool", "getwindowpid", visible))
         os.kill(pid, 0)
-        print(f"AppImage start: visible main window (PID {pid}).", flush=True)
+        launch_mode = appimage_launch_mode(pid, artifact)
+        print(f"AppImage start: visible main window via {launch_mode} (PID {pid}).", flush=True)
         summary = wait_for("the visible first-start import summary", lambda: execute("""
             const main = document.querySelector('.first-start');
             return main?.getBoundingClientRect().height > 0 && main.innerText;
