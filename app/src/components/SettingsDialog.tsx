@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog'
-import { type SubmitEvent, useEffect, useId, useRef, useState } from 'react'
+import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getDesktopPlatform, getPreferences, reloadPreferences, savePreferences } from '../api'
 import type { PreferenceError } from '../bindings/PreferenceError'
 import type { Preferences } from '../bindings/Preferences'
@@ -98,7 +98,7 @@ export function SettingsDialog({
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!original) return
     const target =
       original.documentError === null && original.documentErrorMessage === null
