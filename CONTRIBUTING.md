@@ -215,7 +215,8 @@ The configuration lists the window again, because Tauri replaces lists when it m
 line with `app/src-tauri/tauri.conf.json`.
 
 Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
-use a temporary home folder and do not touch your settings.
+use a temporary home folder. The tests seed two synthetic logs and an English Stage 3-style TOML
+file, then check switching logs, German settings and reports, and persistence across a restart.
 
 **Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
 the known folders be redirected. They run only with the environment variable `CI=true`. An existing
@@ -266,6 +267,26 @@ mise -C app exec -- npm run tauri build -- --locked
 ```
 
 Local packages are for testing. Official ones come from the CI only.
+
+### Package smoke tests
+
+[Stage 4's plan](docs/superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
+describes the desktop acceptance checks. The [bundle job](.github/workflows/ci.yml) runs the
+[scripts](.github/scripts) on the files it later uploads. For reproduction, use the same commands
+and packages listed in that job on disposable runners or VMs with their own desktop sessions.
+
+- On Linux, install the `.deb` and launch it through its installed desktop file with
+  `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`. Run the AppImage check with
+  `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`.
+  It needs an installed gtimelog schema and Mousepad desktop entry. The script starts a fresh
+  D-Bus/Xvfb/Openbox session and checks the first-start import, editor, and English and German
+  report exports with synthetic data.
+- The Windows script installs NSIS silently and launches the installed and portable programs in
+  turn. It uses the runner's settings directory with backup and restore, and refuses to run
+  without `CI=true`.
+- The macOS script verifies both universal architectures and the ad-hoc signature in the
+  mounted DMG and the extracted ZIP. It checks both app windows where WindowServer has a graphical
+  login session and reports when the launches remain open.
 
 ## Windows cross-check
 

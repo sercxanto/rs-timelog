@@ -21,7 +21,7 @@ defaults:
 env:
   MISE_VERSION: '2026.11.14'
   MISE_LOCKED: '1'
-  # What Tauri needs to build on Ubuntu.
+  # Desktop build and packaging libraries, also installed in .devcontainer/Dockerfile.
   LINUX_PACKAGES: >-
     libwebkit2gtk-4.1-dev
     libayatana-appindicator3-dev
@@ -29,6 +29,7 @@ env:
     libxdo-dev
     libssl-dev
     patchelf
+    xdg-utils
 
 jobs:
   rust:
@@ -215,6 +216,7 @@ jobs:
         run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg -- --locked
       # Naming every file makes the job fail if one of them is not as expected.
       - name: Collect the files
+        id: packages
         run: |
           mkdir dist
           case "$RUNNER_OS" in
@@ -239,7 +241,32 @@ jobs:
               ;;
           esac
           ls -l dist
+      - name: Install Linux smoke-test dependencies and the .deb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus-x11 gir1.2-atspi-2.0 gtimelog \
+            libatk-adaptor libfuse2 mousepad openbox webkit2gtk-driver xauth xclip xdotool xvfb
+          sudo apt-get install -y --reinstall "./dist/rs-timelog_${VERSION}_amd64.deb"
+      - name: Start the installed Linux program from its desktop launcher
+        if: runner.os == 'Linux'
+        run: .github/scripts/smoke-linux.sh deb "dist/rs-timelog_${VERSION}_amd64.deb"
+      - name: Check AppImage startup, GSettings, editor and reports on X11
+        if: runner.os == 'Linux'
+        run: |
+          mise -E e2e install --locked
+          mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage "dist/rs-timelog_${VERSION}_amd64.AppImage"
+      - name: Start the NSIS-installed program and portable executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .github/scripts/smoke-windows.ps1 `
+            -Installer "dist/rs-timelog_${env:VERSION}_x64-setup.exe" `
+            -Portable "dist/rs-timelog_${env:VERSION}_x64-portable.exe"
+      - name: Verify the DMG and ZIP contents and launch the apps
+        if: runner.os == 'macOS'
+        run: .github/scripts/smoke-macos.sh "dist/rs-timelog_${VERSION}_universal.dmg" "dist/rs-timelog_${VERSION}_universal.app.zip"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         with:
           name: rs-timelog-${{ matrix.os }}
           path: dist/

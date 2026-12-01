@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { $, browser, expect } from '@wdio/globals'
-import { application, LOG_FILE_VARIABLE, timestamp } from '../sandbox.ts'
+import { ALTERNATE_LOG_VARIABLE, application, LOG_FILE_VARIABLE, timestamp } from '../sandbox.ts'
 
 // The tests run one after the other against the same app and log file.
 
@@ -142,5 +142,72 @@ describe('rs-timelog', () => {
     expect(second.error).toBeUndefined()
     expect(second.status).toBe(0)
     expect(await browser.getTitle()).toBe('rs-timelog')
+  })
+  it('switches the log in Settings, localizes reports, and keeps both preferences after restart', async () => {
+    const alternate = process.env[ALTERNATE_LOG_VARIABLE]
+    if (!alternate) throw new Error(`${ALTERNATE_LOG_VARIABLE} is not set.`)
+    const originalA = fs.readFileSync(logFile())
+    const originalB = fs.readFileSync(alternate, 'utf8')
+
+    await $('button=Settings').click()
+    const dialog = $('dialog[open]')
+    await expect(selection('Language')).toHaveValue('en')
+    await $('//label[contains(., "Use default log file:")]/input').click()
+    await selection('Default view').selectByAttribute('value', 'grouped')
+    await dialog.$('button=Save').click()
+    await expect(dialog).not.toExist()
+    await expect(entries()).toHaveText(expect.stringContaining('Project: Review'))
+    await expect(entries()).not.toHaveText(expect.stringContaining('Projekt Alpha'))
+    await expect(selection('View')).toHaveValue('grouped')
+
+    await $('button=Reports…').click()
+    const english = dialog.$('textarea[aria-label="Report preview"]')
+    await expect(english).toHaveValue(expect.stringMatching(/^Daily report/m))
+    await expect(english).toHaveValue(expect.stringMatching(/^Total work done: 30 min$/m))
+    await expect(english).toHaveValue(expect.stringMatching(/^Time spent slacking: 15 min$/m))
+    await expect(english).toHaveValue(expect.stringMatching(/^ {2}team +0:30$/m))
+    await dialog.$('button=Close').click()
+
+    await $('button=Settings').click()
+    await selection('Language').selectByAttribute('value', 'de')
+    await dialog.$('button=Save').click()
+    await expect(dialog).not.toExist()
+    const germanEntries = $('table[aria-label="Einträge"]')
+    const germanInput = $('[role="combobox"][aria-label="Neuer Eintrag"]')
+    await expect(germanEntries).toHaveText(expect.stringContaining('Project: Review'))
+    await expect(selection('Ansicht')).toHaveValue('grouped')
+
+    await germanInput.click()
+    await germanInput.setValue('rev')
+    const germanSuggestions = $('[role="listbox"][aria-label="Vorschläge"]')
+    await expect(germanSuggestions.$('[role="option"]=Project: Review -- team')).toBeDisplayed()
+    await expect(germanSuggestions.$('[role="option"]=Projekt Alpha: Review')).not.toExist()
+
+    await $('button=Berichte…').click()
+    const german = dialog.$('textarea[aria-label="Berichtsvorschau"]')
+    await expect(german).toHaveValue(expect.stringMatching(/^Tagesbericht/m))
+    await expect(german).toHaveValue(expect.stringMatching(/^Project: Review +30 min$/m))
+    await expect(german).toHaveValue(expect.stringMatching(/^Arbeitszeit insgesamt: 30 min$/m))
+    await expect(german).toHaveValue(expect.stringMatching(/^Pausenzeit: 15 min$/m))
+    await expect(german).toHaveValue(expect.stringMatching(/^ {2}team +0:30$/m))
+    await dialog.$('button=Schließen').click()
+
+    await germanInput.click()
+    await germanInput.setValue('Only in log B')
+    await browser.keys('Enter')
+    await expect(germanEntries).toHaveText(expect.stringContaining('Only in log B'))
+    const savedB = fs.readFileSync(alternate, 'utf8')
+    expect(savedB.startsWith(originalB)).toBe(true)
+    expect(savedB.slice(originalB.length)).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}: Only in log B\n$/,
+    )
+    expect(fs.readFileSync(logFile())).toEqual(originalA)
+
+    await browser.reloadSession()
+    await expect($('[role="combobox"][aria-label="Neuer Eintrag"]')).toBeDisplayed()
+    const restartedEntries = $('table[aria-label="Einträge"]')
+    await expect(restartedEntries).toHaveText(expect.stringContaining('Only in log B'))
+    await expect(restartedEntries).not.toHaveText(expect.stringContaining('Projekt Alpha'))
+    await expect(selection('Ansicht')).toHaveValue('grouped')
   })
 })

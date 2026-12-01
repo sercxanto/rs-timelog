@@ -19,9 +19,9 @@ incompatible format (`+project @task`).
 
 ## Status
 
-rs-timelog is at stage 3 of 4 and does less than gtimelog. There is no release yet. On macOS
-it has had a short trial. The Windows debug build has run in CI. Installer and portable app
-checks on a Windows desktop are pending.
+Stage 4 adds desktop integration, live settings and German
+localization. There is no release yet. Earlier macOS and Windows test packages were used on
+native desktops. See the [outstanding desktop checks](docs/open-points.md) for the current builds.
 
 What works:
 
@@ -46,31 +46,30 @@ What works:
 - rs-timelog runs only once. Starting it a second time brings the window of the first one to the
   front and puts the cursor into the entry field. On Linux this needs a desktop session bus, which
   desktops have; without one, a second start is not prevented.
+- The [Settings dialog](#settings) changes the active log, view, reporting and language without
+  restarting. The [desktop controls](#desktop-controls) support keeping the app available and
+  starting it when you log in.
 - A command line tool prints day, week and month totals, to compare them with gtimelog.
 
-Not there yet:
-
-- CSV export
-- Tray icon, autostart, a settings dialog
-- Translations (the interface is English only)
+CSV export is still pending.
 
 Not planned for version 1: editing entries in rs-timelog, including the last one. Correct them in
 your editor.
 
 ## Installation
 
-There is no release yet. A release will offer these files on the project's GitHub releases page;
-`<version>` stands for the version number. The CI is set up to attach the same files to its runs as
-artifacts.
+A release will offer the files below. For a test build, sign in to GitHub, open a successful run
+under **Actions**, and download the artifact for your system. Unzip that download to get the
+listed files. `<version>` stands for the version number.
 
-| System | File | Kind |
-| --- | --- | --- |
-| Windows (x64) | `rs-timelog_<version>_x64-setup.exe` | installer |
-| Windows (x64) | `rs-timelog_<version>_x64-portable.exe` | runs without installation |
-| macOS (Apple Silicon and Intel) | `rs-timelog_<version>_universal.dmg` | disk image |
-| macOS (Apple Silicon and Intel) | `rs-timelog_<version>_universal.app.zip` | zipped app |
-| Linux (x86_64) | `rs-timelog_<version>_amd64.deb` | package (Debian, Ubuntu) |
-| Linux (x86_64) | `rs-timelog_<version>_amd64.AppImage` | runs without installation |
+| System | Actions artifact | File | Kind |
+| --- | --- | --- | --- |
+| Windows (x64) | `rs-timelog-windows-latest` | `rs-timelog_<version>_x64-setup.exe` | installer |
+| Windows (x64) | `rs-timelog-windows-latest` | `rs-timelog_<version>_x64-portable.exe` | runs without installation |
+| macOS (Apple Silicon and Intel) | `rs-timelog-macos-latest` | `rs-timelog_<version>_universal.dmg` | disk image |
+| macOS (Apple Silicon and Intel) | `rs-timelog-macos-latest` | `rs-timelog_<version>_universal.app.zip` | zipped app |
+| Linux (x86_64) | `rs-timelog-ubuntu-22.04` | `rs-timelog_<version>_amd64.deb` | package (Debian, Ubuntu) |
+| Linux (x86_64) | `rs-timelog-ubuntu-22.04` | `rs-timelog_<version>_amd64.AppImage` | runs without installation |
 
 The packages are not signed with a publisher certificate, so Windows and macOS warn about them.
 The [command line tool](#comparing-totals-with-gtimelog) is not among these files.
@@ -82,8 +81,8 @@ Run the installer, or start the portable `.exe` from any folder.
 If SmartScreen stops it ("Windows protected your PC"), choose **More info**, then **Run anyway**.
 
 rs-timelog needs the Microsoft Edge WebView2 runtime. Windows 11 and current Windows 10 include
-it. The installer downloads it if it is missing; the portable `.exe` does not. The portable
-version keeps its settings in the same [place](#settings) as the installed one.
+it. The installer downloads it if it is missing. To use the portable `.exe` on a system without
+it, install Microsoft's WebView2 Runtime first. Both versions use the same [settings](#settings).
 
 ### macOS
 
@@ -128,8 +127,8 @@ distributions.
   ./rs-timelog_<version>_amd64.AppImage
   ```
 
-  To add it to the application menu or dock, use a tool such as Gear Lever. See also the
-  [known limitation](#known-limitations) of the AppImage.
+  To add it to the application menu, open the AppImage in Gear Lever and integrate it. Launch
+  it from the menu, then pin it to the dock through the desktop's usual controls. See also the [known limitations](#known-limitations).
 
 ## First start
 
@@ -272,7 +271,8 @@ whole selected period, regardless of the search in the main window.
 **Plain** lists activities and category totals. **Categorized** lists activities under their
 categories and summarizes the categories by duration. **Copy** and **Save…** use the preview text.
 Saving creates a UTF-8 text file at a new path. Choose a fresh filename if the one you want is
-already in use.
+already in use. The selected interface language also controls the report headings and duration
+labels. Activity titles, categories, tags and your name are kept as entered.
 
 ## Differences from gtimelog
 
@@ -292,7 +292,43 @@ rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
 
 ## Settings
 
-There is no settings dialog yet. Edit the file `settings.toml` by hand:
+Open **Settings** (**Einstellungen** in German). **Save** applies the changes right away.
+**Cancel** or Escape discards the draft.
+
+| Field | What it controls |
+| --- | --- |
+| Work per day and office hours per day | Work and attendance goals. Use a value from 0 to 24 for each. A zero hides that goal. |
+| Virtual midnight | The local time when a new day starts for entries, totals and reports. |
+| Default view | Chronological, grouped by activity title, or summarized by category. |
+| Activity order | Start time, name, duration, or task list. Task list currently sorts by name. |
+| Report style and name | Start with a plain or categorized report, and optionally include your name in report headings. |
+| Show suggestions while typing | Controls the suggestions list. Page Up and Page Down still browse entries. |
+| Log file | Use the default log from the first-start rules or pick an existing log file. Changing the path changes the entries, suggestions and totals to match that file. |
+| Language | English, German, or the system language. English is used for other system languages. Reports follow the same choice. |
+| Keep running in the system tray when the window closes | Available on Windows and Linux. See [Desktop controls](#desktop-controls). |
+| Start rs-timelog when I log in | Registers the current app for your account. The dialog also shows the system's registration status. |
+
+### Desktop controls
+
+- **Windows and Linux.** By default, closing the window quits. Enable **Keep running in the system
+  tray when the window closes** to hide the window if a tray is available. The tray menu can
+  bring it back, open the active log in your editor, or quit. On Windows, clicking the tray icon
+  also brings the window back. Starting rs-timelog again opens the existing window with focus in
+  the entry field.
+- **GNOME.** Without an AppIndicator extension, GNOME may hide the tray icon. Reopen rs-timelog
+  from its desktop launcher to show the existing window, or use **Quit** in the window.
+- **macOS.** The red window button and Cmd+W hide the window. Click the Dock icon or use **Show
+  window** in the menu bar item to bring it back. Use Cmd+Q or **Quit** to stop the app.
+
+Login startup opens the usual window. Keep a portable executable or AppImage in a fixed location.
+On macOS, move rs-timelog to Applications or another permanent folder before registering it.
+Turning off the option in Settings removes or disables its registration. If the saved preference
+and the actual registration differ, **Apply the saved preference on Save** makes the operating
+system use the saved value.
+
+### TOML settings file
+
+The first start creates `settings.toml`. Settings shows the file's location:
 
 | System | Location |
 | --- | --- |
@@ -300,28 +336,26 @@ There is no settings dialog yet. Edit the file `settings.toml` by hand:
 | macOS | `~/Library/Application Support/io.github.sercxanto.rs-timelog/settings.toml` |
 | Windows | `%APPDATA%\io.github.sercxanto.rs-timelog\settings.toml` |
 
-The first start creates it. rs-timelog reads it when it starts, so restart it after a change. If
-you delete the file, the next start is a first start again.
+After editing the file by hand, open Settings and choose **Reload settings**. This discards
+unsaved edits in the dialog and reads the current file. **Reload** in the main window reads the
+log file. If you delete the settings file, the next start is a first start again.
 
 All keys are optional and belong at the top of the file, without a `[section]` header.
 
-| Key | Default | Meaning and allowed values | Effect in this version |
-| --- | --- | --- | --- |
-| `log-file` | not set | path of the log file | yes |
-| `virtual-midnight` | `"02:00"` | time at which a new day starts, `"HH:MM"` in quotes | yes |
-| `hours` | `8.0` | hours of work per day, 0 to 24; 0 hides the time left | yes |
-| `office-hours` | `9.0` | hours of presence per day including breaks, 0 to 24; 0 hides the time at the office | yes |
-| `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` | initial view |
-| `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` | grouped view order (`"task-list"` sorts by name until a task list is available) |
-| `report-style` | `"plain"` | `"plain"` or `"categorized"` | initial report style |
-| `name` | `""` | your name for report headings | yes |
-| `completion` | `true` | suggestions while typing, `true` or `false` | yes |
-| `language` | not set | language of the interface | no, stored for later |
-| `autostart` | `false` | start at login, `true` or `false` | no, stored for later |
-| `close-to-tray` | `false` | keep running in the tray when closed, `true` or `false` | no, stored for later |
-
-The work and office hours that the first-start dialog shows are the ones taken over from gtimelog
-(or the defaults). They do not come from `settings.toml`, which does not exist yet then.
+| Key | Default | Meaning and allowed values |
+| --- | --- | --- |
+| `log-file` | unset | absolute path or a path starting with `~/` |
+| `virtual-midnight` | `"02:00"` | start of the virtual day as `"HH:MM"` |
+| `hours` | `8.0` | hours of work per day, from 0 to 24 |
+| `office-hours` | `9.0` | hours of presence per day including breaks, from 0 to 24 |
+| `detail-level` | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"` |
+| `log-order` | `"start-time"` | `"start-time"`, `"name"`, `"duration"` or `"task-list"` |
+| `report-style` | `"plain"` | `"plain"` or `"categorized"` |
+| `name` | `""` | your name for report headings |
+| `completion` | `true` | suggestions while typing, `true` or `false` |
+| `language` | unset | system language if omitted, or select `"en"` or `"de"` |
+| `autostart` | `false` | saved login-startup choice, `true` or `false`. Use the dialog to update the system registration. |
+| `close-to-tray` | `false` | keep running when closed on Windows and Linux, `true` or `false` |
 
 Example:
 
@@ -342,8 +376,9 @@ log-file = 'C:\Users\you\timelog\timelog.txt'
 - If the log file does not exist, the window says so, and the first entry creates it. If its folder
   does not exist either, the window says so and adding entries fails: rs-timelog does not create
   the folder. (Only the [first start](#log-file) creates folders, along with a new log file.)
-- **Unknown and misspelled keys are ignored without a message.** Write them exactly as above:
-  gtimelog's `virtual_midnight` or `gtk-completion` have no effect here.
+- Settings lists unknown keys and preserves them when saving. Use the spelling in the table for
+  keys rs-timelog understands. For example, use `virtual-midnight` and `completion` for the
+  corresponding gtimelog settings.
 
 ### Invalid settings file
 
@@ -361,7 +396,9 @@ ones. rs-timelog then leaves it as it is, shows a warning which names the log fi
   disabled**. Nothing is written to any log file.
 
 Adding is also disabled if rs-timelog cannot be sure which entry is meant, for example with two
-`log-file` lines, or one below a `[section]` header. Fix the file and restart rs-timelog.
+`log-file` lines, or one below a `[section]` header. Settings shows the problem and names the
+affected key when it can identify it. Correct the file in an editor, then choose **Reload
+settings** in the dialog.
 
 ## Comparing totals with gtimelog
 
