@@ -3520,6 +3520,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "log",
+ "nix",
  "notify-debouncer-mini",
  "objc2-foundation",
  "same-file",

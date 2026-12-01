@@ -198,6 +198,8 @@ export const de = {
     preferenceInvalidMidnight: () => 'Gib die virtuelle Mitternacht im Format HH:MM ein.',
     autostartStatusRead: () => 'Der Systemautostart konnte nicht geprüft werden.',
     autostartChange: () => 'Der Systemautostart konnte nicht geändert werden.',
+    autostartChangeRollback: () =>
+      'Der Systemautostart konnte nicht geändert und die vorherige Registrierung nicht wiederhergestellt werden.',
     autostartRollback: () =>
       'Das Speichern ist fehlgeschlagen und der vorherige Systemautostart konnte nicht wiederhergestellt werden.',
     preferenceIo: () => 'Die Einstellungen konnten nicht gespeichert werden.',

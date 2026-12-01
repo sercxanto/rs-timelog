@@ -415,6 +415,7 @@ pub enum MessageCode {
     OpenLogPathNotUnicode,
     AutostartStatusRead,
     AutostartChange,
+    AutostartChangeRollback,
     AutostartRollback,
     PreferenceConflict,
     PreferenceInvalidMidnight,

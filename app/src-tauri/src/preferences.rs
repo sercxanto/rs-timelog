@@ -235,6 +235,10 @@ fn save_config(
         if let Err(error) = result {
             let (code, message) = match error {
                 ApplyError::System(error) => (Code::AutostartChange, error.to_string()),
+                ApplyError::SystemRollback { system, rollback } => (
+                    Code::AutostartChangeRollback,
+                    format!("{system}. {rollback}"),
+                ),
                 ApplyError::Save(error)
                 | ApplyError::RolledBack {
                     save: error,
@@ -405,6 +409,78 @@ mod tests {
                 .unwrap()
                 .contains("autostart = true")
         );
+    }
+
+    #[test]
+    fn failed_restore_after_os_readback_error_reports_the_two_actual_values() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let original = config_for(&dir.path().join("synthetic.txt"));
+        fs::write(&path, &original).unwrap();
+        let fake = crate::autostart::tests::Fake::default();
+        {
+            let mut backend = fake.state.lock().unwrap();
+            backend.fail_read_after_write = true;
+            backend.fail_write = Some(false);
+        }
+        let mut state = AppState::new(Config::load(path.clone()));
+        state.autostart = Some(Box::new(fake.clone()));
+        let opened = open(&state);
+        let mut draft = opened.values;
+        draft.autostart = true;
+        let Err(PreferenceError::Autostart(failure)) =
+            super::save_config(&state, opened.revision, draft, false)
+        else {
+            panic!("expected a structured rollback error");
+        };
+        assert_eq!(failure.localized.code, Code::AutostartChangeRollback);
+        assert_eq!(failure.saved, Some(false));
+        assert!(matches!(failure.status, AutostartStatus::Enabled));
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn toml_write_error_after_system_change_leaves_the_original_settings() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let settings_dir = dir.path().join("config");
+        fs::create_dir(&settings_dir).unwrap();
+        let path = settings_dir.join("settings.toml");
+        let original = config_for(&dir.path().join("synthetic.txt"));
+        fs::write(&path, &original).unwrap();
+        fs::set_permissions(&settings_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let can_write = tempfile::NamedTempFile::new_in(&settings_dir).is_ok();
+        fs::set_permissions(&settings_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if can_write {
+            return;
+        }
+        let fake = crate::autostart::tests::Fake::default();
+        let locked = settings_dir.clone();
+        {
+            let mut fake_state = fake.state.lock().unwrap();
+            fake_state.on_write = Some(Box::new(move || {
+                fs::set_permissions(locked, fs::Permissions::from_mode(0o500)).unwrap();
+            }));
+            fake_state.fail_write = Some(false);
+        }
+        let mut state = AppState::new(Config::load(path.clone()));
+        state.autostart = Some(Box::new(fake.clone()));
+        let opened = open(&state);
+        assert!(opened.document_error.is_none());
+        let mut draft = opened.values;
+        draft.autostart = true;
+        let result = super::save_config(&state, opened.revision, draft, false);
+        fs::set_permissions(&settings_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let Err(PreferenceError::Autostart(failure)) = result else {
+            panic!("expected a structured rollback error");
+        };
+        assert_eq!(failure.saved, Some(false));
+        assert!(matches!(failure.status, AutostartStatus::Enabled));
+        assert!(!failure.reload_required);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
     }
 
     #[test]

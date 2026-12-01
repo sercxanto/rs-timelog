@@ -188,6 +188,8 @@ export const en = {
     preferenceInvalidMidnight: () => 'Enter virtual midnight in HH:MM format.',
     autostartStatusRead: () => 'System login startup could not be checked.',
     autostartChange: () => 'System login startup could not be changed.',
+    autostartChangeRollback: () =>
+      'Changing system login startup failed and the previous registration could not be restored.',
     autostartRollback: () =>
       'Saving failed and the previous system login startup could not be restored.',
     preferenceIo: () => 'The settings could not be saved.',

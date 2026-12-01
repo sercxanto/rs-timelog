@@ -1,16 +1,26 @@
 //! The login registration used by the preferences transaction.
 use std::io;
 
+pub(crate) type Restore<'a> = Box<dyn FnOnce() -> io::Result<()> + 'a>;
+
 pub(crate) trait Backend: Send + Sync {
     fn enabled(&self) -> io::Result<bool>;
+    fn capture(&self) -> io::Result<Restore<'_>>;
     fn set_enabled(&self, enabled: bool) -> io::Result<()>;
 }
 
 #[derive(Debug)]
 pub(crate) enum ApplyError<E> {
     System(io::Error),
+    SystemRollback {
+        system: io::Error,
+        rollback: io::Error,
+    },
     Save(E),
-    RolledBack { save: E, rollback: io::Result<()> },
+    RolledBack {
+        save: E,
+        rollback: io::Result<()>,
+    },
 }
 
 pub(crate) fn apply<E>(
@@ -22,10 +32,26 @@ pub(crate) fn apply<E>(
     if previous == desired {
         return save().map_err(ApplyError::Save);
     }
-    checked_set(backend, desired).map_err(ApplyError::System)?;
+    let restore = backend.capture().map_err(ApplyError::System)?;
+    let rollback = || {
+        restore()?;
+        if backend.enabled()? == previous {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "System login startup did not return to its previous state",
+            ))
+        }
+    };
+    if let Err(system) = checked_set(backend, desired) {
+        return Err(match rollback() {
+            Ok(()) => ApplyError::System(system),
+            Err(rollback) => ApplyError::SystemRollback { system, rollback },
+        });
+    }
     save().map_err(|save| ApplyError::RolledBack {
         save,
-        rollback: checked_set(backend, previous),
+        rollback: rollback(),
     })
 }
 
@@ -40,6 +66,9 @@ fn checked_set(backend: &dyn Backend, desired: bool) -> io::Result<()> {
     }
 }
 
+#[cfg(unix)]
+mod registration_file;
+
 #[cfg(target_os = "macos")]
 pub(crate) struct Native(pub tauri::AppHandle);
 
@@ -48,6 +77,19 @@ impl Backend for Native {
     fn enabled(&self) -> io::Result<bool> {
         use tauri_plugin_autostart::ManagerExt;
         self.0.autolaunch().is_enabled().map_err(io::Error::other)
+    }
+
+    fn capture(&self) -> io::Result<Restore<'_>> {
+        let path = dirs::home_dir()
+            .ok_or_else(|| io::Error::other("Home directory is unavailable"))?
+            .join("Library/LaunchAgents/rs-timelog.plist");
+        let previous = registration_file::Snapshot::read(&path)?;
+        if matches!(previous, registration_file::Snapshot::Link(_)) {
+            return Err(io::Error::other(
+                "Replacing a linked launch agent is unsupported",
+            ));
+        }
+        Ok(Box::new(move || previous.restore(&path)))
     }
 
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -88,15 +130,29 @@ pub(crate) mod tests {
         pub(crate) writes: Vec<bool>,
         pub(crate) fail_read: bool,
         pub(crate) fail_write: Option<bool>,
+        pub(crate) fail_after_write: bool,
+        pub(crate) fail_read_after_write: bool,
+        pub(crate) on_write: Option<Box<dyn FnOnce() + Send>>,
     }
 
     impl Backend for Fake {
         fn enabled(&self) -> io::Result<bool> {
-            let state = self.state.lock().unwrap();
-            if state.fail_read {
+            let mut state = self.state.lock().unwrap();
+            let failed_readback = state.enabled && std::mem::take(&mut state.fail_read_after_write);
+            if state.fail_read || failed_readback {
                 return Err(io::Error::other("status failed"));
             }
             Ok(state.enabled)
+        }
+
+        fn capture(&self) -> io::Result<Restore<'_>> {
+            let previous = self.state.lock().unwrap().enabled;
+            Ok(Box::new(move || {
+                if previous != self.state.lock().unwrap().enabled {
+                    self.set_enabled(previous)?;
+                }
+                Ok(())
+            }))
         }
 
         fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -106,6 +162,12 @@ pub(crate) mod tests {
                 return Err(io::Error::other("registration failed"));
             }
             state.enabled = enabled;
+            if let Some(on_write) = state.on_write.take() {
+                on_write();
+            }
+            if std::mem::take(&mut state.fail_after_write) {
+                return Err(io::Error::other("registration partially changed"));
+            }
             Ok(())
         }
     }
@@ -150,6 +212,22 @@ pub(crate) mod tests {
                 fake.state.lock().unwrap().writes.len(),
                 usize::from(!fail_read)
             );
+        }
+    }
+
+    #[test]
+    fn failures_after_the_system_mutates_restore_registration_without_saving() {
+        for readback in [false, true] {
+            let fake = Fake::default();
+            {
+                let mut state = fake.state.lock().unwrap();
+                state.fail_after_write = !readback;
+                state.fail_read_after_write = readback;
+            }
+            let result = apply(&fake, true, || panic!("settings must stay unchanged"));
+            let _: Result<(), ApplyError<io::Error>> = result;
+            assert!(!fake.enabled().unwrap(), "readback failure: {readback}");
+            assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
         }
     }
 
