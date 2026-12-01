@@ -509,9 +509,10 @@ rs-timelog-cli append -- -15 Mail
   - The system could not confirm that the entry is on the disk, or the entry was added but the file
     could not be read again: the entry counts as added, so do not add it again. These messages stay
     until you add the next entry.
-- **AppImage:** programs that rs-timelog starts (your editor, and `gsettings` at the first start)
-  inherit the AppImage's library settings. On some distributions this may keep the editor from
-  starting, or make the import skip GSettings. The `.deb` does not do this.
+- **AppImage.** Your editor and the first-start `gsettings` command inherit the AppImage's library
+  settings. The Ubuntu Openbox/X11 package test passed with Mousepad and the distribution's gtimelog
+  schema. Library conflicts can still affect other desktop setups. The `.deb` uses the system
+  libraries.
 - On Linux, if no program is set up to open the file, **Open in editor** may do nothing without
   saying so.
 
