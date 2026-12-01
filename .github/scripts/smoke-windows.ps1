@@ -25,6 +25,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class PackageSmokeWindows {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -45,9 +46,45 @@ public static class PackageSmokeWindows {
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
     [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
+
+    public static uint WindowOwner(IntPtr window) {
+        uint pid;
+        return GetWindowThreadProcessId(window, out pid) == 0 ? 0U : pid;
+    }
+
+    public static string WindowTitle(IntPtr window) {
+        var title = new StringBuilder(512);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
+    public static string DescribeWindow(IntPtr window) {
+        var name = new StringBuilder(256);
+        GetClassName(window, name, name.Capacity);
+        return String.Format("HWND={0} PID={1} class={2} title=\"{3}\" exists={4} visible={5} foreground={6}",
+            window, WindowOwner(window), name, WindowTitle(window), IsWindow(window),
+            IsWindowVisible(window), GetForegroundWindow() == window);
+    }
+
+    public static bool CloseAppWindow(IntPtr window, uint pid) {
+        const uint closeMessage = 0x0010;
+        return WindowOwner(window) == pid && PostMessage(window, closeMessage, IntPtr.Zero, IntPtr.Zero);
+    }
 
     public static bool SendEscapeToAppWindow(IntPtr window) {
         const byte escape = 0x1B;
@@ -163,8 +200,11 @@ function Wait-ForWindow([Diagnostics.Process]$App, [string]$PackageType) {
     while ($wait.Elapsed.TotalSeconds -lt 45) {
         $App.Refresh()
         if ($App.HasExited) { throw "$PackageType exited before opening a window ($($App.ExitCode))." }
-        if ($App.MainWindowHandle -ne [IntPtr]::Zero -and $App.MainWindowTitle -eq 'rs-timelog') {
-            return $App.MainWindowHandle
+        $window = $App.MainWindowHandle
+        if ($window -ne [IntPtr]::Zero -and [PackageSmokeWindows]::IsWindowVisible($window) -and
+            [PackageSmokeWindows]::WindowOwner($window) -eq $App.Id -and
+            [PackageSmokeWindows]::WindowTitle($window) -eq 'rs-timelog') {
+            return $window
         }
         Start-Sleep -Milliseconds 250
     }
@@ -175,9 +215,11 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
     $app = Start-Process -FilePath $Executable -PassThru
     try {
         $window = Wait-ForWindow $app $PackageType
-        Write-Output "$PackageType opened a visible main window (PID $($app.Id))."
+        Write-Output "$PackageType opened a visible main window. $([PackageSmokeWindows]::DescribeWindow($window))"
         if ($CloseToTray) { Assert-CloseToTrayEnabled $window }
-        if (-not $app.CloseMainWindow()) { throw "Could not close the $PackageType main window." }
+        if (-not [PackageSmokeWindows]::CloseAppWindow($window, $app.Id)) {
+            throw "Could not post WM_CLOSE to the $PackageType main window. $([PackageSmokeWindows]::DescribeWindow($window))"
+        }
         if (-not $CloseToTray) {
             if (-not $app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
                 throw "$PackageType did not exit cleanly when its window closed with the default setting."
@@ -190,10 +232,16 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
         do {
             Start-Sleep -Milliseconds 250
             $app.Refresh()
-            if ($app.HasExited) { throw "$PackageType exited with close-to-tray enabled." }
-        } while ($app.MainWindowHandle -ne [IntPtr]::Zero -and $wait.Elapsed.TotalSeconds -lt 10)
-        if ($app.MainWindowHandle -ne [IntPtr]::Zero) { throw "$PackageType did not hide its window." }
-        Write-Output "$PackageType hid on window close while the original process remained running."
+            if ($app.HasExited) { throw "$PackageType exited with close-to-tray enabled ($($app.ExitCode))." }
+        } while ([PackageSmokeWindows]::IsWindowVisible($window) -and $wait.Elapsed.TotalSeconds -lt 10)
+        $hiddenWindow = [PackageSmokeWindows]::DescribeWindow($window)
+        if (-not [PackageSmokeWindows]::IsWindow($window) -or
+            [PackageSmokeWindows]::WindowOwner($window) -ne $app.Id -or
+            [PackageSmokeWindows]::IsWindowVisible($window)) {
+            $reportedMain = [PackageSmokeWindows]::DescribeWindow($app.MainWindowHandle)
+            throw "$PackageType did not hide the original window. Captured window $hiddenWindow. Process main window $reportedMain. Explorer taskbar $([PackageSmokeWindows]::FindExplorerTaskbar())."
+        }
+        Write-Output "$PackageType hid on window close while the original process remained running. $hiddenWindow"
 
         $second = Start-Process -FilePath $Executable -PassThru
         try {
@@ -204,11 +252,23 @@ function Verify-Window([string]$Executable, [string]$PackageType, [switch]$Close
             if (-not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
             $second.Dispose()
         }
-        if ((Wait-ForWindow $app $PackageType) -ne $window) {
-            throw "The second $PackageType launch did not restore the original window."
+        $wait.Restart()
+        do {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+            if ($app.HasExited) { throw "$PackageType exited after the second launch ($($app.ExitCode))." }
+            $restored = [PackageSmokeWindows]::WindowOwner($window) -eq $app.Id -and
+                [PackageSmokeWindows]::IsWindowVisible($window) -and
+                [PackageSmokeWindows]::WindowTitle($window) -eq 'rs-timelog' -and
+                [PackageSmokeWindows]::GetForegroundWindow() -eq $window
+        } while (-not $restored -and $wait.Elapsed.TotalSeconds -lt 15)
+        $restoredWindow = [PackageSmokeWindows]::DescribeWindow($window)
+        if (-not $restored) {
+            throw "The second $PackageType launch did not restore the original window to the foreground. $restoredWindow"
         }
+        Write-Output "$PackageType second launch exited and restored the original visible window and process. $restoredWindow"
         Wait-ForEntryFocus $window
-        Write-Output "$PackageType second launch exited and restored the original visible window and process with focus in New entry."
+        Write-Output "$PackageType second launch restored focus in New entry."
     } finally {
         if (-not $app.HasExited) {
             $app.Kill()
