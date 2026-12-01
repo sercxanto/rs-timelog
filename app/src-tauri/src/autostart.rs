@@ -70,39 +70,11 @@ fn checked_set(backend: &dyn Backend, desired: bool) -> io::Result<()> {
 mod registration_file;
 
 #[cfg(target_os = "macos")]
-pub(crate) struct Native(pub tauri::AppHandle);
-
+mod macos;
 #[cfg(target_os = "macos")]
-impl Backend for Native {
-    fn enabled(&self) -> io::Result<bool> {
-        use tauri_plugin_autostart::ManagerExt;
-        self.0.autolaunch().is_enabled().map_err(io::Error::other)
-    }
-
-    fn capture(&self) -> io::Result<Restore<'_>> {
-        let path = dirs::home_dir()
-            .ok_or_else(|| io::Error::other("Home directory is unavailable"))?
-            .join("Library/LaunchAgents/rs-timelog.plist");
-        let previous = registration_file::Snapshot::read(&path)?;
-        if matches!(previous, registration_file::Snapshot::Link(_)) {
-            return Err(io::Error::other(
-                "Replacing a linked launch agent is unsupported",
-            ));
-        }
-        Ok(Box::new(move || previous.restore(&path)))
-    }
-
-    fn set_enabled(&self, enabled: bool) -> io::Result<()> {
-        use tauri_plugin_autostart::ManagerExt;
-        let manager = self.0.autolaunch();
-        if enabled {
-            manager.enable()
-        } else {
-            manager.disable()
-        }
-        .map_err(io::Error::other)
-    }
-}
+pub(crate) use macos::Native;
+#[cfg(any(target_os = "macos", test))]
+mod launch_agent;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -113,6 +85,8 @@ pub(crate) use linux::Native;
 mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::Native;
+#[cfg(any(target_os = "windows", test))]
+mod windows_approval;
 
 #[cfg(test)]
 pub(crate) mod tests {

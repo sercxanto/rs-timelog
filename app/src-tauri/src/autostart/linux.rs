@@ -17,7 +17,13 @@ const ENTRY: &str = "autostart/rs-timelog.desktop";
 const DISABLED_OVERRIDE: &[u8] =
     b"[Desktop Entry]\nType=Application\nName=rs-timelog\nHidden=true\n";
 
-pub(crate) struct Native(pub tauri::AppHandle);
+pub(crate) struct Native(tauri::AppHandle);
+
+impl Native {
+    pub(crate) fn new(app: &tauri::AppHandle) -> Self {
+        Self(app.clone())
+    }
+}
 
 impl Backend for Native {
     fn enabled(&self) -> io::Result<bool> {
@@ -73,7 +79,13 @@ fn system_dirs() -> Vec<PathBuf> {
 }
 
 fn disable(entry: &Path, system_dirs: &[PathBuf]) -> io::Result<()> {
-    if system_desktop_entry(system_dirs)?.is_some() {
+    // An explicit disable must succeed even if a lower-priority source
+    // is unreadable. The user mask hides that source without opening it.
+    let may_have_system_entry = system_dirs.iter().any(|directory| {
+        !matches!(fs::symlink_metadata(directory.join(ENTRY)), Err(error)
+            if error.kind() == io::ErrorKind::NotFound)
+    });
+    if may_have_system_entry {
         registration_file::write(entry, DISABLED_OVERRIDE, 0o600)
     } else {
         registration_file::remove(entry)
@@ -152,6 +164,7 @@ fn desktop_entry_enabled(
 ) -> io::Result<bool> {
     let mut group = false;
     let mut disabled = false;
+    let mut gnome_disabled = false;
     let mut application = false;
     let mut command = false;
     let mut only = None;
@@ -164,7 +177,7 @@ fn desktop_entry_enabled(
             let value = value.trim();
             match key.trim() {
                 "Hidden" if value == "true" => disabled = true,
-                "X-GNOME-Autostart-enabled" if value == "false" => disabled = true,
+                "X-GNOME-Autostart-enabled" if value == "false" => gnome_disabled = true,
                 "Type" => application = value == "Application",
                 "Exec" => command = !value.is_empty(),
                 "OnlyShowIn" => only = Some(value),
@@ -196,8 +209,21 @@ fn desktop_entry_enabled(
             return Ok(false);
         }
     }
-    if let Some(executable) = try_exec {
-        return try_exec_available(executable, path);
+    if let Some(executable) = try_exec
+        && !try_exec_available(executable, path)?
+    {
+        return Ok(false);
+    }
+    // The GNOME hint is not part of the XDG standard and systemd's
+    // generator does not honor it. A GNOME session may use either launcher.
+    if gnome_disabled
+        && desktops.is_none_or(|value| {
+            value.is_empty() || value.split(':').any(|desktop| desktop == "GNOME")
+        })
+    {
+        return Err(io::Error::other(
+            "Cannot verify whether the desktop honors the GNOME autostart setting",
+        ));
     }
     Ok(true)
 }
@@ -350,6 +376,34 @@ mod tests {
     }
 
     #[test]
+    fn a_valid_user_entry_can_be_disabled_over_a_malformed_system_entry() {
+        let home = tempfile::tempdir().unwrap();
+        let user = home.path().join("user").join(ENTRY);
+        let systems = [home.path().join("system")];
+        let system = systems[0].join(ENTRY);
+        let malformed = [0xff];
+        registration_file::write(&system, &malformed, 0o600).unwrap();
+        registration_file::write(
+            &user,
+            b"[Desktop Entry]\nType=Application\nExec=/usr/bin/rs-timelog\n",
+            0o600,
+        )
+        .unwrap();
+        assert!(status(&user, &systems, None, None).unwrap());
+        disable(&user, &systems).unwrap();
+        assert!(!status(&user, &systems, None, None).unwrap());
+        assert_eq!(fs::read(&system).unwrap(), malformed);
+    }
+
+    #[test]
+    fn a_gnome_disable_hint_does_not_disable_other_desktops() {
+        let data = "[Desktop Entry]\nType=Application\nExec=/usr/bin/rs-timelog\nX-GNOME-Autostart-enabled=false\n";
+        assert!(desktop_entry_enabled(data, Some("KDE"), None).unwrap());
+        assert!(desktop_entry_enabled(data, Some("GNOME"), None).is_err());
+        assert!(desktop_entry_enabled(data, None, None).is_err());
+    }
+
+    #[test]
     fn rollback_restores_disabled_entry_content_and_mode_or_symlink() {
         let home = tempfile::tempdir().unwrap();
         let user = home.path().join(ENTRY);
@@ -383,14 +437,6 @@ mod tests {
         let base = "[Desktop Entry]\nType=Application\nExec=/usr/bin/rs-timelog\n";
         assert!(desktop_entry_enabled(base, None, None).unwrap());
         assert!(!desktop_entry_enabled(&format!("{base}Hidden=true\n"), None, None).unwrap());
-        assert!(
-            !desktop_entry_enabled(
-                &format!("{base}X-GNOME-Autostart-enabled=false\n"),
-                None,
-                None
-            )
-            .unwrap()
-        );
         assert!(desktop_entry_enabled("[Desktop Entry]\nType=Application\n", None, None).is_err());
     }
 }

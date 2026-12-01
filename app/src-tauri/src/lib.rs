@@ -59,7 +59,7 @@ pub fn run() {
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
             let mut state = AppState::new(Config::load(settings_path));
-            state.autostart = Some(Box::new(autostart::Native(app.handle().clone())));
+            state.autostart = Some(Box::new(autostart::Native::new(app.handle())));
             app.manage(state);
             watch_log_file(app.handle());
             desktop::setup(app.handle());

@@ -3523,6 +3523,7 @@ dependencies = [
  "nix",
  "notify-debouncer-mini",
  "objc2-foundation",
+ "plist",
  "same-file",
  "serde",
  "serde_json",

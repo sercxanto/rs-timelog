@@ -408,7 +408,9 @@ export function SettingsDialog({
                 <p>
                   {registration.kind === 'unavailable'
                     ? localizeMessage(registration.message, language)
-                    : labels.autostartStatus(
+                    : (platform === 'windows'
+                        ? labels.autostartStatusForWindowsUser
+                        : labels.autostartStatus)(
                         registration.kind === 'enabled' ? labels.enabled : labels.disabled,
                       )}
                 </p>

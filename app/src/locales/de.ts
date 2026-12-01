@@ -141,6 +141,8 @@ export const de = {
     macClose: 'Unter macOS bleibt rs-timelog nach dem Schließen des Fensters im Dock verfügbar.',
     autostart: 'rs-timelog bei der Anmeldung starten',
     autostartStatus: (value: string) => `Systemautostart bei Anmeldung: ${value}`,
+    autostartStatusForWindowsUser: (value: string) =>
+      `Autostart für dieses Windows-Konto: ${value}`,
     autostartSaved: (value: string) => `Gespeicherte Einstellung: ${value}`,
     autostartUnknown: 'Unbekannt',
     autostartApplySaved: 'Gespeicherte Einstellung beim Speichern übernehmen',

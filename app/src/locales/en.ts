@@ -134,6 +134,7 @@ export const en = {
     macClose: 'On macOS, closing the window keeps rs-timelog available in the Dock.',
     autostart: 'Start rs-timelog when I log in',
     autostartStatus: (value: string) => `System login startup: ${value}`,
+    autostartStatusForWindowsUser: (value: string) => `Windows account login startup: ${value}`,
     autostartSaved: (value: string) => `Saved preference: ${value}`,
     autostartUnknown: 'Unknown',
     autostartApplySaved: 'Apply the saved preference on Save',

@@ -1,19 +1,43 @@
-//! Register a quoted command under the current user's Run key. The plugin
-//! checks the Windows startup approval state, but writes an unquoted command.
-use super::{Backend, Restore};
+//! Read and update the app's Run and StartupApproved values for the same user.
+use super::{Backend, Restore, windows_approval};
 use std::io;
-use tauri_plugin_autostart::ManagerExt;
 use windows_registry::{CURRENT_USER, Type, Value};
 
 const NAME: &str = "rs-timelog";
 const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const APPROVAL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-pub(crate) struct Native(pub tauri::AppHandle);
+pub(crate) struct Native;
+
+impl Native {
+    pub(crate) fn new(_: &tauri::AppHandle) -> Self {
+        Self
+    }
+}
 
 impl Backend for Native {
     fn enabled(&self) -> io::Result<bool> {
-        self.0.autolaunch().is_enabled().map_err(io::Error::other)
+        let Some(command) = value(RUN)? else {
+            return Ok(false);
+        };
+        let valid_type = matches!(command.ty(), Type::String | Type::ExpandString);
+        let valid_text = String::from_utf16(command.as_wide())
+            .is_ok_and(|text| !text.trim_end_matches('\0').trim().is_empty());
+        if !valid_type || !valid_text {
+            return Err(io::Error::other(
+                "The current user's Run command is invalid",
+            ));
+        }
+        let approval = value(APPROVAL)?;
+        if approval
+            .as_ref()
+            .is_some_and(|value| value.ty() != Type::Bytes)
+        {
+            return Err(io::Error::other(
+                "The current user's startup approval has an unsupported registry type",
+            ));
+        }
+        windows_approval::enabled(approval.as_deref())
     }
 
     fn capture(&self) -> io::Result<Restore<'_>> {

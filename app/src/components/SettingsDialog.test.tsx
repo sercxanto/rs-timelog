@@ -212,3 +212,9 @@ it('displays the rechecked registrations after a failed rollback and keeps the d
   expect(startup.checked).toBe(true)
   expect(onClose).not.toHaveBeenCalled()
 })
+
+it('identifies the status as current-account registration on Windows', async () => {
+  vi.mocked(getDesktopPlatform).mockResolvedValue('windows')
+  const { dialog } = await setup()
+  expect(dialog.getByText('Windows account login startup: Off')).toBeTruthy()
+})
