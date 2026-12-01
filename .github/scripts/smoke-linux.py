@@ -44,12 +44,33 @@ def wait_for(description, check, timeout=30):
     raise RuntimeError(f"Timed out waiting for {description}.")
 
 
-def window(title):
+def window(pattern, property_option="--name"):
     result = subprocess.run(
-        ("xdotool", "search", "--onlyvisible", "--name", title),
+        ("xdotool", "search", "--onlyvisible", property_option, pattern),
         capture_output=True, text=True, timeout=5,
     )
     return next(iter(result.stdout.splitlines()), None)
+
+
+def wait_for_desktop(session):
+    def manager_window():
+        if session.poll() is not None:
+            raise RuntimeError(f"Desktop session exited with status {session.returncode}.")
+        return re.search(r"window id # (0x[0-9a-f]+)", output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
+
+    manager = wait_for("the X11 window manager", manager_window)
+    if mode != "appimage":
+        return
+
+    assert '"Xfwm4"' in output("xprop", "-id", manager[1], "_NET_WM_NAME")
+    for service in ("org.xfce.SessionManager", "org.xfce.SettingsDaemon"):
+        wait_for(service, lambda: output(
+            "gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
+            "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", service
+        ) == "(true,)")
+    for component in ("xfdesktop", "xfce4-panel"):
+        wait_for(f"a visible {component} window", lambda: window(f"^{component}$", "--class"))
+    print("Xfce session: Xfwm4, the session manager, settings daemon, desktop and panel are ready.", flush=True)
 
 
 def stop(process):
@@ -257,19 +278,22 @@ def appimage_session(artifact, env=None):
                 assert exited, "The AppImage process survived WebDriver cleanup."
 
 
-def verify_appimage():
+def prepare_appimage():
+    artifact = profile / Path(package).name
+    shutil.copy2(package, artifact)
+    artifact.chmod(0o755)
+    if not os.access("/dev/fuse", os.R_OK | os.W_OK):
+        os.environ["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    return artifact
+
+
+def verify_appimage(artifact):
     run("gsettings", "set", schema, "settings-migrated", "true")
     run("gsettings", "set", schema, "hours", "6.5")
     run("gsettings", "set", schema, "virtual-midnight", "(0, 0)")
     assert output("gsettings", "get", schema, "hours") == "6.5"
     run("xdg-mime", "default", "org.xfce.mousepad.desktop", "text/plain")
     assert output("xdg-mime", "query", "default", "text/plain") == "org.xfce.mousepad.desktop"
-
-    artifact = profile / Path(package).name
-    shutil.copy2(package, artifact)
-    artifact.chmod(0o755)
-    if not os.access("/dev/fuse", os.R_OK | os.W_OK):
-        os.environ["APPIMAGE_EXTRACT_AND_RUN"] = "1"
 
     with appimage_session(artifact) as (execute, click, visible, _):
         summary = wait_for("the visible first-start import summary", lambda: execute("""
@@ -285,6 +309,8 @@ def verify_appimage():
         click("Open in editor")
         editor = wait_for("Mousepad showing the synthetic log", lambda: window("timelog.txt.*Mousepad"))
         assert '"Mousepad"' in output("xprop", "-id", editor, "WM_CLASS")
+        editor_pid = int(output("xdotool", "getwindowpid", editor))
+        assert Path(f"/proc/{editor_pid}/exe").resolve() == Path(shutil.which("mousepad")).resolve()
         run("xdotool", "windowactivate", "--sync", editor)
         run("xdotool", "key", "ctrl+End")
         line = f"{datetime.datetime.now():%Y-%m-%d %H:%M}: edited in Mousepad"
@@ -298,7 +324,6 @@ def verify_appimage():
         print("AppImage editor: Mousepad opened, saved a synthetic line, and rs-timelog displayed it.",
               flush=True)
         verify_reports(execute, click)
-    verify_day_rollover(artifact)
 
 
 def verify_day_rollover(artifact):
@@ -314,6 +339,7 @@ def verify_day_rollover(artifact):
         update.replace(clock)
 
     log.write_text("2026-01-15 11:59: Before midnight\n\n2026-01-15 12:00: After midnight\n", encoding="utf-8")
+    settings.parent.mkdir()
     settings.write_text(f"log-file = '{log}'\nvirtual-midnight = '12:00'\nlanguage = 'en'\n", encoding="utf-8")
     set_clock("11:59:30")
     env = os.environ | {
@@ -408,18 +434,20 @@ if __name__ == "__main__":
         encoding="utf-8",
     )
     run("dbus-update-activation-environment", "DISPLAY", "XAUTHORITY", "HOME", "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME", "XDG_RUNTIME_DIR")
-    wm = subprocess.Popen(("openbox",))
+        "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+    session_program = "xfce4-session" if mode == "appimage" else "openbox"
+    session = subprocess.Popen((session_program,))
     try:
-        wait_for("the X11 window manager", lambda:
-                 "window id #" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
+        wait_for_desktop(session)
         if mode == "deb":
             settings.parent.mkdir()
             settings.write_text(f"log-file = '{log}'\nlanguage = 'en'\n", encoding="utf-8")
             verify_deb()
         elif mode == "appimage":
-            verify_appimage()
+            verify_appimage(prepare_appimage())
+        elif mode == "appimage-rollover":
+            verify_day_rollover(prepare_appimage())
         else:
-            raise ValueError(f"Unknown Linux package type: {mode}")
+            raise ValueError(f"Unknown Linux package test: {mode}")
     finally:
-        stop(wm)
+        stop(session)

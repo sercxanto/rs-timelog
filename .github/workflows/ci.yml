@@ -351,13 +351,16 @@ jobs:
       - name: Install AppImage smoke-test dependencies
         run: |
           sudo apt-get install -y --no-install-recommends gtimelog iproute2 libfaketime libfuse2 \
-            mousepad webkit2gtk-driver xclip xdg-utils
+            mousepad thunar webkit2gtk-driver xclip xdg-utils xfce4-panel xfce4-session xfce4-settings \
+            xfdesktop4 xfwm4
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
           mise_env: e2e
-      - name: Check AppImage startup, GSettings, editor, reports and day rollover on X11
+      - name: Check AppImage startup, GSettings, editor and reports on Xfce
         run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
+      - name: Check the AppImage's visible virtual day rollover on Openbox
+        run: .github/scripts/smoke-linux.sh appimage-rollover "$APPIMAGE_PATH"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
