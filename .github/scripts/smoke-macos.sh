@@ -29,7 +29,7 @@ for type in dmg zip; do
   app="$workspace/$type/rs-timelog.app"
   binary="$app/Contents/MacOS/rs-timelog"
   echo "$type architectures: $(lipo -archs "$binary")"
-  lipo -verify_arch x86_64 arm64 "$binary"
+  lipo "$binary" -verify_arch x86_64 arm64
   codesign --verify --deep --strict --verbose=2 "$app"
   codesign -dv "$app" 2>&1 | grep -Fx 'Signature=adhoc'
 done
