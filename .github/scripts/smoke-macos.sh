@@ -80,10 +80,18 @@ for type in dmg zip; do
   echo "$type opened a visible main window on $(uname -m) (PID $app_pid)."
   if [ "$menu_status" -eq 0 ]; then
     "$workspace/visible-window" "$app_pid" "$language"
-    echo "$type passed native menu and shortcut checks in $language."
+    if wait "$app_pid"; then
+      echo "$type passed native menu and shortcut checks in $language."
+    else
+      app_status=$?
+      app_pid=
+      cat "$profile/app.log" >&2
+      echo "::error::$type exited with status $app_status after Cmd+Q."
+      exit "$app_status"
+    fi
   else
     kill "$app_pid"
+    wait "$app_pid" 2>/dev/null || true
   fi
-  wait "$app_pid" 2>/dev/null || true
   app_pid=
 done

@@ -126,9 +126,12 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
 ### Owner's desktop checks
 
 - **Windows.** The owner reported that all desktop checks passed.
-- **macOS.** The owner reported that the tested macOS build otherwise looked good and requested a
-  way to restore the last closed window from the application's menu bar. Login startup was left
-  untested. An earlier CI download started after the quarantine mark was removed in November
+- **macOS.** The owner reported that the tested build otherwise looked good and requested a way to
+  restore the last closed window from the application's menu bar. Login startup was left
+  untested. The original desktop checklist covered Gatekeeper on first launch, the red close
+  button and Cmd+W, Dock and second-launch recovery with entry focus, menu bar actions and Cmd+Q,
+  and restoring window size and position on an available display after quitting with the window
+  hidden. An earlier CI download started after the quarantine mark was removed in November
   2026.
 
 ### Desktop checks still open
@@ -140,9 +143,6 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
   entry focus without the AppIndicator extension. With the extension enabled, exercise **Show
   window**, **Open in editor** and **Quit**. Verify enabled and disabled autostart across actual
   GNOME sign-ins.
-- **macOS geometry.** Move and resize the main window, quit while it is hidden and
-  relaunch. Check that the saved size and position are restored where the window system supports
-  them and that the window appears on an available display.
 
 With autostart enabled, sign out and sign back in to the test account twice. Expect exactly one
 app process to start automatically on each fresh sign-in. Explicitly disable autostart in Settings,
