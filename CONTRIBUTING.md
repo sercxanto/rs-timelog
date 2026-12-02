@@ -276,12 +276,14 @@ describes the desktop acceptance checks. The [CI workflow](.github/workflows/ci.
 artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
 use the same commands and packages on disposable runners or VMs with their own desktop sessions.
 
-- On Linux, install the `.deb` and launch it through its installed desktop file with
-  `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`. Run the AppImage check with
-  `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`.
-  It needs an installed gtimelog schema and Mousepad desktop entry. The script starts a fresh
-  D-Bus/Xvfb/Openbox session and checks the first-start import, editor, and English and German
-  report exports with synthetic data.
+- On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
+  It tests the installed desktop file, closing, reopening and keyboard focus in a private
+  D-Bus/Xvfb/Openbox session. Install the smoke-test dependencies listed in the CI workflow.
+- Run `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`
+  for AppImage startup, GSettings import, the host Mousepad editor and English and German report
+  exports. This mode starts a full Xfce desktop in a new D-Bus/Xvfb session and needs the installed
+  gtimelog schema. Run the same command with `appimage-rollover` instead of `appimage` to check the
+  visible virtual-day change in a separate Openbox session with `libfaketime`.
 - The Windows script installs NSIS silently and launches the installed and portable programs in
   turn. It uses the runner's settings directory with backup and restore, and refuses to run
   without `CI=true`.

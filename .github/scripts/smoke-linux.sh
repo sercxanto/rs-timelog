@@ -22,10 +22,16 @@ cleanup() {
       exit "$((status == 0 ? 1 : status))"
     fi
   fi
-  if ! rm -rf --one-file-system -- "$profile"; then
-    exit "$((status == 0 ? 1 : status))"
-  fi
-  exit "$status"
+  # Xfconf can flush settings after the private D-Bus session stops.
+  local cleanup_error delay
+  for delay in 0 0.25 0.25 0.5 1; do
+    sleep "$delay"
+    if cleanup_error=$(rm -rf --one-file-system -- "$profile" 2>&1); then
+      exit "$status"
+    fi
+  done
+  printf '%s\n' "$cleanup_error" >&2
+  exit "$((status == 0 ? 1 : status))"
 }
 trap cleanup EXIT
 mkdir -p "$config" "$data" "$runtime" "$profile/log"
