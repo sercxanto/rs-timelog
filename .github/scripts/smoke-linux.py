@@ -330,9 +330,13 @@ def verify_first_start(artifact):
             image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), rect.x, rect.y, rect.width, rect.height)
             if image is None:
                 return False
-            # Text and its background contribute pixels far apart in brightness.
+            # Compare one color channel per pixel, excluding row padding.
             pixels = image.get_pixels()
-            return max(pixels) - min(pixels) >= 128
+            stride = image.get_rowstride()
+            channels = image.get_n_channels()
+            green = b"".join(pixels[y * stride + 1:y * stride + rect.width * channels:channels]
+                             for y in range(rect.height))
+            return max(green) - min(green) >= 128
 
         wait_for("the painted first-start heading", heading_is_painted)
         create = wait_for("the default log choice", lambda: find("radio button", f"Create new file at {log}"))
