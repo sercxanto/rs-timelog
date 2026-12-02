@@ -303,10 +303,13 @@ def verify_first_start(artifact):
         launch_mode = appimage_launch_mode(pid, artifact)
         app_fd = os.pidfd_open(pid)
         environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        expected = os.environ.get("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
-        assert f"WEBKIT_DISABLE_COMPOSITING_MODE={expected}".encode() in environment, (
-            "The AppImage did not apply the expected compositing setting."
-        )
+        disable = b"WEBKIT_DISABLE_COMPOSITING_MODE"
+        force = b"WEBKIT_FORCE_COMPOSITING_MODE"
+        expected = {name + b"=" + os.environb[name] for name in (disable, force) if name in os.environb}
+        if not expected:
+            expected = {disable + b"=1"}
+        actual = {entry for entry in environment if entry.startswith((disable + b"=", force + b"="))}
+        assert actual == expected, "The AppImage did not apply the expected compositing settings."
         wait_for("the active AppImage window", lambda: output("xdotool", "getactivewindow") == visible)
 
         def find(role, name):
