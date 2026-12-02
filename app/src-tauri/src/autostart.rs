@@ -100,10 +100,34 @@ pub(crate) use windows::Native;
 #[cfg(any(target_os = "windows", test))]
 mod windows_approval;
 
+#[cfg(any(target_os = "windows", test))]
+fn registry_entry_missing(error: &io::Error) -> bool {
+    // windows-registry wraps the Win32 status in an HRESULT, which windows-result
+    // preserves as the raw OS error. Match only file and path absence.
+    const FILE_NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
+    const PATH_NOT_FOUND: i32 = 0x8007_0003_u32 as i32;
+    matches!(error.raw_os_error(), Some(FILE_NOT_FOUND | PATH_NOT_FOUND))
+        || error.kind() == io::ErrorKind::NotFound
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn windows_registry_absence_is_distinct_from_other_hresult_failures() {
+        for hresult in [0x8007_0002_u32, 0x8007_0003] {
+            assert!(registry_entry_missing(&io::Error::from_raw_os_error(
+                hresult as i32
+            )));
+        }
+        for hresult in [0x8007_0005_u32, 0x8007_000D, 0x8000_0002] {
+            assert!(!registry_entry_missing(&io::Error::from_raw_os_error(
+                hresult as i32
+            )));
+        }
+    }
 
     #[derive(Clone, Default)]
     pub(crate) struct Fake {

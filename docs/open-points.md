@@ -140,8 +140,9 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
   relaunch. Check that the saved size and position are restored where the window system supports
   them and that the window appears on an available display.
 
-For each autostart check, expect one process after signing in with autostart enabled and none
-on the next sign-in after disabling it.
+With autostart enabled, sign out and sign back in to the test account twice. Expect exactly one
+app process to start automatically on each fresh sign-in. Explicitly disable autostart in Settings,
+then sign out and back in again. Expect zero app processes before launching the app manually.
 
 ## Small points, for when the code is touched
 
