@@ -76,9 +76,8 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
   so the e2e build gets the debugging arguments from `app/e2e/tauri.e2e.json` instead
   (CONTRIBUTING). Microsoft calls this behaviour intended
   ([WebView2Feedback#5645](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645)).
-- `npm audit` reports 14 moderate advisories in transitive development dependencies of WebdriverIO
-  (`app/e2e`), and `npm ci` warns that `whatwg-encoding` is deprecated. Both come from upstream.
-  Nothing of it is shipped.
+- The CI package dependency install reported 14 moderate and one critical npm advisory. It also
+  warned that `whatwg-encoding` is deprecated. [Linux build job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252208241)
 
 ## Before the first release
 
@@ -87,40 +86,42 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Stage 4 package checks
 
-CI built and exercised all six package files for commit `887ec497fd3525f76cad8b72979971596baf4f63`.
-GitHub checked out PR merge commit `b582e8421cbdee63fdbba699bd43200b2ef64b61`, which has the same
-tree `33a9c5e1b2156e68228b281824c8acc892ff43ea` as the tested PR head.
-[CI run 46752270497](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497)
+CI built and exercised all six package files for commit `adc9113b6340c7bc90c974a52952789fc78a8fd5`.
+GitHub checked out PR merge commit `568690bfd6dd046bacfc71fd55d72c99e5738be3`, which has the same
+tree `73a2299bfea935ec6b95d4d3c13a790ad1f83ff3` as the tested PR head.
+[CI run 46818133605](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605)
 
 | CI artifact | Package files | Runner |
 | --- | --- | --- |
-| `rs-timelog-ubuntu-22.04` | `rs-timelog_0.1.0_amd64.deb`, `rs-timelog_0.1.0_amd64.AppImage` | Ubuntu 22.04.5 LTS, x86_64, Openbox/X11 |
+| `rs-timelog-ubuntu-22.04` | `rs-timelog_0.1.0_amd64.deb`, `rs-timelog_0.1.0_amd64.AppImage` | Ubuntu 22.04.5 LTS, x86_64, X11 |
 | `rs-timelog-macos-latest` | `rs-timelog_0.1.0_universal.dmg`, `rs-timelog_0.1.0_universal.app.zip` | macOS 26.7.2 (25G332), Apple Silicon |
 | `rs-timelog-windows-latest` | `rs-timelog_0.1.0_x64-setup.exe`, `rs-timelog_0.1.0_x64-portable.exe` | Windows Server 2025 Datacenter (10.0.26100), x64 |
 
-- **Ubuntu .deb.** Apt installed the downloaded package on a fresh runner. Its installed desktop
-  file launched `/usr/bin/rs-timelog`. The native close command exited the process with default
-  settings. A fresh launch restored the saved size and position. With `close-to-tray = true`, closing
+- **Ubuntu .deb.** Apt installed the downloaded package on a fresh runner. The installed desktop
+  file launched `/usr/bin/rs-timelog` in Openbox. The native close command exited the process with
+  default settings. A fresh launch restored the saved size and position. With `close-to-tray = true`, closing
   hid the window. A second launch restored the original active window and its size. Typing
-  immediately appended the synthetic entry. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143026035725)
-- **Ubuntu AppImage.** The artifact in a fixed directory opened a visible window via FUSE.
-  First start displayed the GSettings source and the 6.5-hour work goal. Mousepad saved a synthetic
-  entry which appeared in rs-timelog. In a separate session, the visible **Today** view advanced in
-  the same window and process after the injected clock moved from 11:59:30 to 12:00:30. The build
+  immediately appended the synthetic entry. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
+- **Ubuntu AppImage.** The artifact in a fixed directory opened a visible window via FUSE in a
+  complete Xfce session with its session manager, settings daemon, window manager, desktop and
+  panel. First start displayed the GSettings source and the 6.5-hour work goal. The host Mousepad
+  editor saved a synthetic entry which appeared in rs-timelog. In a separate Openbox session,
+  **Today** advanced in the same window and process after the injected clock moved from 11:59:30
+  to 12:00:30. The build
   checked the downloaded and embedded launcher against the pinned upstream SHA-256 digest.
-  [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143026035725), [Linux build job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143023341956)
+  [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289), [Linux build job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252208241)
 - **macOS DMG and ZIP.** Both bundles contained arm64 and x86_64 slices, passed ad-hoc signature
-  verification and opened a visible native window on arm64. [macOS package job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143023341883)
+  verification and opened a visible native window on arm64. [macOS package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252209953)
 - **Windows NSIS and portable.** Both executables opened visible native windows and exited
   cleanly on window close with the default setting. The installed app displayed the enabled
   close-to-tray option. Escape dismissed Settings and returned focus to its button. Closing the
   window then hid it. A second launch exited and restored the original foreground window and
-  process. UI Automation confirmed entry focus. [Windows package job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143023341823)
+  process. UI Automation confirmed entry focus. [Windows package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252250519)
 
 The Linux AppImage verified the common report sample. `08:00 arrived`, `08:30 Project: Review -- team`
 and `08:45 Coffee **` produced 30 minutes of work and 15 minutes of break. The activity and tag
 appeared in both languages. In each language, the preview, clipboard and newly saved UTF-8 file
-matched byte for byte, and the log stayed unchanged. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46752270497/job/143026035725)
+matched byte for byte, and the log stayed unchanged. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
 
 ### Desktop checks still open
 
@@ -135,10 +136,9 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
   entry focus without the AppIndicator extension. With the extension enabled, exercise **Show
   window**, **Open in editor** and **Quit**. Verify enabled and disabled autostart across actual
   GNOME sign-ins.
-- **AppImage before a trial release.** On a full Linux desktop with the gtimelog schema installed,
-  repeat the fixed-path launch, first-start import and system-editor round trip. The Ubuntu
-  Openbox/X11 package check passed all three. Other desktop environments or host editors may
-  handle the AppImage library environment differently.
+- **macOS and Windows geometry.** Move and resize the main window, quit while it is hidden and
+  relaunch. Check that the saved size and position are restored where the window system supports
+  them and that the window appears on an available display.
 
 For each autostart check, expect one process after signing in with autostart enabled and none
 on the next sign-in after disabling it.
@@ -152,8 +152,7 @@ on the next sign-in after disabling it.
 - The file dialog is not modal on Linux: the form stays usable while it is open.
 - The window stays blank while the first start reads GSettings (up to 5 s). A hanging `gsettings`
   is never killed. On Windows a console window may flash.
-- A settings file appearing while the dialog is open needs a restart. Between the check and the
-  write there is a small race (`persist_noclobber` would close it).
+- If a settings file appears while the first-start dialog is open, restart the app to use it.
 - `~otheruser` in `GTIMELOG_HOME` is not expanded, unlike in gtimelog.
 - The parent folder of a new log file is not synced to disk.
 - UTF-16 is recognised by its byte order mark only, and only when appending.
