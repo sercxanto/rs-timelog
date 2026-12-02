@@ -130,7 +130,8 @@ def verify_deb():
         run("xdotool", "windowmove", "--sync", visible, "120", "100")
         run("xdotool", "windowsize", "--sync", visible, "860", "600")
         geometry = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[1:5]
-        run("xdotool", "key", "alt+F4")
+        # Ask Openbox to close this window directly. Synthetic shortcuts can be dropped.
+        run("wmctrl", "-i", "-c", visible)
         wait_for("the default window close to exit", lambda: not running(pid))
         print(".deb: the window manager's close command exited the app with its default setting.", flush=True)
     finally:
@@ -147,7 +148,7 @@ def verify_deb():
         wait_for("the packaged app's entry field to be rendered and focused", lambda: focused_entry(pid))
         run("xdotool", "key", "Tab")
         wait_for("focus to leave the entry field", lambda: not focused_entry(pid))
-        run("xdotool", "key", "alt+F4")
+        run("wmctrl", "-i", "-c", visible)
         wait_for("the main window to be hidden", lambda: window("^rs-timelog$") is None)
         assert running(pid), "Closing with close-to-tray enabled exited the installed app."
         run(executable)
