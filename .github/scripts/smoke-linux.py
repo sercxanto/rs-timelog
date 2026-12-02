@@ -335,7 +335,8 @@ def verify_first_start(artifact):
 
         def heading_is_painted():
             nonlocal paint_status
-            heading = find("heading", "Welcome to rs-timelog")
+            # The bundled WebKitGTK exposes HTML headings as document frames on Jammy.
+            heading = find("heading", "Welcome to rs-timelog") or find("document frame", "Welcome to rs-timelog")
             if heading is None:
                 paint_status = "heading missing from the accessibility tree"
                 return False
