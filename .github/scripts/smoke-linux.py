@@ -312,14 +312,17 @@ def verify_first_start(artifact):
         assert actual == expected, "The AppImage did not apply the expected compositing settings."
         wait_for("the active AppImage window", lambda: output("xdotool", "getactivewindow") == visible)
 
+        def app_nodes():
+            desktop = Atspi.get_desktop(0)
+            for index in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(index)
+                if app and app.get_process_id() == pid:
+                    yield from accessibility_nodes(app)
+
         def find(role, name):
             try:
-                desktop = Atspi.get_desktop(0)
-                for index in range(desktop.get_child_count()):
-                    app = desktop.get_child_at_index(index)
-                    if app and app.get_process_id() == pid:
-                        return next((item for item in accessibility_nodes(app)
-                                     if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
+                return next((item for item in app_nodes()
+                             if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
             except GLib.Error as error:
                 # The welcome tree can disappear during the transition to the entry view.
                 if error.domain != "atspi_error" or not re.search(
@@ -328,11 +331,16 @@ def verify_first_start(artifact):
                     raise
             return None
 
+        paint_status = "heading missing from the accessibility tree"
+
         def heading_is_painted():
+            nonlocal paint_status
             heading = find("heading", "Welcome to rs-timelog")
             if heading is None:
+                paint_status = "heading missing from the accessibility tree"
                 return False
             rect = heading.get_extents(Atspi.CoordType.SCREEN)
+            paint_status = f"heading rectangle: {rect.x},{rect.y} {rect.width}x{rect.height}"
             if rect.width < 1 or rect.height < 1:
                 return False
             # The DOM and accessibility tree can exist even when WebKit has painted a blank area.
@@ -346,9 +354,21 @@ def verify_first_start(artifact):
             channels = image.get_n_channels()
             green = b"".join(pixels[y * stride + 1:y * stride + rect.width * channels:channels]
                              for y in range(rect.height))
-            return max(green) - min(green) >= 128
+            darkest, brightest = min(green), max(green)
+            paint_status += f", green channel range: {darkest} to {brightest}"
+            return brightest - darkest >= 128
 
-        wait_for("the painted first-start heading", heading_is_painted)
+        try:
+            wait_for("the painted first-start heading", heading_is_painted)
+        except RuntimeError:
+            print(f"AppImage first-start diagnostics ({launch_mode}): {paint_status}", flush=True)
+            print(output("xdotool", "getwindowgeometry", "--shell", visible), flush=True)
+            try:
+                for item in app_nodes():
+                    print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
+            except GLib.Error as error:
+                print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+            raise
         create = wait_for("the default log choice", lambda: find("radio button", f"Create new file at {log}"))
         assert create.get_state_set().contains(Atspi.StateType.CHECKED)
         assert not log.exists() and not settings.exists()
