@@ -317,8 +317,10 @@ Open **Settings** (**Einstellungen** in German). **Save** applies the changes ri
   the entry field.
 - **GNOME.** Without an AppIndicator extension, GNOME may hide the tray icon. Reopen rs-timelog
   from its desktop launcher to show the existing window, or use **Quit** in the window.
-- **macOS.** The red window button and Cmd+W hide the window. Click the Dock icon or use **Show
-  window** in the menu bar item to bring it back. Use Cmd+Q or **Quit** to stop the app.
+- **macOS.** The red window button and Cmd+W hide the window. While rs-timelog is active, choose
+  **Window → Show Window** (**Fenster → Fenster zeigen**) or press Control+0 to bring it back.
+  You can also click the Dock icon or choose **Show window** from the tray menu. Use Cmd+Q or
+  **Quit** to stop the app.
 
 Login startup opens the usual window. Keep a portable executable or AppImage in a fixed location.
 On macOS, move rs-timelog to Applications or another permanent folder before registering it.

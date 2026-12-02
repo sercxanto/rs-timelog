@@ -83,7 +83,7 @@ fn handle_request(app: &AppHandle, request: WindowRequest) {
     }
 }
 
-/// Brings the same window forward from the tray, Dock, or a second launch.
+/// Brings the same window forward from the menu, tray, Dock, or a second launch.
 pub(crate) fn focus_main_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         log::warn!("There is no window {MAIN_WINDOW_LABEL} to bring forward");

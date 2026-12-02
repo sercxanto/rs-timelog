@@ -43,12 +43,22 @@ if [ "$session_status" -eq 2 ]; then
 fi
 test "$session_status" -eq 0
 
+menu_status=0
+"$workspace/visible-window" menu-access || menu_status=$?
+case "$menu_status" in
+  0) ;;
+  2) echo '::warning::The macOS runner does not allow Accessibility and keyboard automation. Native menu checks remain open.' ;;
+  *) exit "$menu_status" ;;
+esac
+
 for type in dmg zip; do
+  language=en
+  if [ "$type" = zip ]; then language=de; fi
   profile="$workspace/$type/profile"
   mkdir -p "$profile/log" "$profile/Library/Application Support/io.github.sercxanto.rs-timelog"
   log="$profile/log/timelog.txt"
   date '+%Y-%m-%d %H:%M: Synthetic package check' > "$log"
-  printf "log-file = '%s'\nlanguage = 'en'\n" "$log" \
+  printf "log-file = '%s'\nlanguage = '%s'\n" "$log" "$language" \
     > "$profile/Library/Application Support/io.github.sercxanto.rs-timelog/settings.toml"
   HOME="$profile" GTIMELOG_HOME="$profile/log" \
     "$workspace/$type/rs-timelog.app/Contents/MacOS/rs-timelog" > "$profile/app.log" 2>&1 &
@@ -68,7 +78,12 @@ for type in dmg zip; do
     exit 1
   fi
   echo "$type opened a visible main window on $(uname -m) (PID $app_pid)."
-  kill "$app_pid"
+  if [ "$menu_status" -eq 0 ]; then
+    "$workspace/visible-window" "$app_pid" "$language"
+    echo "$type passed native menu and shortcut checks in $language."
+  else
+    kill "$app_pid"
+  fi
   wait "$app_pid" 2>/dev/null || true
   app_pid=
 done

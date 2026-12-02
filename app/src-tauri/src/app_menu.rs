@@ -1,4 +1,4 @@
-//! The application menu for the main window, in the chosen app language.
+//! The application menu, in the chosen app language.
 
 use tauri::{
     AppHandle, Emitter,
@@ -10,6 +10,8 @@ use crate::{MAIN_WINDOW_LABEL, desktop};
 
 const ACTION_EVENT: &str = "application-menu-action";
 const QUIT: &str = "app-quit";
+#[cfg(target_os = "macos")]
+const SHOW_WINDOW: &str = "app-show-window";
 const ACTIONS: [&str; 5] = ["editor", "reload", "reports", "settings", "about"];
 
 pub(crate) fn update(app: &AppHandle, language: Language, ready: bool) {
@@ -87,6 +89,7 @@ fn mac_menu(
         window,
         minimize,
         close,
+        show,
     ] = match language {
         Language::En => [
             "Edit",
@@ -99,6 +102,7 @@ fn mac_menu(
             "Window",
             "Minimize",
             "Close Window",
+            "Show Window",
         ],
         Language::De => [
             "Bearbeiten",
@@ -111,6 +115,7 @@ fn mac_menu(
             "Fenster",
             "Minimieren",
             "Fenster schließen",
+            "Fenster zeigen",
         ],
     };
     let edit = Submenu::with_items(
@@ -135,17 +140,21 @@ fn mac_menu(
         &[
             &Item::minimize(app, Some(minimize))?,
             &Item::close_window(app, Some(close))?,
+            &Item::separator(app)?,
+            // A custom application action also works with no key window.
+            &MenuItem::with_id(app, SHOW_WINDOW, show, true, Some("Control+0"))?,
         ],
     )?;
     Menu::with_items(app, &[actions, &edit, &window])
 }
 
 pub(crate) fn handle_event(app: &AppHandle, event: MenuEvent) {
-    let action = event.id().as_ref();
-    if action == QUIT {
-        desktop::quit_app(app.clone());
-    } else if ACTIONS.contains(&action) {
-        emit_action(app, action);
+    match event.id().as_ref() {
+        QUIT => desktop::quit_app(app.clone()),
+        #[cfg(target_os = "macos")]
+        SHOW_WINDOW => desktop::focus_main_window(app),
+        action if ACTIONS.contains(&action) => emit_action(app, action),
+        _ => {}
     }
 }
 

@@ -123,20 +123,24 @@ and `08:45 Coffee **` produced 30 minutes of work and 15 minutes of break. The a
 appeared in both languages. In each language, the preview, clipboard and newly saved UTF-8 file
 matched byte for byte, and the log stayed unchanged. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
 
+### Owner's desktop checks
+
+- **Windows.** The owner reported that all desktop checks passed.
+- **macOS.** The owner reported that the tested macOS build otherwise looked good and requested a
+  way to restore the last closed window from the application's menu bar. Login startup was left
+  untested. An earlier CI download started after the quarantine mark was removed in November
+  2026.
+
 ### Desktop checks still open
 
-- **macOS DMG.** Record the Gatekeeper first-start path on the downloaded app. An earlier CI
-  download on the owner's Mac in November 2026 started after the quarantine mark was removed.
-  Verify the red close button and Cmd+W, Dock and second-launch recovery with the entry focused,
-  menu bar actions and Cmd+Q. Verify enabled and disabled autostart across actual sign-ins.
-- **Windows NSIS.** Recover by clicking the tray icon. Check entry focus, then open the editor
-  and quit from the tray. Check that the icon disappears. Verify enabled and disabled autostart
-  across actual sign-ins.
+- **macOS DMG.** Verify the new **Window → Show Window** command and Control+0 after closing the
+  last visible window, including after switching the app language. Verify enabled and disabled
+  autostart across actual sign-ins.
 - **Ubuntu GNOME .deb.** Pin the installed launcher to the Dock and recover the hidden window with
   entry focus without the AppIndicator extension. With the extension enabled, exercise **Show
   window**, **Open in editor** and **Quit**. Verify enabled and disabled autostart across actual
   GNOME sign-ins.
-- **macOS and Windows geometry.** Move and resize the main window, quit while it is hidden and
+- **macOS geometry.** Move and resize the main window, quit while it is hidden and
   relaunch. Check that the saved size and position are restored where the window system supports
   them and that the window appears on an available display.
 

@@ -288,8 +288,10 @@ use the same commands and packages on disposable runners or VMs with their own d
   turn. It uses the runner's settings directory with backup and restore, and refuses to run
   without `CI=true`.
 - The macOS script verifies both universal architectures and the ad-hoc signature in the
-  mounted DMG and the extracted ZIP. It checks both app windows where WindowServer has a graphical
-  login session and reports when the launches remain open.
+  mounted DMG and the extracted ZIP. It checks both app windows in a graphical login session.
+  With macOS Accessibility and keyboard automation available, it also checks Cmd+W, reopening
+  through the native Window menu and Control+0, and Cmd+Q with the window hidden. It tests English
+  in the DMG and German in the ZIP and reports which checks the runner could not exercise.
 
 ## Windows cross-check
 

@@ -596,14 +596,16 @@ describe('MainWindow', () => {
     expect(document.activeElement).toBe(field)
   })
 
-  it('reloads and focuses the entry when asked to show an already focused window', async () => {
-    await setup()
+  it('reloads, keeps the draft and focuses the entry when asked to show the window', async () => {
+    const { user } = await setup()
     const field = screen.getByRole('combobox', { name: 'New entry' })
+    await user.type(field, 'unfinished entry')
     screen.getByRole('searchbox', { name: 'Search' }).focus()
     vi.mocked(getLogView).mockResolvedValue(logView())
     const [[choose]] = vi.mocked(onMenuAction).mock.calls
     await act(async () => choose('show'))
     expect(document.activeElement).toBe(field)
+    expect((field as HTMLInputElement).value).toBe('unfinished entry')
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
     expect(rows()).toEqual([])
   })
