@@ -99,6 +99,10 @@ pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<AddEntryRes
 #[tauri::command(async)]
 pub fn open_in_editor(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
     open_log_file(&state.log_path(), |path| {
+        #[cfg(target_os = "linux")]
+        if let Some(result) = crate::appimage::open_host_log(&path) {
+            return result;
+        }
         app.opener()
             .open_path(path, None::<&str>)
             .map_err(|error| error.to_string())

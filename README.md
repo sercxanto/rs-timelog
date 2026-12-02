@@ -119,13 +119,20 @@ distributions.
   sudo apt install ./rs-timelog_<version>_amd64.deb
   ```
 
-  The app then appears in the application menu and can be pinned to the dock.
+  APT downloads the GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator runtime libraries as needed.
+  If APT cannot find WebKitGTK 4.1 on Ubuntu 22.04, check that the `jammy-updates` source includes
+  `universe` and run `sudo apt update`. The app appears in the application menu after installation
+  and can be pinned to the dock.
 - **AppImage:** make the file executable and start it:
 
   ```sh
   chmod +x rs-timelog_<version>_amd64.AppImage
   ./rs-timelog_<version>_amd64.AppImage
   ```
+
+  The AppImage disables WebKit's accelerated compositing by default to avoid a blank window on
+  affected Linux desktops. To test accelerated compositing on your desktop, launch it with
+  `WEBKIT_DISABLE_COMPOSITING_MODE=0`.
 
   To add it to the application menu, open the AppImage in Gear Lever and integrate it. Launch
   it from the menu, then pin it to the dock through the desktop's usual controls. See also the [known limitations](#known-limitations).

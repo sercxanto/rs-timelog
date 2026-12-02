@@ -1,6 +1,8 @@
 //! The desktop app of rs-timelog: the Tauri shell around the domain crates.
 
 mod app_menu;
+#[cfg(target_os = "linux")]
+mod appimage;
 mod autostart;
 pub mod commands;
 mod desktop;
@@ -32,6 +34,10 @@ const LOG_CHANGED_EVENT: &str = "log-changed";
 
 /// Runs the desktop app until the process exits.
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = appimage::prepare() {
+        eprintln!("Could not start with the AppImage's compatible WebKit renderer: {error}");
+    }
     tauri::Builder::default()
         // First, as the plugin has to end a second instance before anything else
         // of it starts.

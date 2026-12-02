@@ -19,7 +19,8 @@ from gi.repository import Atspi
 
 mode, package = sys.argv[1:]
 profile = Path(os.environ["HOME"])
-log = Path(os.environ["GTIMELOG_HOME"]) / "timelog.txt"
+gtimelog_home = os.environ.get("GTIMELOG_HOME")
+log = (Path(gtimelog_home) if gtimelog_home else Path(os.environ["XDG_DATA_HOME"]) / "gtimelog") / "timelog.txt"
 settings = Path(os.environ["XDG_CONFIG_HOME"]) / "io.github.sercxanto.rs-timelog" / "settings.toml"
 schema = "org.gtimelog"
 driver_port = 4544
@@ -59,7 +60,7 @@ def wait_for_desktop(session):
         return re.search(r"window id # (0x[0-9a-f]+)", output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
 
     manager = wait_for("the X11 window manager", manager_window)
-    if mode != "appimage":
+    if mode not in ("appimage", "appimage-first-start"):
         return
 
     assert '"Xfwm4"' in output("xprop", "-id", manager[1], "_NET_WM_NAME")
@@ -288,6 +289,75 @@ def prepare_appimage():
     return artifact
 
 
+def verify_first_start(artifact):
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk
+
+    assert schema not in output("gsettings", "list-schemas").splitlines()
+    assert not gtimelog_home and not log.exists() and not settings.exists()
+    process = subprocess.Popen((str(artifact),), cwd=profile)
+    app_fd = None
+    try:
+        visible = wait_for("the AppImage main window", lambda: window("^rs-timelog$"))
+        pid = int(output("xdotool", "getwindowpid", visible))
+        launch_mode = appimage_launch_mode(pid, artifact)
+        app_fd = os.pidfd_open(pid)
+        environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        expected = os.environ.get("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
+        assert f"WEBKIT_DISABLE_COMPOSITING_MODE={expected}".encode() in environment, (
+            "The AppImage did not apply the expected compositing setting."
+        )
+        wait_for("the active AppImage window", lambda: output("xdotool", "getactivewindow") == visible)
+
+        def find(role, name):
+            desktop = Atspi.get_desktop(0)
+            for index in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(index)
+                if app and app.get_process_id() == pid:
+                    return next((item for item in accessibility_nodes(app)
+                                 if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
+            return None
+
+        def heading_is_painted():
+            heading = find("heading", "Welcome to rs-timelog")
+            if heading is None:
+                return False
+            rect = heading.get_extents(Atspi.CoordType.SCREEN)
+            if rect.width < 1 or rect.height < 1:
+                return False
+            # The DOM and accessibility tree can exist even when WebKit has painted a blank area.
+            # Sample only the heading's actual screen rectangle inside the active app.
+            image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), rect.x, rect.y, rect.width, rect.height)
+            if image is None:
+                return False
+            # Text and its background contribute pixels far apart in brightness.
+            pixels = image.get_pixels()
+            return max(pixels) - min(pixels) >= 128
+
+        wait_for("the painted first-start heading", heading_is_painted)
+        create = wait_for("the default log choice", lambda: find("radio button", f"Create new file at {log}"))
+        assert create.get_state_set().contains(Atspi.StateType.CHECKED)
+        assert not log.exists() and not settings.exists()
+        button = wait_for("the Continue button", lambda: find("push button", "Continue"))
+        assert button.do_action(0)
+        wait_for("the main entry field", lambda: find(None, "New entry"))
+        assert settings.is_file() and log.is_file() and log.stat().st_size == 0
+        print(f"AppImage first start ({launch_mode}): the unseeded profile painted the welcome heading, "
+              "and Continue created the empty default log and opened the entry view.", flush=True)
+        run("wmctrl", "-i", "-c", visible)
+        assert process.wait(timeout=15) == 0
+        assert select.select([app_fd], [], [], 5)[0], "The AppImage process survived the window close."
+    finally:
+        if app_fd is not None:
+            try:
+                signal.pidfd_send_signal(app_fd, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            finally:
+                os.close(app_fd)
+        stop(process)
+
+
 def verify_appimage(artifact):
     run("gsettings", "set", schema, "settings-migrated", "true")
     run("gsettings", "set", schema, "hours", "6.5")
@@ -312,6 +382,10 @@ def verify_appimage(artifact):
         assert '"Mousepad"' in output("xprop", "-id", editor, "WM_CLASS")
         editor_pid = int(output("xdotool", "getwindowpid", editor))
         assert Path(f"/proc/{editor_pid}/exe").resolve() == Path(shutil.which("mousepad")).resolve()
+        editor_environment = Path(f"/proc/{editor_pid}/environ").read_bytes().split(b"\0")
+        assert b"RS_TIMELOG_APPIMAGE_COMPOSITING_DEFAULT=1" not in editor_environment
+        if "WEBKIT_DISABLE_COMPOSITING_MODE" not in os.environ:
+            assert not any(entry.startswith(b"WEBKIT_DISABLE_COMPOSITING_MODE=") for entry in editor_environment)
         run("xdotool", "windowactivate", "--sync", editor)
         run("xdotool", "key", "ctrl+End")
         line = f"{datetime.datetime.now():%Y-%m-%d %H:%M}: edited in Mousepad"
@@ -426,17 +500,18 @@ def verify_reports(execute, click):
 
 
 if __name__ == "__main__":
-    yesterday = datetime.date.today() - datetime.timedelta(days=1)
-    now = datetime.datetime.now()
-    # The first-start chooser recognizes the canonical name in GTIMELOG_HOME.
-    log.write_text(
-        f"{yesterday} 08:00: arrived\n{yesterday} 08:30: Project: Review -- team\n"
-        f"{yesterday} 08:45: Coffee **\n\n{now:%Y-%m-%d %H:%M}: Synthetic start\n",
-        encoding="utf-8",
-    )
+    if mode in ("deb", "appimage"):
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        now = datetime.datetime.now()
+        # The first-start chooser recognizes the canonical name in GTIMELOG_HOME.
+        log.write_text(
+            f"{yesterday} 08:00: arrived\n{yesterday} 08:30: Project: Review -- team\n"
+            f"{yesterday} 08:45: Coffee **\n\n{now:%Y-%m-%d %H:%M}: Synthetic start\n",
+            encoding="utf-8",
+        )
     run("dbus-update-activation-environment", "DISPLAY", "XAUTHORITY", "HOME", "XDG_CONFIG_HOME",
         "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
-    session_program = "xfce4-session" if mode == "appimage" else "openbox"
+    session_program = "xfce4-session" if mode in ("appimage", "appimage-first-start") else "openbox"
     session = subprocess.Popen((session_program,))
     try:
         wait_for_desktop(session)
@@ -444,6 +519,8 @@ if __name__ == "__main__":
             settings.parent.mkdir()
             settings.write_text(f"log-file = '{log}'\nlanguage = 'en'\n", encoding="utf-8")
             verify_deb()
+        elif mode == "appimage-first-start":
+            verify_first_start(prepare_appimage())
         elif mode == "appimage":
             verify_appimage(prepare_appimage())
         elif mode == "appimage-rollover":

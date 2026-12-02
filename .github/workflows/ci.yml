@@ -350,9 +350,13 @@ jobs:
           .github/scripts/smoke-linux.sh deb "$DEB"
       - name: Install AppImage smoke-test dependencies
         run: |
-          sudo apt-get install -y --no-install-recommends gtimelog iproute2 libfaketime libfuse2 \
+          sudo apt-get install -y --no-install-recommends gir1.2-gtk-3.0 iproute2 libfaketime libfuse2 \
             mousepad thunar webkit2gtk-driver xclip xdg-utils xfce4-panel xfce4-session xfce4-settings \
             xfdesktop4 xfwm4
+      - name: Check that the AppImage paints its first start in an empty profile
+        run: .github/scripts/smoke-linux.sh appimage-first-start "$APPIMAGE_PATH"
+      - name: Install the gtimelog schema for the import smoke test
+        run: sudo apt-get install -y --no-install-recommends gtimelog
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
