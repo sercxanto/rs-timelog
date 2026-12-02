@@ -291,7 +291,7 @@ def prepare_appimage():
 
 def verify_first_start(artifact):
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk
+    from gi.repository import Gdk, GLib
 
     assert schema not in output("gsettings", "list-schemas").splitlines()
     assert not gtimelog_home and not log.exists() and not settings.exists()
@@ -313,12 +313,19 @@ def verify_first_start(artifact):
         wait_for("the active AppImage window", lambda: output("xdotool", "getactivewindow") == visible)
 
         def find(role, name):
-            desktop = Atspi.get_desktop(0)
-            for index in range(desktop.get_child_count()):
-                app = desktop.get_child_at_index(index)
-                if app and app.get_process_id() == pid:
-                    return next((item for item in accessibility_nodes(app)
-                                 if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
+            try:
+                desktop = Atspi.get_desktop(0)
+                for index in range(desktop.get_child_count()):
+                    app = desktop.get_child_at_index(index)
+                    if app and app.get_process_id() == pid:
+                        return next((item for item in accessibility_nodes(app)
+                                     if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
+            except GLib.Error as error:
+                # The welcome tree can disappear during the transition to the entry view.
+                if error.domain != "atspi_error" or not re.search(
+                    r"as object /org/a11y/atspi/accessible/\d+ does not exist\b", error.message
+                ):
+                    raise
             return None
 
         def heading_is_painted():
