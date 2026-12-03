@@ -15,7 +15,8 @@ from urllib.request import Request, urlopen
 
 import gi
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
+gi.require_version("Gdk", "3.0")
+from gi.repository import Atspi, Gdk, Gio, GLib
 
 mode, package = sys.argv[1:]
 profile = Path(os.environ["HOME"])
@@ -92,14 +93,120 @@ def accessibility_nodes(parent):
             yield from accessibility_nodes(child)
 
 
-def focused_entry(pid):
+def app_nodes(pid):
     desktop = Atspi.get_desktop(0)
     for index in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(index)
         if app and app.get_process_id() == pid:
-            return any(item.get_name() == "New entry" and item.get_state_set().contains(Atspi.StateType.FOCUSED)
-                       for item in accessibility_nodes(app))
-    return False
+            yield from accessibility_nodes(app)
+
+
+def find_node(pid, name, roles=()):
+    try:
+        for role in roles or (None,):
+            node = next((item for item in app_nodes(pid)
+                         if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
+            if node is not None:
+                return node
+    except GLib.Error as error:
+        # A WebKit node can disappear during a view transition.
+        if error.domain != "atspi_error" or not re.search(
+            r"as object /org/a11y/atspi/accessible/\d+ does not exist\b", error.message
+        ):
+            raise
+    return None
+
+
+def focused_entry(pid):
+    return any(item.get_name() == "New entry" and item.get_state_set().contains(Atspi.StateType.FOCUSED)
+               for item in app_nodes(pid))
+
+
+def process_environment(pid):
+    return Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+
+
+def verify_compositing(pid, package_name):
+    disable = b"WEBKIT_DISABLE_COMPOSITING_MODE"
+    force = b"WEBKIT_FORCE_COMPOSITING_MODE"
+    expected = {name + b"=" + os.environb[name] for name in (disable, force) if name in os.environb}
+    if not expected:
+        expected = {disable + b"=1"}
+    actual = {entry for entry in process_environment(pid) if entry.startswith((disable + b"=", force + b"="))}
+    assert actual == expected, f"{package_name} compositing environment: expected {expected}, got {actual}"
+
+
+def paint_sample(node):
+    if node is None:
+        return False, "node missing from the accessibility tree"
+    rect = node.get_extents(Atspi.CoordType.SCREEN)
+    status = f"rectangle: {rect.x},{rect.y} {rect.width}x{rect.height}"
+    if rect.width < 1 or rect.height < 1:
+        return False, status
+    # WebKit can expose the DOM and accessibility tree while painting a blank area.
+    image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), rect.x, rect.y, rect.width, rect.height)
+    if image is None:
+        return False, status
+    # Compare one color channel per pixel, excluding row padding.
+    pixels = image.get_pixels()
+    stride = image.get_rowstride()
+    channels = image.get_n_channels()
+    green = b"".join(pixels[y * stride + 1:y * stride + rect.width * channels:channels] for y in range(rect.height))
+    darkest, brightest = min(green), max(green)
+    return brightest - darkest >= 128, f"{status}, green channel range: {darkest} to {brightest}"
+
+
+def wait_for_paint(pid, window_id, name, roles=()):
+    status = "node missing from the accessibility tree"
+
+    def painted():
+        nonlocal status
+        found, status = paint_sample(find_node(pid, name, roles))
+        return found
+
+    try:
+        wait_for(f"the painted {name!r} WebKit control", painted)
+    except RuntimeError:
+        print(f"Paint diagnostics for {name!r}: {status}", flush=True)
+        print(output("xdotool", "getwindowgeometry", "--shell", window_id), flush=True)
+        try:
+            for item in app_nodes(pid):
+                print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
+        except GLib.Error as error:
+            print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+        raise
+
+
+def verify_deb_editor(pid):
+    applications = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+    applications.mkdir()
+    record = profile / "editor.json"
+    editor = profile / "editor.py"
+    editor.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        f"record = Path({str(record)!r})\n"
+        "temporary = record.with_suffix('.tmp')\n"
+        "temporary.write_text(json.dumps([sys.argv[1:], {name: value for name, value in os.environ.items() "
+        "if name.startswith(('WEBKIT_', 'RS_TIMELOG_WEBKIT_'))}]))\n"
+        "temporary.rename(record)\n",
+        encoding="utf-8",
+    )
+    desktop_id = "rs-timelog-smoke-editor.desktop"
+    (applications / desktop_id).write_text(
+        "[Desktop Entry]\nType=Application\nName=Smoke test editor\nMimeType=text/plain;\n"
+        f"Exec={sys.executable} {editor} %f\n",
+        encoding="utf-8",
+    )
+    run("gio", "mime", "text/plain", desktop_id)
+    button = wait_for("the Open in editor button", lambda: find_node(pid, "Open in editor", ("push button",)))
+    assert button.do_action(0)
+    wait_for("the host editor to receive the synthetic file", record.is_file)
+    args, environment = json.loads(record.read_text(encoding="utf-8"))
+    assert args == [str(log)], args
+    expected = {name: value for name, value in os.environ.items() if name.startswith("WEBKIT_")}
+    assert environment == expected, (expected, environment)
+    print(".deb: the registered editor received the synthetic file and the caller's WebKit environment.", flush=True)
 
 
 def verify_deb():
@@ -111,8 +218,15 @@ def verify_deb():
         "dpkg-deb", "-f", package, "Version"
     )
 
+    depends = {term.strip().split()[0] for term in output("dpkg-deb", "-f", package, "Depends").split(",")}
+    expected = {"libayatana-appindicator3-1", "libgtk-3-0", "libwebkit2gtk-4.1-0", "xdg-utils"}
+    assert expected <= depends, f"Missing .deb runtime dependencies: {expected - depends}"
+
+    desktop_entry = Gio.DesktopAppInfo.new("rs-timelog.desktop")
+    assert desktop_entry and desktop_entry.get_filename() == launcher
+
     def launch():
-        run("gio", "launch", launcher)
+        assert desktop_entry.launch([], None)
         visible = wait_for("the installed .deb main window", lambda: window("^rs-timelog$"))
         pid = int(output("xdotool", "getwindowpid", visible))
         assert os.readlink(f"/proc/{pid}/exe") == executable
@@ -128,6 +242,10 @@ def verify_deb():
 
     visible, pid = launch()
     try:
+        verify_compositing(pid, ".deb")
+        wait_for_paint(pid, visible, "Open in editor", ("push button",))
+        print(".deb: the configured renderer painted the main WebKit view.", flush=True)
+        verify_deb_editor(pid)
         run("xdotool", "windowmove", "--sync", visible, "120", "100")
         run("xdotool", "windowsize", "--sync", visible, "860", "600")
         geometry = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[1:5]
@@ -152,7 +270,7 @@ def verify_deb():
         run("wmctrl", "-i", "-c", visible)
         wait_for("the main window to be hidden", lambda: window("^rs-timelog$") is None)
         assert running(pid), "Closing with close-to-tray enabled exited the installed app."
-        run(executable)
+        assert desktop_entry.launch([], None)
         wait_for("the active window after the second launch", lambda:
                  window("^rs-timelog$") == visible and output("xdotool", "getactivewindow") == visible)
         restored_size = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[3:5]
@@ -290,9 +408,6 @@ def prepare_appimage():
 
 
 def verify_first_start(artifact):
-    gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, GLib
-
     assert schema not in output("gsettings", "list-schemas").splitlines()
     assert not gtimelog_home and not log.exists() and not settings.exists()
     process = subprocess.Popen((str(artifact),), cwd=profile)
@@ -302,74 +417,14 @@ def verify_first_start(artifact):
         pid = int(output("xdotool", "getwindowpid", visible))
         launch_mode = appimage_launch_mode(pid, artifact)
         app_fd = os.pidfd_open(pid)
-        environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        disable = b"WEBKIT_DISABLE_COMPOSITING_MODE"
-        force = b"WEBKIT_FORCE_COMPOSITING_MODE"
-        expected = {name + b"=" + os.environb[name] for name in (disable, force) if name in os.environb}
-        if not expected:
-            expected = {disable + b"=1"}
-        actual = {entry for entry in environment if entry.startswith((disable + b"=", force + b"="))}
-        assert actual == expected, "The AppImage did not apply the expected compositing settings."
+        verify_compositing(pid, "AppImage")
         wait_for("the active AppImage window", lambda: output("xdotool", "getactivewindow") == visible)
-
-        def app_nodes():
-            desktop = Atspi.get_desktop(0)
-            for index in range(desktop.get_child_count()):
-                app = desktop.get_child_at_index(index)
-                if app and app.get_process_id() == pid:
-                    yield from accessibility_nodes(app)
+        # The bundled WebKitGTK exposes HTML headings as document frames on Jammy.
+        wait_for_paint(pid, visible, "Welcome to rs-timelog", ("heading", "document frame"))
 
         def find(role, name):
-            try:
-                return next((item for item in app_nodes()
-                             if (role is None or item.get_role_name() == role) and item.get_name() == name), None)
-            except GLib.Error as error:
-                # The welcome tree can disappear during the transition to the entry view.
-                if error.domain != "atspi_error" or not re.search(
-                    r"as object /org/a11y/atspi/accessible/\d+ does not exist\b", error.message
-                ):
-                    raise
-            return None
+            return find_node(pid, name, (role,) if role else ())
 
-        paint_status = "heading missing from the accessibility tree"
-
-        def heading_is_painted():
-            nonlocal paint_status
-            # The bundled WebKitGTK exposes HTML headings as document frames on Jammy.
-            heading = find("heading", "Welcome to rs-timelog") or find("document frame", "Welcome to rs-timelog")
-            if heading is None:
-                paint_status = "heading missing from the accessibility tree"
-                return False
-            rect = heading.get_extents(Atspi.CoordType.SCREEN)
-            paint_status = f"heading rectangle: {rect.x},{rect.y} {rect.width}x{rect.height}"
-            if rect.width < 1 or rect.height < 1:
-                return False
-            # The DOM and accessibility tree can exist even when WebKit has painted a blank area.
-            # Sample only the heading's actual screen rectangle inside the active app.
-            image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), rect.x, rect.y, rect.width, rect.height)
-            if image is None:
-                return False
-            # Compare one color channel per pixel, excluding row padding.
-            pixels = image.get_pixels()
-            stride = image.get_rowstride()
-            channels = image.get_n_channels()
-            green = b"".join(pixels[y * stride + 1:y * stride + rect.width * channels:channels]
-                             for y in range(rect.height))
-            darkest, brightest = min(green), max(green)
-            paint_status += f", green channel range: {darkest} to {brightest}"
-            return brightest - darkest >= 128
-
-        try:
-            wait_for("the painted first-start heading", heading_is_painted)
-        except RuntimeError:
-            print(f"AppImage first-start diagnostics ({launch_mode}): {paint_status}", flush=True)
-            print(output("xdotool", "getwindowgeometry", "--shell", visible), flush=True)
-            try:
-                for item in app_nodes():
-                    print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
-            except GLib.Error as error:
-                print(f"Could not complete the accessibility tree dump: {error}", flush=True)
-            raise
         create = wait_for("the default log choice", lambda: find("radio button", f"Create new file at {log}"))
         assert create.get_state_set().contains(Atspi.StateType.CHECKED)
         assert not log.exists() and not settings.exists()
@@ -417,8 +472,8 @@ def verify_appimage(artifact):
         assert '"Mousepad"' in output("xprop", "-id", editor, "WM_CLASS")
         editor_pid = int(output("xdotool", "getwindowpid", editor))
         assert Path(f"/proc/{editor_pid}/exe").resolve() == Path(shutil.which("mousepad")).resolve()
-        editor_environment = Path(f"/proc/{editor_pid}/environ").read_bytes().split(b"\0")
-        assert b"RS_TIMELOG_APPIMAGE_COMPOSITING_DEFAULT=1" not in editor_environment
+        editor_environment = process_environment(editor_pid)
+        assert b"RS_TIMELOG_WEBKIT_COMPOSITING_DEFAULT=1" not in editor_environment
         if "WEBKIT_DISABLE_COMPOSITING_MODE" not in os.environ:
             assert not any(entry.startswith(b"WEBKIT_DISABLE_COMPOSITING_MODE=") for entry in editor_environment)
         run("xdotool", "windowactivate", "--sync", editor)

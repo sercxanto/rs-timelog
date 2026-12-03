@@ -345,7 +345,7 @@ jobs:
           sudo apt-get install -y "${deb[0]}"
       - name: Check the installed program from its desktop launcher
         run: |
-          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 fuse3 gir1.2-atspi-2.0 \
+          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 fuse3 gir1.2-atspi-2.0 gir1.2-gtk-3.0 \
             libatk-adaptor libglib2.0-bin openbox python3-gi wmctrl x11-utils xauth xdotool xvfb
           .github/scripts/smoke-linux.sh deb "$DEB"
       - name: Install AppImage smoke-test dependencies

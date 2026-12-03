@@ -119,10 +119,12 @@ distributions.
   sudo apt install ./rs-timelog_<version>_amd64.deb
   ```
 
-  APT downloads the GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator runtime libraries as needed.
+  APT installs GTK 3, WebKitGTK 4.1, Ayatana AppIndicator and `xdg-utils` as needed.
   If APT cannot find WebKitGTK 4.1 on Ubuntu 22.04, check that the `jammy-updates` source includes
-  `universe` and run `sudo apt update`. The app appears in the application menu after installation
-  and can be pinned to the dock.
+  `universe` and run `sudo apt update`. If APT reports that the system already has unmet dependencies
+  and asks you to run `apt --fix-broken install`, run `sudo apt --fix-broken install` and review the
+  proposed changes before accepting. Then retry the local package install. The app appears in the
+  application menu after installation and can be pinned to the dock.
 - **AppImage:** make the file executable and start it:
 
   ```sh
@@ -130,12 +132,18 @@ distributions.
   ./rs-timelog_<version>_amd64.AppImage
   ```
 
-  The AppImage disables WebKit's accelerated compositing by default to avoid a blank window on
-  affected Linux desktops. To test accelerated compositing on your desktop, launch it with
-  `WEBKIT_DISABLE_COMPOSITING_MODE=0`.
+  For a GNOME dock favorite that can start the app after it exits, open the AppImage in
+  [Gear Lever](https://github.com/mijorus/gearlever) and integrate it. This registers an application
+  menu entry that points to the AppImage's saved location. If you previously pinned a window
+  started from the raw AppImage, remove that favorite. In the GNOME Activities overview, find the
+  integrated entry, launch it, and add that entry to Favorites. Keep the integrated file at the
+  location managed by Gear Lever. Both Linux packages use the same name and window class, so use
+  one of the packaged versions for dock integration to avoid ambiguous window grouping. See also
+  the [known limitations](#known-limitations).
 
-  To add it to the application menu, open the AppImage in Gear Lever and integrate it. Launch
-  it from the menu, then pin it to the dock through the desktop's usual controls. See also the [known limitations](#known-limitations).
+Both packages disable WebKit's accelerated compositing by default to avoid a blank window on
+some Linux desktops. To test accelerated compositing on your desktop, launch the executable or
+AppImage with `WEBKIT_DISABLE_COMPOSITING_MODE=0` in its environment.
 
 ## First start
 

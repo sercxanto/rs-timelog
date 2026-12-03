@@ -1,4 +1,4 @@
-//! Start the Linux AppImage with a compatible WebKit renderer.
+//! Start the Linux packages with a compatible WebKit renderer.
 
 use std::{env, ffi::OsStr, io, os::unix::process::CommandExt, process::Command};
 
@@ -6,13 +6,17 @@ use tauri::utils::{config::BundleType, platform::bundle_type};
 
 const DISABLE_COMPOSITING: &str = "WEBKIT_DISABLE_COMPOSITING_MODE";
 const FORCE_COMPOSITING: &str = "WEBKIT_FORCE_COMPOSITING_MODE";
-const ADDED_DEFAULT: &str = "RS_TIMELOG_APPIMAGE_COMPOSITING_DEFAULT";
-const OPEN_HOST_LOG: &str = "--appimage-open-host-log";
+const ADDED_DEFAULT: &str = "RS_TIMELOG_WEBKIT_COMPOSITING_DEFAULT";
+const OPEN_HOST_LOG: &str = "--open-host-log";
+
+fn uses_compatible_renderer() -> bool {
+    matches!(bundle_type(), Some(BundleType::Deb | BundleType::AppImage))
+}
 
 /// Run before initializing WebKit. Re-exec with the new environment so no
 /// library threads can race a mutation of the current process's environment.
 pub(crate) fn prepare() -> io::Result<()> {
-    if bundle_type() != Some(BundleType::AppImage) {
+    if !uses_compatible_renderer() {
         return Ok(());
     }
     run_host_opener();
@@ -36,8 +40,7 @@ pub(crate) fn prepare() -> io::Result<()> {
 /// default we added. The helper uses the ordinary system opener in that
 /// environment, including its desktop-specific fallback commands.
 pub(crate) fn open_host_log(path: &str) -> Option<Result<(), String>> {
-    if bundle_type() != Some(BundleType::AppImage)
-        || env::var_os(ADDED_DEFAULT).as_deref() != Some(OsStr::new("1"))
+    if !uses_compatible_renderer() || env::var_os(ADDED_DEFAULT).as_deref() != Some(OsStr::new("1"))
     {
         return None;
     }

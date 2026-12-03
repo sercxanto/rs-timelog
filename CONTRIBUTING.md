@@ -277,8 +277,9 @@ artifact onto a fresh runner and installs the .deb before adding its test tools.
 use the same commands and packages on disposable runners or VMs with their own desktop sessions.
 
 - On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
-  It tests the installed desktop file, closing, reopening and keyboard focus in a private
-  D-Bus/Xvfb/Openbox session. Install the smoke-test dependencies listed in the CI workflow.
+  It launches the installed desktop entry by ID and checks the renderer environment, painted web
+  content, host editor, closing, reopening and keyboard focus in a private D-Bus/Xvfb/Openbox
+  session. Install the smoke-test dependencies listed in the CI workflow.
 - Run `.github/scripts/smoke-linux.sh appimage-first-start /path/to/rs-timelog.AppImage` on a
   runner without the gtimelog schema. It checks that the unseeded AppImage paints its welcome
   heading in Xfce and creates an empty log only after Continue.

@@ -126,6 +126,10 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
 ### Owner's desktop checks
 
 - **Windows.** The owner reported that all desktop checks passed.
+- **Ubuntu 22.04 GNOME.** The owner confirmed that the updated AppImage rendered when started
+  from the command line. The favorite pinned from that running window failed to launch it after
+  exit. The earlier installed `.deb` showed a white web view with a working native menu, and APT
+  needed `--fix-broken install` during installation. The cause of the APT error is unverified.
 - **macOS.** The owner reported that the tested build otherwise looked good and requested a way to
   restore the last closed window from the application's menu bar. Login startup was left
   untested. The original desktop checklist covered Gatekeeper on first launch, the red close
@@ -139,10 +143,14 @@ matched byte for byte, and the log stayed unchanged. [Linux package job](https:/
 - **macOS DMG.** Verify the new **Window → Show Window** command and Control+0 after closing the
   last visible window, including after switching the app language. Verify enabled and disabled
   autostart across actual sign-ins.
-- **Ubuntu GNOME .deb.** Pin the installed launcher to the Dock and recover the hidden window with
-  entry focus without the AppIndicator extension. With the extension enabled, exercise **Show
-  window**, **Open in editor** and **Quit**. Verify enabled and disabled autostart across actual
-  GNOME sign-ins.
+- **Ubuntu GNOME .deb.** Install the updated package with APT on Ubuntu 22.04, launch it from the
+  application menu and verify that the web content paints. Pin the installed launcher to the Dock
+  and recover the hidden window with entry focus without the AppIndicator extension. With the
+  extension enabled, exercise **Show window**, **Open in editor** and **Quit**. Verify enabled and
+  disabled autostart across actual GNOME sign-ins.
+- **Ubuntu GNOME AppImage.** Integrate the AppImage with Gear Lever, pin its application menu entry,
+  quit the app and start it from that favorite. The registered desktop entry cold-launched twice
+  in an isolated X11 session. GNOME dock behavior still needs a check on Ubuntu.
 
 With autostart enabled, sign out and sign back in to the test account twice. Expect exactly one
 app process to start automatically on each fresh sign-in. Explicitly disable autostart in Settings,
