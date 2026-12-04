@@ -86,6 +86,28 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 
 ## Stage 4 package checks
 
+Stage 4 was accepted and closed on 2026-12-04. The CI-tested commit was
+`bc34db594cc57d44b0a94198794010375d59fe6b`. [Successful CI run 47180379656](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656)
+
+### Verified and accepted
+
+- **Windows.** The owner confirmed that all desktop checks passed.
+- **Ubuntu 22.04 GNOME.** The owner accepted the updated `.deb` and confirmed that the AppImage
+  rendered when started from the command line.
+- **macOS.** CI verified that **Window → Show Window** and **Control+0** restored the closed window
+  in the English DMG and the German ZIP. [macOS bundle job](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656/job/144522571993)
+
+### Intentionally skipped at acceptance
+
+- **Ubuntu 22.04 GNOME.** Cold launch from a pinned favorite after integrating the AppImage.
+- **macOS.** Restoring the closed window after changing the language while the app was running,
+  and checking enabled and disabled autostart across actual sign-ins.
+
+[PR #5](https://github.com/sercxanto/rs-timelog/pull/5) remains a draft. Merge, tagging and release
+are separate from stage acceptance.
+
+### Earlier package checks
+
 CI built and exercised all six package files for commit `adc9113b6340c7bc90c974a52952789fc78a8fd5`.
 GitHub checked out PR merge commit `568690bfd6dd046bacfc71fd55d72c99e5738be3`, which has the same
 tree `73a2299bfea935ec6b95d4d3c13a790ad1f83ff3` as the tested PR head.
@@ -123,38 +145,13 @@ and `08:45 Coffee **` produced 30 minutes of work and 15 minutes of break. The a
 appeared in both languages. In each language, the preview, clipboard and newly saved UTF-8 file
 matched byte for byte, and the log stayed unchanged. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
 
-### Owner's desktop checks
-
-- **Windows.** The owner reported that all desktop checks passed.
-- **Ubuntu 22.04 GNOME.** The owner confirmed that the updated AppImage rendered when started
-  from the command line. The favorite pinned from that running window failed to launch it after
-  exit. The earlier installed `.deb` showed a white web view with a working native menu, and APT
-  needed `--fix-broken install` during installation. The cause of the APT error is unverified.
-- **macOS.** The owner reported that the tested build otherwise looked good and requested a way to
-  restore the last closed window from the application's menu bar. Login startup was left
-  untested. The original desktop checklist covered Gatekeeper on first launch, the red close
-  button and Cmd+W, Dock and second-launch recovery with entry focus, menu bar actions and Cmd+Q,
-  and restoring window size and position on an available display after quitting with the window
-  hidden. An earlier CI download started after the quarantine mark was removed in November
-  2026.
-
-### Desktop checks still open
-
-- **macOS DMG.** Verify the new **Window → Show Window** command and Control+0 after closing the
-  last visible window, including after switching the app language. Verify enabled and disabled
-  autostart across actual sign-ins.
-- **Ubuntu GNOME .deb.** Install the updated package with APT on Ubuntu 22.04, launch it from the
-  application menu and verify that the web content paints. Pin the installed launcher to the Dock
-  and recover the hidden window with entry focus without the AppIndicator extension. With the
-  extension enabled, exercise **Show window**, **Open in editor** and **Quit**. Verify enabled and
-  disabled autostart across actual GNOME sign-ins.
-- **Ubuntu GNOME AppImage.** Integrate the AppImage with Gear Lever, pin its application menu entry,
-  quit the app and start it from that favorite. The registered desktop entry cold-launched twice
-  in an isolated X11 session. GNOME dock behavior still needs a check on Ubuntu.
-
-With autostart enabled, sign out and sign back in to the test account twice. Expect exactly one
-app process to start automatically on each fresh sign-in. Explicitly disable autostart in Settings,
-then sign out and back in again. Expect zero app processes before launching the app manually.
+On an earlier Ubuntu GNOME build, the installed `.deb` showed a white web view with a working
+native menu. APT reported that the declared dependency `libwebkit2gtk-4.1-0` was missing. The
+owner installed the package successfully with `apt --fix-broken install` and the local `.deb`
+path. The cause of the initial dependency state is uncertain. A favorite pinned from an earlier
+running AppImage window failed to launch it after exit. The registered AppImage desktop entry
+cold-launched twice in an isolated X11 session. An earlier macOS CI download started after the
+quarantine mark was removed in November 2026.
 
 ## Small points, for when the code is touched
 
