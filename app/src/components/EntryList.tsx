@@ -42,10 +42,10 @@ export function EntryList({
               )}
               {section.entries.map((entry) => (
                 <tr key={entry.line} className={`entry-${entry.kind}`}>
-                  <td className="entry-duration">
-                    {formatDuration(entry.durationMinutes ?? 0)}
+                  <td className="entry-duration">{formatDuration(entry.durationMinutes ?? 0)}</td>
+                  <td className="entry-time">
+                    ({entry.startTime}–{entry.time})
                   </td>
-                  <td className="entry-time">({entry.startTime}–{entry.time})</td>
                   <td className="entry-text">{entry.text}</td>
                 </tr>
               ))}

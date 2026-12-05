@@ -312,7 +312,8 @@ select {
 
 /* Level with the field, which has the padding of its row above it. */
 .since-last {
-  padding: 0.65rem 0.75rem 0 0;
+  padding: 0.65rem 0 0 0.75rem;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 

@@ -275,24 +275,47 @@ describe('MainWindow', () => {
   it('shows the footer below', async () => {
     await setup()
     const footer = await screen.findByRole('contentinfo')
-    expect(within(footer).getByText('Work: 2:00 (10:30 this week, 5:15 per day)')).toBeTruthy()
-    expect(within(footer).getByText('Slacking: 0:20 (0:20 this week, 0:10 per day)')).toBeTruthy()
-    expect(within(footer).getByText('Time left: 5:35 (until 17:00)')).toBeTruthy()
-    expect(within(footer).getByText('At office: 2:45 (6:15 left)')).toBeTruthy()
+    expect(
+      within(footer).getByText('Work: 2 h 0 min (10 h 30 min this week, 5 h 15 min per day)'),
+    ).toBeTruthy()
+    expect(
+      within(footer).getByText('Slacking: 0 h 20 min (0 h 20 min this week, 0 h 10 min per day)'),
+    ).toBeTruthy()
+    expect(within(footer).getByText('Time left: 5 h 35 min (until 17:00)')).toBeTruthy()
+    expect(within(footer).getByText('At office: 2 h 45 min (6 h 15 min left)')).toBeTruthy()
     expect(getFooter).toHaveBeenCalledWith('2026-11-26', '')
   })
 
   it('shows the time since the last entry next to the field', async () => {
     await setup()
     const since = await screen.findByLabelText('Time since the last entry')
-    expect(since.textContent).toBe('0:25')
+    expect(since.textContent).toBe('0 h 25 min')
+    const footer = screen.getByRole('contentinfo')
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    const button = screen.getByRole('button', { name: 'Add' })
+    for (const [before, after] of [
+      [footer, since],
+      [since, field],
+      [field, button],
+    ]) {
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
   })
 
   it('shows no time since the last entry without one', async () => {
     vi.mocked(getFooter).mockResolvedValue(footerView({ sinceLastMinutes: null }))
-    await setup()
+    const { user } = await setup(logView({ entries: [] }))
     await screen.findByRole('contentinfo')
     expect(screen.queryByLabelText('Time since the last entry')).toBeNull()
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field, 'Begin sketch')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(addEntry).toHaveBeenLastCalledWith('Begin sketch')
+    expect(field.value).toBe('')
+    await user.type(field, 'Review sketch{Enter}')
+    expect(addEntry).toHaveBeenLastCalledWith('Review sketch')
+    expect(field.value).toBe('')
   })
 
   it('passes_the_typed_text_to_the_footer', async () => {
@@ -1050,7 +1073,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
     'Draft',
   )
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ansicht' }).value).toBe('grouped')
-  expect(await screen.findByText(/Arbeit: 2:00/)).toBeTruthy()
+  expect(await screen.findByText(/Arbeit: 2 h 0 min/)).toBeTruthy()
   expect(screen.queryByText(/Verbleibende Arbeitszeit/)).toBeNull()
   expect(getLogView).toHaveBeenLastCalledWith(
     expect.objectContaining({ query: 'Review', detail: null, refresh: true }),
