@@ -244,6 +244,7 @@ fn entry_view(entry: TimedEntry) -> DayEntryView {
     DayEntryView {
         line: entry.line,
         time: format_hhmm(entry.end.time()),
+        start_time: format_hhmm(entry.start.time()),
         duration_minutes: (!entry.is_day_start).then(|| entry.duration.num_minutes()),
         text: entry.text,
         kind: entry_kind_view(entry.kind),
@@ -307,6 +308,43 @@ mod tests {
             NaiveTime::from_hms_opt(2, 0, 0).unwrap(),
             source(),
         )
+    }
+
+    #[test]
+    fn intervals_survive_search_and_virtual_midnight() {
+        let log = parse_log(b"2026-06-03 23:50: Begin\n2026-06-04 00:15: Sketch\n");
+        let first = view_of("2026-06-03 23:50: Begin\n", d(2026, 6, 3));
+        assert_eq!(first.entries[0].start_time, "23:50");
+        assert_eq!(first.entries[0].time, "23:50");
+        assert_eq!(first.entries[0].duration_minutes, None);
+        for period in [
+            crate::dto::PeriodView::Day,
+            crate::dto::PeriodView::Week,
+            crate::dto::PeriodView::Month,
+        ] {
+            let view = build_log_view(
+                &log,
+                d(2026, 6, 3),
+                d(2026, 6, 4),
+                &Settings::default(),
+                Language::En,
+                &LogViewRequest {
+                    period,
+                    query: "Sketch".into(),
+                    ..Default::default()
+                },
+                source(),
+            );
+            let LogRowsView::Chronological { sections } = view.rows else {
+                panic!("expected intervals")
+            };
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].entries.len(), 1);
+            let entry = &sections[0].entries[0];
+            assert_eq!(entry.start_time, "23:50");
+            assert_eq!(entry.time, "00:15");
+            assert_eq!(entry.duration_minutes, Some(25));
+        }
     }
 
     #[test]

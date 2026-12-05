@@ -14,6 +14,10 @@ line: number,
  */
 time: string, 
 /**
+ * Start of the activity, as `HH:MM`.
+ */
+startTime: string, 
+/**
  * How long the activity took, `None` for the entry starting the day.
  */
 durationMinutes: number | null, 

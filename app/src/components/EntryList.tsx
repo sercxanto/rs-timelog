@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { LogView } from '../bindings/LogView'
 import type { PeriodView } from '../bindings/PeriodView'
-import { formatMinutes } from '../format'
+import { formatDuration, formatMinutes } from '../format'
 import { useTexts } from '../i18n'
 
 export function EntryList({
@@ -42,10 +42,10 @@ export function EntryList({
               )}
               {section.entries.map((entry) => (
                 <tr key={entry.line} className={`entry-${entry.kind}`}>
-                  <td className="entry-time">{entry.time}</td>
                   <td className="entry-duration">
-                    {entry.durationMinutes === null ? '' : formatMinutes(entry.durationMinutes)}
+                    {formatDuration(entry.durationMinutes ?? 0)}
                   </td>
+                  <td className="entry-time">({entry.startTime}–{entry.time})</td>
                   <td className="entry-text">{entry.text}</td>
                 </tr>
               ))}

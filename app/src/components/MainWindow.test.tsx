@@ -37,9 +37,30 @@ beforeEach(() => {
 })
 
 const sampleEntries: DayEntryView[] = [
-  { line: 3, time: '08:30', durationMinutes: null, text: 'arrived', kind: 'work' },
-  { line: 4, time: '09:15', durationMinutes: 45, text: 'Projekt A: Review', kind: 'work' },
-  { line: 5, time: '09:35', durationMinutes: 20, text: 'Kaffee **', kind: 'slack' },
+  {
+    line: 3,
+    startTime: '08:30',
+    time: '08:30',
+    durationMinutes: null,
+    text: 'arrived',
+    kind: 'work',
+  },
+  {
+    line: 4,
+    startTime: '08:30',
+    time: '09:15',
+    durationMinutes: 45,
+    text: 'Projekt A: Review',
+    kind: 'work',
+  },
+  {
+    line: 5,
+    startTime: '09:15',
+    time: '09:35',
+    durationMinutes: 20,
+    text: 'Kaffee **',
+    kind: 'slack',
+  },
 ]
 const sample = logView({ entries: sampleEntries })
 
@@ -217,11 +238,39 @@ describe('MainWindow', () => {
   it('shows the entries with time, duration and text', async () => {
     await setup()
     expect(rows()).toEqual([
-      ['08:30', '', 'arrived'],
-      ['09:15', '0:45', 'Projekt A: Review'],
-      ['09:35', '0:20', 'Kaffee **'],
+      ['0 h 0 min', '(08:30–08:30)', 'arrived'],
+      ['0 h 45 min', '(08:30–09:15)', 'Projekt A: Review'],
+      ['0 h 20 min', '(09:15–09:35)', 'Kaffee **'],
     ])
   })
+
+  it.each(['day', 'week', 'month'] as const)(
+    'shows original intervals in %s search results',
+    async (period) => {
+      const { user } = await setup(
+        logView({
+          entries: [
+            {
+              line: 2,
+              startTime: '23:50',
+              time: '00:15',
+              durationMinutes: 25,
+              text: 'Sketch',
+              kind: 'work',
+            },
+          ],
+        }),
+      )
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), period)
+      await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'Sketch')
+      const cells = within(screen.getByText('Sketch').closest('tr')!).getAllByRole('cell')
+      expect(cells.map((cell) => cell.textContent)).toEqual([
+        '0 h 25 min',
+        '(23:50–00:15)',
+        'Sketch',
+      ])
+    },
+  )
 
   it('shows the footer below', async () => {
     await setup()
@@ -448,7 +497,14 @@ describe('MainWindow', () => {
   it('shows the new entry from the updated cache', async () => {
     const { user } = await setup()
     const entries: DayEntryView[] = [
-      { line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' },
+      {
+        line: 6,
+        startTime: '09:35',
+        time: '10:00',
+        durationMinutes: 25,
+        text: 'Mail',
+        kind: 'work',
+      },
     ]
     vi.mocked(addEntry).mockResolvedValue({
       view: dayView({ entries }),
@@ -458,7 +514,7 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(logView({ entries }))
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
-    expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
+    expect(rows()).toEqual([['0 h 25 min', '(09:35–10:00)', 'Mail']])
   })
 
   it('says why the log file cannot be shown', async () => {
@@ -528,7 +584,14 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(
       logView({
         entries: [
-          { line: 1, time: '11:00', durationMinutes: 30, text: 'from outside', kind: 'work' },
+          {
+            line: 1,
+            startTime: '10:30',
+            time: '11:00',
+            durationMinutes: 30,
+            text: 'from outside',
+            kind: 'work',
+          },
         ],
       }),
     )
@@ -536,7 +599,7 @@ describe('MainWindow', () => {
     // Today is followed, also over midnight, so no date is named.
     expect(getLogView).toHaveBeenCalledTimes(3)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
-    expect(rows()).toEqual([['11:00', '0:30', 'from outside']])
+    expect(rows()).toEqual([['0 h 30 min', '(10:30–11:00)', 'from outside']])
 
     vi.mocked(getLogView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
@@ -743,6 +806,7 @@ describe('MainWindow', () => {
   describe('scrolling of the entry list', () => {
     const later: DayEntryView = {
       line: 6,
+      startTime: '09:35',
       time: '10:00',
       durationMinutes: 25,
       text: 'Mail',
@@ -775,6 +839,7 @@ describe('MainWindow', () => {
       const { list } = await scrolled()
       const added: DayEntryView = {
         line: 3,
+        startTime: '08:00',
         time: '08:00',
         durationMinutes: null,
         text: 'early',
@@ -879,12 +944,19 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(
       logView({
         entries: [
-          { line: 2, time: '10:00', durationMinutes: 15, text: 'external B', kind: 'work' },
+          {
+            line: 2,
+            startTime: '09:35',
+            time: '10:00',
+            durationMinutes: 15,
+            text: 'external B',
+            kind: 'work',
+          },
         ],
       }),
     )
     await act(async () => listener())
-    expect(rows()).toEqual([['10:00', '0:15', 'external B']])
+    expect(rows()).toEqual([['0 h 15 min', '(09:35–10:00)', 'external B']])
   })
 
   it('preserves a late durability warning and prevents resubmission while append is pending', async () => {

@@ -6,6 +6,8 @@
   --warning: #fdf0c3;
   --error: #fbdcdc;
   --highlight: #dbe7fb;
+  --duration: #a34500;
+  --interval: #28703a;
 
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
@@ -23,6 +25,8 @@
     --warning: #52430f;
     --error: #5c2424;
     --highlight: #2c4266;
+    --duration: #ffb366;
+    --interval: #8bd49c;
   }
 }
 
@@ -179,6 +183,14 @@ select {
 .entry-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.entry-work .entry-duration {
+  color: var(--duration);
+}
+
+.entry-work .entry-time {
+  color: var(--interval);
 }
 
 .entry-slack,
