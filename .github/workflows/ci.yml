@@ -57,7 +57,7 @@ jobs:
           cache_path=$(npm config get cache | tr -d '\r')
           echo "path=$cache_path" >> "$GITHUB_OUTPUT"
       - &npm-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ steps.npm-cache.outputs.path }}
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/package-lock.json') }}
