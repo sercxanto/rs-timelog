@@ -198,7 +198,7 @@ not changed.
 
 ## Adding entries
 
-Type what you have done into the field below the entries and press Enter or **Add**. The entry
+Type what you have done into the field below the daily totals and press Enter or **Add**. The entry
 ends now, and the field is empty at once, so you can go on typing. An entry is one line.
 
 `**` in the text marks slacking, `***` an entry that counts towards neither total.
@@ -251,12 +251,17 @@ A view following today advances automatically at virtual midnight. You can also 
 Alt+Right and Alt+Home when focus is outside an editable field.
 
 Use **View** to list entries in time order, group them by activity title, or summarize work by
-category. Grouping by title keeps work and slacking separate. A colon followed by a space
+category. Chronological rows show the duration (`0 h 35 min`), the start and end times
+(`09:00–09:35`) and the activity text. Work durations appear in orange and time ranges in green;
+break rows are gray. The first entry of each virtual day shows zero minutes and equal start and
+end times. The day heading shows the selected weekday, full date and ISO week number.
+
+Grouping by title keeps work and slacking separate. A colon followed by a space
 separates a category from the activity title, as in `Project A: Review`.
 
 **Search** matches part of a title, including its category, in chronological and grouped views.
 In the category view it matches category names. Capitalization matters. Search shows the time
-for matching entries. Each entry keeps its original duration and the regular period totals still
+for matching entries. Each entry keeps its original interval and duration and the regular period totals still
 cover all entries.
 
 ### Footer
@@ -272,7 +277,11 @@ Week and month views show work, slacking and averages per day with entries. For 
     the last entry as slacking instead.
   - **At office**: the work and slacking of the day plus the time since the last entry, with what
     is left of `office-hours`, or the overtime.
-- The time since the last entry stands right of the entry field.
+- Daily totals stand above the entry row. Durations use hours and minutes (`2 h 5 min`);
+  projected clock times use `HH:MM`. Week and month summaries keep the `H:MM` duration format.
+- The time since the last entry stands to the left of the entry field, followed by **Add**
+  (**Hinzufügen** in German). Before today’s first entry, the field and button are available
+  without a timer. Suggestions open above the field.
 
 It is updated every 5 seconds and whenever you change the text. `hours = 0` hides the time left,
 `office-hours = 0` the time at the office.

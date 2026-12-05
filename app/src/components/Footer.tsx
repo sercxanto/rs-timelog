@@ -3,7 +3,7 @@ import type { LogView } from '../bindings/LogView'
 import type { SearchTotalsView } from '../bindings/SearchTotalsView'
 import type { FooterView } from '../bindings/FooterView'
 import type { TotalsView } from '../bindings/TotalsView'
-import { formatMinutes } from '../format'
+import { formatDuration, formatMinutes } from '../format'
 import { useTexts } from '../i18n'
 
 /**
@@ -14,12 +14,12 @@ export function Footer({ footer, children }: { footer: FooterView; children?: Re
   const text = useTexts()
   const { day, week, perDay, timeLeft, atOffice } = footer
   const times = (key: keyof TotalsView) => {
-    const total = formatMinutes(week[key])
+    const total = formatDuration(week[key])
     const details =
       perDay === null
         ? text.weekTime(total)
-        : text.weekTimePerDay(total, formatMinutes(perDay[key]))
-    return text.dayTime(formatMinutes(day[key]), details)
+        : text.weekTimePerDay(total, formatDuration(perDay[key]))
+    return text.dayTime(formatDuration(day[key]), details)
   }
   return (
     <footer className="footer">
@@ -28,15 +28,15 @@ export function Footer({ footer, children }: { footer: FooterView; children?: Re
       {timeLeft && (
         <p>
           {timeLeft.kind === 'left'
-            ? text.workLeft(formatMinutes(timeLeft.minutes), timeLeft.until)
-            : text.workOvertime(timeLeft.finishedAt, formatMinutes(timeLeft.minutes))}
+            ? text.workLeft(formatDuration(timeLeft.minutes), timeLeft.until)
+            : text.workOvertime(timeLeft.finishedAt, formatDuration(timeLeft.minutes))}
         </p>
       )}
       {atOffice && (
         <p>
           {(atOffice.kind === 'left' ? text.officeLeft : text.officeOvertime)(
-            formatMinutes(atOffice.presentMinutes),
-            formatMinutes(atOffice.minutes),
+            formatDuration(atOffice.presentMinutes),
+            formatDuration(atOffice.minutes),
           )}
         </p>
       )}
@@ -45,30 +45,38 @@ export function Footer({ footer, children }: { footer: FooterView; children?: Re
   )
 }
 
-export function PeriodFooter({ view }: { view: LogView }) {
+export function PeriodFooter({ view, isDay = false }: { view: LogView; isDay?: boolean }) {
   const text = useTexts()
   const { totals, perDay, searchTotals } = view
+  const format = isDay ? formatDuration : formatMinutes
   const amount = (key: keyof TotalsView) => {
-    const total = formatMinutes(totals[key])
-    return perDay ? text.timePerDay(total, formatMinutes(perDay[key])) : total
+    const total = format(totals[key])
+    return perDay ? text.timePerDay(total, format(perDay[key])) : total
   }
   return (
     <footer className="footer">
       <p>{text.work(amount('workMinutes'))}</p>
       <p>{text.slack(amount('slackMinutes'))}</p>
-      {searchTotals && <SearchTime totals={searchTotals} />}
+      {searchTotals && <SearchTime totals={searchTotals} isDay={isDay} />}
     </footer>
   )
 }
 
-export function SearchTime({ totals }: { totals: SearchTotalsView }) {
+export function SearchTime({
+  totals,
+  isDay = true,
+}: {
+  totals: SearchTotalsView
+  isDay?: boolean
+}) {
+  const format = isDay ? formatDuration : formatMinutes
   const text = useTexts()
   return (
     <p>
       {text.searchTime(
-        formatMinutes(totals.matchingMinutes),
-        formatMinutes(totals.perDayMinutes),
-        totals.weekMinutes === null ? null : formatMinutes(totals.weekMinutes),
+        format(totals.matchingMinutes),
+        format(totals.perDayMinutes),
+        totals.weekMinutes === null ? null : format(totals.weekMinutes),
       )}
     </p>
   )
