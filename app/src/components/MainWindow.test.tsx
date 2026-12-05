@@ -3,10 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
+  browseHistory,
   getLogView,
+  getDesktopPlatform,
+  getPreferences,
+  savePreferences,
   getFooter,
   getSuggestions,
   onLogChanged,
+  onMenuAction,
   onWindowFocus,
   openInEditor,
 } from '../api'
@@ -20,11 +25,16 @@ import {
   deferred,
   footerView,
   logView,
+  preferences,
   settingsStatus,
 } from '../testData'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
+
+beforeEach(() => {
+  vi.mocked(onMenuAction).mockResolvedValue(() => {})
+})
 
 const sampleEntries: DayEntryView[] = [
   { line: 3, time: '08:30', durationMinutes: null, text: 'arrived', kind: 'work' },
@@ -355,8 +365,7 @@ describe('MainWindow', () => {
     expect(lines(screen.getByRole('alert'))).toEqual([
       'Settings file is invalid – using defaults.',
       'Adding entries is disabled, because the settings file does not tell which log file to ' +
-        'use. Fix it and restart rs-timelog.',
-      'Log file in use: /logs/timelog.txt',
+        'use. Fix it and reload settings.',
       '/config/settings.toml: bad escape',
     ])
   })
@@ -409,7 +418,7 @@ describe('MainWindow', () => {
 
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(logView({ logFileStatus: 'missing' }))
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), problem: null })
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
     vi.mocked(getLogView).mockResolvedValue(logView())
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
@@ -441,7 +450,11 @@ describe('MainWindow', () => {
     const entries: DayEntryView[] = [
       { line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' },
     ]
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView({ entries }), problem: null })
+    vi.mocked(addEntry).mockResolvedValue({
+      view: dayView({ entries }),
+      warnings: [],
+      problem: null,
+    })
     vi.mocked(getLogView).mockResolvedValue(logView({ entries }))
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
@@ -485,7 +498,7 @@ describe('MainWindow', () => {
   it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {
     const { user } = await setup()
     const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
-    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    vi.mocked(addEntry).mockResolvedValue({ view: null, warnings: [], problem })
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(field.value).toBe('')
@@ -500,6 +513,7 @@ describe('MainWindow', () => {
     // The next entry removes it.
     vi.mocked(addEntry).mockResolvedValue({
       view: dayView({ entries: sampleEntries }),
+      warnings: [],
       problem: null,
     })
     await user.type(field, 'Next{Enter}')
@@ -580,6 +594,62 @@ describe('MainWindow', () => {
     expect(document.activeElement).toBe(reload)
     await trigger(onWindowFocus)
     expect(document.activeElement).toBe(field)
+  })
+
+  it('reloads, keeps the draft and focuses the entry when asked to show the window', async () => {
+    const { user } = await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    await user.type(field, 'unfinished entry')
+    screen.getByRole('searchbox', { name: 'Search' }).focus()
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('show'))
+    expect(document.activeElement).toBe(field)
+    expect((field as HTMLInputElement).value).toBe('unfinished entry')
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
+    expect(rows()).toEqual([])
+  })
+
+  it('keeps focus inside an open dialog while showing the window and reloading', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    const dialog = screen.getByRole('dialog')
+    const focused = document.activeElement
+    expect(dialog.contains(focused)).toBe(true)
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('show'))
+    expect(document.activeElement).toBe(focused)
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
+    expect(rows()).toEqual([])
+  })
+
+  it('keeps the native application menu editor action behind a modal', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('editor'))
+    expect(openInEditor).not.toHaveBeenCalled()
+  })
+
+  it('shows a tray editor error inside the active settings dialog without moving focus', async () => {
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    const cancel = await within(dialog).findByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    const message = 'Could not open /logs/timelog.txt'
+    vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('tray-editor'))
+    expect(openInEditor).toHaveBeenCalledOnce()
+    expect(within(dialog).getByRole('alert').textContent).toBe(message)
+    expect(document.activeElement).toBe(cancel)
+    await user.click(cancel)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe(message)
   })
 
   it('header_buttons_leave_the_focus_in_the_entry_field', async () => {
@@ -751,4 +821,152 @@ describe('MainWindow', () => {
       expect(list.scrollTop).toBe(500)
     })
   })
+
+  it('keeps the entry draft and discards delayed suggestions when preferences switch logs', async () => {
+    const { user } = await setup()
+    const late = deferred<{ text: string; label: string }[]>()
+    vi.mocked(getSuggestions).mockReturnValue(late.promise)
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    await user.type(field, 'draft')
+    const next = logView({ periodLabel: 'Log B' })
+    vi.mocked(getLogView).mockResolvedValue(next)
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    expect(await screen.findByRole('heading', { name: 'Log B' })).toBeTruthy()
+    await act(() => late.resolve([{ text: 'draft A', label: 'draft A' }]))
+    expect(screen.queryByText('draft A')).toBeNull()
+    expect((screen.getByRole('combobox', { name: 'New entry' }) as HTMLInputElement).value).toBe(
+      'draft',
+    )
+  })
+  it('retains the pending append, draft and warning across a preferences reload', async () => {
+    const { user } = await setup()
+    const waiting = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValue(waiting.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'unfinished{Enter}')
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await act(() =>
+      waiting.reject({ kind: 'maybeWritten', message: 'Check the log before retrying.' }),
+    )
+    expect(field().value).toBe('unfinished')
+    expect(await screen.findByText('Check the log before retrying.')).toBeTruthy()
+    expect(addEntry).toHaveBeenCalledTimes(1)
+  })
+  it('ignores a history result from the previous log while retaining the shared draft', async () => {
+    const { user } = await setup()
+    const late = deferred<Awaited<ReturnType<typeof browseHistory>>>()
+    vi.mocked(browseHistory).mockReturnValue(late.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'draft{PageUp}')
+    expect(browseHistory).toHaveBeenCalled()
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await act(() => late.resolve({ text: 'draft from A', position: 1 }))
+    expect(field().value).toBe('draft')
+  })
+
+  it('receives subsequent log changes through the new listener after applying preferences', async () => {
+    await setup()
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    const listener = vi.mocked(onLogChanged).mock.lastCall![0]
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({
+        entries: [
+          { line: 2, time: '10:00', durationMinutes: 15, text: 'external B', kind: 'work' },
+        ],
+      }),
+    )
+    await act(async () => listener())
+    expect(rows()).toEqual([['10:00', '0:15', 'external B']])
+  })
+
+  it('preserves a late durability warning and prevents resubmission while append is pending', async () => {
+    const { user } = await setup()
+    const writing = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValue(writing.promise)
+    const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field(), 'first{Enter}')
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    await user.type(field(), 'second{Enter}')
+    expect(addEntry).toHaveBeenCalledTimes(1)
+    await act(() =>
+      writing.resolve({
+        view: null,
+        warnings: [],
+        problem: 'Added but could not confirm the write.',
+      }),
+    )
+    expect(field().value).toBe('second')
+    expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()
+  })
+})
+
+it('applies saved preferences immediately and restores focus without clearing either text field', async () => {
+  vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+  vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+  vi.mocked(getSuggestions).mockResolvedValue([])
+  vi.mocked(getFooter).mockResolvedValue(footerView())
+  vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  vi.mocked(getPreferences).mockResolvedValue(preferences())
+  const { user } = await setup()
+  await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'Review')
+  await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Draft')
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
+  await dialog.findByRole('spinbutton', { name: 'Work per day (hours)' })
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Language' }), 'de')
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Default view' }), 'grouped')
+  const changed = preferences({ language: 'de', detailLevel: 'grouped' })
+  changed.status.language = 'de'
+  const pending = deferred<typeof changed>()
+  vi.mocked(savePreferences).mockReturnValue(pending.promise)
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  vi.mocked(getLogView).mockResolvedValue(
+    logView({ detail: 'grouped', logPath: '/logs/other.log' }),
+  )
+  vi.mocked(getFooter).mockResolvedValue(footerView({ atOffice: null, timeLeft: null }))
+  // The real API publishes the refreshed settings before its save promise
+  // completes. Flush both updates in one render to exercise the focus handoff.
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: changed.status }))
+    pending.resolve(changed)
+  })
+  expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
+    1,
+    expect.objectContaining({ language: 'de', detailLevel: 'grouped' }),
+  )
+  expect(document.documentElement.lang).toBe('de')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Einstellungen' }))
+  expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Suchen' }).value).toBe('Review')
+  expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Neuer Eintrag' }).value).toBe(
+    'Draft',
+  )
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ansicht' }).value).toBe('grouped')
+  expect(await screen.findByText(/Arbeit: 2:00/)).toBeTruthy()
+  expect(screen.queryByText(/Verbleibende Arbeitszeit/)).toBeNull()
+  expect(getLogView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: 'Review', detail: null, refresh: true }),
+  )
+  expect(await screen.findByText('Einstellungen gespeichert.')).toBeTruthy()
+})
+
+it('opens Settings from the native application menu', async () => {
+  vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+  vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+  vi.mocked(getFooter).mockResolvedValue(footerView())
+  vi.mocked(getPreferences).mockResolvedValue(preferences())
+  vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  await setup()
+  const [[choose]] = vi.mocked(onMenuAction).mock.calls
+  await act(async () => choose('settings'))
+  expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy()
 })

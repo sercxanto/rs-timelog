@@ -21,7 +21,7 @@ defaults:
 env:
   MISE_VERSION: '2026.11.14'
   MISE_LOCKED: '1'
-  # What Tauri needs to build on Ubuntu.
+  # Desktop build and packaging libraries, also installed in .devcontainer/Dockerfile.
   LINUX_PACKAGES: >-
     libwebkit2gtk-4.1-dev
     libayatana-appindicator3-dev
@@ -29,6 +29,7 @@ env:
     libxdo-dev
     libssl-dev
     patchelf
+    xdg-utils
 
 jobs:
   rust:
@@ -201,10 +202,31 @@ jobs:
           test -n "$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       # What follows the second `--` goes to cargo.
-      - name: Build the Linux packages
+      - name: Build the Linux packages and verify the bundled AppImage launcher
         if: runner.os == 'Linux'
         working-directory: app
-        run: npm run tauri build -- --bundles deb,appimage -- --locked
+        env:
+          APPIMAGE_APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+        run: |
+          # Tauri CLI 2.12 can cache a GitHub download error as AppRun.
+          # Seed its cache with the checked asset from tauri-apps/binary-releases (apprun-old).
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+          mkdir -p "$cache"
+          curl --fail --silent --show-error --location --retry 4 \
+            --header 'Accept: application/octet-stream' --header 'Cache-Control: no-cache' \
+            --output "$work/AppRun-x86_64" \
+            "https://api.github.com/repos/tauri-apps/binary-releases/releases/assets/274691722?build=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" "$work/AppRun-x86_64" | sha256sum --check
+          install -m 755 "$work/AppRun-x86_64" "$cache/AppRun-x86_64"
+          npm run tauri build -- --bundles deb,appimage -- --locked
+          artifact=$(realpath "../target/release/bundle/appimage/rs-timelog_${VERSION}_amd64.AppImage")
+          (
+            cd "$work"
+            "$artifact" --appimage-extract AppRun.wrapped
+            printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" squashfs-root/AppRun.wrapped | sha256sum --check
+          )
       - name: Build the Windows installer
         if: runner.os == 'Windows'
         working-directory: app
@@ -215,6 +237,7 @@ jobs:
         run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg -- --locked
       # Naming every file makes the job fail if one of them is not as expected.
       - name: Collect the files
+        id: packages
         run: |
           mkdir dist
           case "$RUNNER_OS" in
@@ -239,7 +262,18 @@ jobs:
               ;;
           esac
           ls -l dist
+      - name: Check the NSIS-installed program and portable executable
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          .github/scripts/smoke-windows.ps1 `
+            -Installer "dist/rs-timelog_${env:VERSION}_x64-setup.exe" `
+            -Portable "dist/rs-timelog_${env:VERSION}_x64-portable.exe"
+      - name: Verify the DMG and ZIP contents and launch the apps
+        if: runner.os == 'macOS'
+        run: .github/scripts/smoke-macos.sh "dist/rs-timelog_${VERSION}_universal.dmg" "dist/rs-timelog_${VERSION}_universal.app.zip"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         with:
           name: rs-timelog-${{ matrix.os }}
           path: dist/
@@ -284,9 +318,57 @@ jobs:
           path: dist-cli/
           if-no-files-found: error
 
+  linux-package-smoke:
+    name: Linux package smoke tests
+    needs: bundle
+    # The Linux artifact may be available even when another bundle matrix job failed.
+    if: ${{ !cancelled() && needs.bundle.result != 'skipped' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: rs-timelog-ubuntu-22.04
+          path: dist
+      - name: Install the built .deb on a fresh runner
+        run: |
+          deb=(./dist/rs-timelog_*_amd64.deb)
+          appimage=(./dist/rs-timelog_*_amd64.AppImage)
+          if [ "${#deb[@]}" -ne 1 ] || [ ! -f "${deb[0]}" ] ||
+             [ "${#appimage[@]}" -ne 1 ] || [ ! -f "${appimage[0]}" ]; then
+            echo "::error::Expected one amd64 .deb and one amd64 AppImage in the Linux artifact."
+            exit 1
+          fi
+          echo "DEB=${deb[0]}" >> "$GITHUB_ENV"
+          echo "APPIMAGE_PATH=${appimage[0]}" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y "${deb[0]}"
+      - name: Check the installed program from its desktop launcher
+        run: |
+          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 fuse3 gir1.2-atspi-2.0 gir1.2-gtk-3.0 \
+            libatk-adaptor libglib2.0-bin openbox python3-gi wmctrl x11-utils xauth xdotool xvfb
+          .github/scripts/smoke-linux.sh deb "$DEB"
+      - name: Install AppImage smoke-test dependencies
+        run: |
+          sudo apt-get install -y --no-install-recommends gir1.2-gtk-3.0 iproute2 libfaketime libfuse2 \
+            mousepad thunar webkit2gtk-driver xclip xdg-utils xfce4-panel xfce4-session xfce4-settings \
+            xfdesktop4 xfwm4
+      - name: Check that the AppImage paints its first start in an empty profile
+        run: .github/scripts/smoke-linux.sh appimage-first-start "$APPIMAGE_PATH"
+      - name: Install the gtimelog schema for the import smoke test
+        run: sudo apt-get install -y --no-install-recommends gtimelog
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          mise_env: e2e
+      - name: Check AppImage startup, GSettings, editor and reports on Xfce
+        run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
+      - name: Check the AppImage's visible virtual day rollover on Openbox
+        run: .github/scripts/smoke-linux.sh appimage-rollover "$APPIMAGE_PATH"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: bundle
+    needs: [bundle, linux-package-smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

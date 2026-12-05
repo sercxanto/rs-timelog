@@ -1,4 +1,4 @@
-//! Report data and its English plain-text rendering.
+//! Report data and its localized plain-text rendering.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -6,8 +6,9 @@ use std::fmt::{self, Write};
 
 use chrono::{Datelike, NaiveDate, NaiveTime, TimeDelta};
 
-use crate::activity_view::{ActivityGroup, category_groups, group_titles};
+use crate::activity_view::{ActivityGroup, CategoryGroup, category_groups, group_titles};
 use crate::entry::{Entry, EntryKind, split_category};
+use crate::language::Language;
 use crate::settings::ReportStyle;
 use crate::time::{DateRange, Period, format_hhmm};
 use crate::timeline::{TimedEntry, Totals, timed_entries, totals};
@@ -46,6 +47,7 @@ pub fn render_report(
     vm: NaiveTime,
     style: ReportStyle,
     name: &str,
+    language: Language,
 ) -> Result<Report, ReportError> {
     let dates = match range {
         ReportRange::Period { period, anchor } => period.bounds(anchor),
@@ -66,13 +68,15 @@ pub fn render_report(
         "name"
     };
     let data = ReportData::new(&entries, order);
-    Ok(render_english(&data, range, style, name))
+    Ok(render(&data, range, style, name, language))
 }
+
+type TimedLabel<'a> = (&'a str, TimeDelta);
 
 struct ReportData<'a> {
     first: Option<&'a TimedEntry>,
     activities: Vec<ActivityGroup>,
-    categories: Vec<ActivityGroup>,
+    categories: Vec<CategoryGroup>,
     tags: BTreeMap<&'a str, TimeDelta>,
     totals: Totals,
 }
@@ -98,7 +102,7 @@ impl<'a> ReportData<'a> {
         }
     }
 
-    fn work_by_category(&self) -> BTreeMap<(bool, &str), Vec<(&str, TimeDelta)>> {
+    fn work_by_category(&self) -> BTreeMap<(bool, Option<&str>), Vec<TimedLabel<'_>>> {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for activity in self
             .activities
@@ -106,7 +110,7 @@ impl<'a> ReportData<'a> {
             .filter(|item| item.kind == EntryKind::Work)
         {
             let (category, task) = split_category(&activity.label);
-            let key = (category.is_none(), category.unwrap_or("No category"));
+            let key = (category.is_none(), category);
             groups
                 .entry(key)
                 .or_default()
@@ -116,20 +120,20 @@ impl<'a> ReportData<'a> {
     }
 }
 
-fn render_english(
+fn render(
     data: &ReportData<'_>,
     range: ReportRange,
     style: ReportStyle,
     name: &str,
+    language: Language,
 ) -> Report {
-    let (heading, subject_dates, period_label, file_stem) = match range {
+    let (heading, subject_dates, file_stem) = match range {
         ReportRange::Period {
             period: Period::Day,
             anchor,
         } => (
-            "Daily report",
+            words(language, "Daily report", "Tagesbericht"),
             anchor.to_string(),
-            "today",
             format!("daily-report-{anchor}"),
         ),
         ReportRange::Period {
@@ -138,9 +142,13 @@ fn render_english(
         } => {
             let week = anchor.iso_week();
             (
-                "Weekly report",
-                format!("week {:02}, {}", week.week(), week.year()),
-                "this week",
+                words(language, "Weekly report", "Wochenbericht"),
+                format!(
+                    "{} {:02}, {}",
+                    words(language, "week", "KW"),
+                    week.week(),
+                    week.year()
+                ),
                 format!("weekly-report-{:04}-W{:02}", week.year(), week.week()),
             )
         }
@@ -148,15 +156,13 @@ fn render_english(
             period: Period::Month,
             anchor,
         } => (
-            "Monthly report",
+            words(language, "Monthly report", "Monatsbericht"),
             anchor.format("%Y/%m").to_string(),
-            "this month",
             format!("monthly-report-{}", anchor.format("%Y-%m")),
         ),
         ReportRange::Custom(DateRange { first, last }) => (
-            "Custom date range report",
+            words(language, "Custom date range report", "Zeitraumbericht"),
             format!("{first} - {last}"),
-            "in this date range",
             format!("custom-report-{first}-to-{last}"),
         ),
     };
@@ -165,34 +171,50 @@ fn render_english(
     let name = name.trim();
     if !name.is_empty() {
         let name = name.replace("\r\n", " ").replace(['\r', '\n'], " ");
-        write!(text, " for {name}").unwrap();
+        write!(text, " {} {name}", words(language, "for", "für")).unwrap();
     }
     writeln!(text, " ({subject_dates})\n").unwrap();
 
+    let period = match range {
+        ReportRange::Period { period, .. } => Some(period),
+        ReportRange::Custom(_) => None,
+    };
     if let Some(first) = data.first {
         match style {
-            ReportStyle::Plain => {
-                let daily = matches!(
-                    range,
-                    ReportRange::Period {
-                        period: Period::Day,
-                        ..
-                    }
-                );
-                render_plain(&mut text, data, first, daily, period_label);
-            }
-            ReportStyle::Categorized => render_categorized(&mut text, data, period_label),
+            ReportStyle::Plain => render_plain(&mut text, data, first, period, language),
+            ReportStyle::Categorized => render_categorized(&mut text, data, period, language),
         }
         if !data.tags.is_empty() {
-            text.push_str("\nTime spent in each area:\n\n");
+            text.push_str(words(
+                language,
+                "\nTime spent in each area:\n\n",
+                "\nZeit je Bereich:\n\n",
+            ));
             write_ranked(
                 &mut text,
                 data.tags.iter().map(|(&tag, &duration)| (tag, duration)),
             );
-            text.push_str("\nAn activity can have several tags, so tag totals may differ from the report totals.\n");
+            text.push_str(words(language,
+                "\nAn activity can have several tags, so tag totals may differ from the report totals.\n",
+                "\nEine Tätigkeit kann mehrere Tags haben. Daher können die Summen für einzelne Tags von den Berichtssummen abweichen.\n",
+            ));
         }
     } else {
-        writeln!(text, "No work done {period_label}.").unwrap();
+        writeln!(
+            text,
+            "{}",
+            match (language, period) {
+                (Language::En, Some(Period::Day)) => "No work done today.",
+                (Language::En, Some(Period::Week)) => "No work done this week.",
+                (Language::En, Some(Period::Month)) => "No work done this month.",
+                (Language::En, None) => "No work done in this date range.",
+                (Language::De, Some(Period::Day)) => "Heute wurde nicht gearbeitet.",
+                (Language::De, Some(Period::Week)) => "In dieser Woche wurde nicht gearbeitet.",
+                (Language::De, Some(Period::Month)) => "In diesem Monat wurde nicht gearbeitet.",
+                (Language::De, None) => "In diesem Zeitraum wurde nicht gearbeitet.",
+            }
+        )
+        .unwrap();
     }
 
     Report {
@@ -205,14 +227,16 @@ fn render_plain(
     text: &mut String,
     data: &ReportData<'_>,
     first: &TimedEntry,
-    daily: bool,
-    period_label: &str,
+    period: Option<Period>,
+    language: Language,
 ) {
+    let daily = period == Some(Period::Day);
     if daily {
         writeln!(
             text,
-            "{} at {}\n",
-            sentence_case(&first.title),
+            "{} {} {}\n",
+            first.title,
+            words(language, "at", "um"),
             format_hhmm(first.end.time())
         )
         .unwrap();
@@ -223,11 +247,7 @@ fn render_plain(
         .iter()
         .filter(|group| group.kind == EntryKind::Work)
     {
-        write_activity(
-            text,
-            &sentence_case(&group.label),
-            &long_duration(group.duration),
-        );
+        write_activity(text, &group.label, &long_duration(group.duration, language));
     }
     if data
         .activities
@@ -236,69 +256,104 @@ fn render_plain(
     {
         text.push('\n');
     }
-    let work = long_duration(data.totals.work);
-    if daily {
-        writeln!(text, "Total work done: {work}").unwrap();
-    } else {
-        writeln!(text, "Total work done {period_label}: {work}").unwrap();
-    }
+    let work = long_duration(data.totals.work, language);
+    writeln!(
+        text,
+        "{}: {work}",
+        total_label(language, period, ReportStyle::Plain)
+    )
+    .unwrap();
 
     if !data.categories.is_empty() {
-        text.push_str("\nBy category:\n\n");
+        text.push_str(words(
+            language,
+            "\nBy category:\n\n",
+            "\nNach Kategorie:\n\n",
+        ));
         let mut categories: Vec<_> = data.categories.iter().collect();
-        categories.sort_by_key(|group| &group.label);
+        categories.sort_by_key(|group| Language::En.category_label(group.category.as_deref()));
         for group in categories {
-            write_activity(text, &group.label, &long_duration(group.duration));
+            write_activity(
+                text,
+                language.category_label(group.category.as_deref()),
+                &long_duration(group.duration, language),
+            );
         }
     }
 
     if daily {
-        text.push_str("\nSlacking:\n\n");
+        text.push_str(words(language, "\nSlacking:\n\n", "\nPausen:\n\n"));
         for group in data
             .activities
             .iter()
             .filter(|group| group.kind == EntryKind::Slack)
         {
-            write_activity(
-                text,
-                &sentence_case(&group.label),
-                &long_duration(group.duration),
-            );
+            write_activity(text, &group.label, &long_duration(group.duration, language));
         }
         writeln!(
             text,
-            "Time spent slacking: {}",
-            long_duration(data.totals.slack)
+            "{}: {}",
+            words(language, "Time spent slacking", "Pausenzeit"),
+            long_duration(data.totals.slack, language)
         )
         .unwrap();
     }
 }
 
-fn render_categorized(text: &mut String, data: &ReportData<'_>, period_label: &str) {
+fn render_categorized(
+    text: &mut String,
+    data: &ReportData<'_>,
+    period: Option<Period>,
+    language: Language,
+) {
     for ((_, name), tasks) in data.work_by_category() {
-        writeln!(text, "{name}:").unwrap();
+        writeln!(text, "{}:", language.category_label(name)).unwrap();
         let mut subtotal = TimeDelta::zero();
         for (task, duration) in tasks {
             text.push_str("  ");
-            write_activity(text, &sentence_case(task), &short_duration(duration));
+            write_activity(text, task, &short_duration(duration));
             subtotal += duration;
         }
-        writeln!(text, "  Subtotal  {}\n", short_duration(subtotal)).unwrap();
+        writeln!(
+            text,
+            "  {}  {}\n",
+            words(language, "Subtotal", "Zwischensumme"),
+            short_duration(subtotal)
+        )
+        .unwrap();
     }
 
     writeln!(
         text,
-        "Total work done {period_label}: {}",
+        "{}: {}",
+        total_label(language, period, ReportStyle::Categorized),
         short_duration(data.totals.work)
     )
     .unwrap();
     if !data.categories.is_empty() {
-        text.push_str("\nCategories by time spent:\n\n");
-        write_ranked(
+        text.push_str(words(
+            language,
+            "\nCategories by time spent:\n\n",
+            "\nKategorien nach Zeitaufwand:\n\n",
+        ));
+        let mut categories: Vec<_> = data.categories.iter().collect();
+        categories.sort_by_key(|group| {
+            (
+                Reverse(group.duration),
+                Language::En.category_label(group.category.as_deref()),
+            )
+        });
+        write_rows(
             text,
-            data.categories
-                .iter()
-                .map(|group| (group.label.as_str(), group.duration)),
+            categories
+                .into_iter()
+                .map(|group| {
+                    (
+                        language.category_label(group.category.as_deref()),
+                        group.duration,
+                    )
+                })
+                .collect(),
         );
     }
 }
@@ -307,9 +362,13 @@ fn write_activity(text: &mut String, label: &str, duration: &str) {
     writeln!(text, "{label:<40}  {duration}").unwrap();
 }
 
-fn write_ranked<'a>(text: &mut String, rows: impl Iterator<Item = (&'a str, TimeDelta)>) {
+fn write_ranked<'a>(text: &mut String, rows: impl Iterator<Item = TimedLabel<'a>>) {
     let mut rows: Vec<_> = rows.collect();
     rows.sort_by_key(|&(label, duration)| (Reverse(duration), label));
+    write_rows(text, rows);
+}
+
+fn write_rows(text: &mut String, rows: Vec<TimedLabel<'_>>) {
     let width = rows
         .iter()
         .map(|(label, _)| label.chars().count())
@@ -320,12 +379,26 @@ fn write_ranked<'a>(text: &mut String, rows: impl Iterator<Item = (&'a str, Time
     }
 }
 
-fn sentence_case(text: &str) -> String {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    first.to_uppercase().chain(chars).collect()
+fn total_label(language: Language, period: Option<Period>, style: ReportStyle) -> &'static str {
+    match (language, period, style) {
+        (Language::En, Some(Period::Day), ReportStyle::Plain) => "Total work done",
+        (Language::En, Some(Period::Day), _) => "Total work done today",
+        (Language::En, Some(Period::Week), _) => "Total work done this week",
+        (Language::En, Some(Period::Month), _) => "Total work done this month",
+        (Language::En, None, _) => "Total work done in this date range",
+        (Language::De, Some(Period::Day), ReportStyle::Plain) => "Arbeitszeit insgesamt",
+        (Language::De, Some(Period::Day), _) => "Arbeitszeit heute",
+        (Language::De, Some(Period::Week), _) => "Arbeitszeit in dieser Woche",
+        (Language::De, Some(Period::Month), _) => "Arbeitszeit in diesem Monat",
+        (Language::De, None, _) => "Arbeitszeit in diesem Zeitraum",
+    }
+}
+
+fn words(language: Language, en: &'static str, de: &'static str) -> &'static str {
+    match language {
+        Language::En => en,
+        Language::De => de,
+    }
 }
 
 fn short_duration(duration: TimeDelta) -> String {
@@ -333,15 +406,21 @@ fn short_duration(duration: TimeDelta) -> String {
     format!("{}:{:02}", minutes / 60, minutes % 60)
 }
 
-fn long_duration(duration: TimeDelta) -> String {
+fn long_duration(duration: TimeDelta, language: Language) -> String {
     let minutes = duration.num_minutes();
     let (hours, minutes) = (minutes / 60, minutes % 60);
-    match (hours, minutes) {
-        (0, minutes) => format!("{minutes} min"),
-        (1, 0) => "1 hour".to_owned(),
-        (1, minutes) => format!("1 hour {minutes} min"),
-        (hours, 0) => format!("{hours} hours"),
-        (hours, minutes) => format!("{hours} hours {minutes} min"),
+    if hours == 0 {
+        return format!("{minutes} min");
+    }
+    let unit = if hours == 1 {
+        words(language, "hour", "Stunde")
+    } else {
+        words(language, "hours", "Stunden")
+    };
+    if minutes == 0 {
+        format!("{hours} {unit}")
+    } else {
+        format!("{hours} {unit} {minutes} min")
     }
 }
 
@@ -372,6 +451,7 @@ mod tests {
             DEFAULT_VIRTUAL_MIDNIGHT,
             style,
             name,
+            Language::En,
         )
         .unwrap()
     }
@@ -405,6 +485,7 @@ mod tests {
                 DEFAULT_VIRTUAL_MIDNIGHT,
                 ReportStyle::Plain,
                 "",
+                Language::En,
             );
             assert_eq!(result, Err(ReportError::InvalidRange));
         }
@@ -468,6 +549,150 @@ mod tests {
                     assert!(report.text.contains("1:45"));
                     assert!(lines(&report.text).contains(&"Alpha 1:00".into()));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn german_reports_cover_all_ranges_and_styles() {
+        let anchor = date("2021-01-01");
+        for (range, heading, file_name) in [
+            (
+                ReportRange::Period {
+                    period: Period::Day,
+                    anchor,
+                },
+                "Tagesbericht für Äda (2021-01-01)",
+                "daily-report-2021-01-01.txt",
+            ),
+            (
+                ReportRange::Period {
+                    period: Period::Week,
+                    anchor,
+                },
+                "Wochenbericht für Äda (KW 53, 2020)",
+                "weekly-report-2020-W53.txt",
+            ),
+            (
+                ReportRange::Period {
+                    period: Period::Month,
+                    anchor,
+                },
+                "Monatsbericht für Äda (2021/01)",
+                "monthly-report-2021-01.txt",
+            ),
+            (
+                ReportRange::Custom(DateRange {
+                    first: anchor,
+                    last: date("2021-01-02"),
+                }),
+                "Zeitraumbericht für Äda (2021-01-01 - 2021-01-02)",
+                "custom-report-2021-01-01-to-2021-01-02.txt",
+            ),
+        ] {
+            let entries = parse_log(SAMPLE.as_bytes()).entries;
+            for style in [ReportStyle::Plain, ReportStyle::Categorized] {
+                let report = render_report(
+                    &entries,
+                    range,
+                    DEFAULT_VIRTUAL_MIDNIGHT,
+                    style,
+                    "Äda",
+                    Language::De,
+                )
+                .unwrap();
+                assert_eq!(report.text.lines().next(), Some(heading));
+                assert_eq!(report.suggested_file_name, file_name);
+                assert!(report.text.ends_with('\n'));
+                assert!(report.text.contains("Zeit je Bereich:"));
+                if style == ReportStyle::Plain {
+                    assert!(report.text.contains("1 Stunde 45 min"));
+                    assert!(lines(&report.text).contains(&"Alpha 1 Stunde".into()));
+                } else {
+                    assert!(report.text.contains("1:45"));
+                    assert!(lines(&report.text).contains(&"Alpha 1:00".into()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn german_empty_and_slack_only_reports() {
+        let range = ReportRange::Period {
+            period: Period::Day,
+            anchor: date("2021-01-01"),
+        };
+        let log = "2021-01-01 08:00: arrivé\n2021-01-01 08:10: kaffeepause ** -- coffee";
+        for style in [ReportStyle::Plain, ReportStyle::Categorized] {
+            let empty = render_report(
+                &[],
+                range,
+                DEFAULT_VIRTUAL_MIDNIGHT,
+                style,
+                "",
+                Language::De,
+            )
+            .unwrap();
+            assert_eq!(
+                empty.text,
+                "Tagesbericht (2021-01-01)\n\nHeute wurde nicht gearbeitet.\n"
+            );
+            let report = render_report(
+                &parse_log(log.as_bytes()).entries,
+                range,
+                DEFAULT_VIRTUAL_MIDNIGHT,
+                style,
+                "",
+                Language::De,
+            )
+            .unwrap();
+            assert!(report.text.contains("Arbeitszeit"));
+            assert!(lines(&report.text).contains(&"coffee 0:10".into()));
+            assert!(
+                !report.text.contains("Nach Kategorie:")
+                    && !report.text.contains("Kategorien nach Zeitaufwand:")
+            );
+            if style == ReportStyle::Plain {
+                assert!(report.text.contains("arrivé um 08:00"));
+                assert!(report.text.contains("Pausenzeit: 10 min"));
+            }
+        }
+    }
+
+    const CATEGORY_SAMPLE: &str = "2021-01-01 08:00: arrivé\n2021-01-01 10:00: No category: prüfen -- work\n2021-01-01 10:30: analyse";
+
+    #[test]
+    fn report_keeps_named_category_task_and_tag_text() {
+        let range = ReportRange::Period {
+            period: Period::Day,
+            anchor: date("2021-01-01"),
+        };
+        let entries = parse_log(CATEGORY_SAMPLE.as_bytes()).entries;
+        for (language, unnamed) in [
+            (Language::En, "No category"),
+            (Language::De, "Ohne Kategorie"),
+        ] {
+            for style in [ReportStyle::Plain, ReportStyle::Categorized] {
+                let report = render_report(
+                    &entries,
+                    range,
+                    DEFAULT_VIRTUAL_MIDNIGHT,
+                    style,
+                    "  ",
+                    language,
+                )
+                .unwrap();
+                let rows = lines(&report.text);
+                assert!(report.text.contains("prüfen"));
+                assert!(report.text.contains("analyse"));
+                assert!(rows.contains(&"work 2:00".into()));
+                let (named_duration, unnamed_duration) = match (style, language) {
+                    (ReportStyle::Categorized, _) => ("2:00", "0:30"),
+                    (_, Language::De) => ("2 Stunden", "30 min"),
+                    (_, Language::En) => ("2 hours", "30 min"),
+                };
+                assert!(rows.contains(&format!("No category {named_duration}")));
+                assert!(rows.contains(&format!("{unnamed} {unnamed_duration}")));
             }
         }
     }

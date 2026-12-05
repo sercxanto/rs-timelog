@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { LogView } from '../bindings/LogView'
 import type { PeriodView } from '../bindings/PeriodView'
 import { formatMinutes } from '../format'
+import { useTexts } from '../i18n'
 
 export function EntryList({
   view,
@@ -10,6 +11,7 @@ export function EntryList({
   view: LogView | null
   period: PeriodView | undefined
 }) {
+  const text = useTexts()
   const list = useRef<HTMLDivElement>(null)
   const { anchorDate, detail, rows } = view ?? {}
   const finalSection = rows?.kind === 'chronological' ? rows.sections.at(-1) : undefined
@@ -27,7 +29,7 @@ export function EntryList({
 
   return (
     <div className="entry-list" ref={list}>
-      <table aria-label="Entries">
+      <table aria-label={text.entries}>
         {rows?.kind === 'chronological' &&
           rows.sections.map((section) => (
             <tbody key={section.date}>

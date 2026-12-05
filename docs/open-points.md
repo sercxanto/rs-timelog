@@ -1,7 +1,7 @@
-# Open points through stage 3
+# Open points
 
-What the reviews have left open, as of 2026-11-30. Check this list when planning a stage, and delete entries
-that are done. "Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
+What the reviews and package checks have left open. Remove entries when their checks pass.
+"Design" means the [design of version 1](superpowers/specs/2026-11-26-rs-timelog-design.md).
 
 ## Stage 1 is merged but not finished
 
@@ -28,20 +28,16 @@ and produced Linux, Windows and macOS test packages for commit `172e3eb`.
   bytes stayed the same.
 - On 2026-11-30, a local real-log comparison against gtimelog 0.12.0 found matching work and
   slacking totals for day, week, and month at virtual midnights of 02:00 and 00:00.
-- Before a trial release, check the AppImage on a Linux desktop, including the editor and GSettings
-  import described below.
 
 ## Not verified yet
 
 | What | How to find out |
 | --- | --- |
 | macOS: dropping text on the input field. On the owner's Mac (2026-11-28) the app was built and ran, picked up changes made in an editor, refused pasted text of two lines, its file dialog worked, the totals of a sample log were right and the Rust tests passed. | a Mac |
-| macOS: the **Open Anyway** and Control-click steps in the README. On the owner's Mac (2026-11-28) macOS called a downloaded CI build damaged; it started once the quarantine mark was removed. | a Mac |
 | Windows: `rs-timelog-cli` starts on a desktop | Windows |
 | Windows: dropping text on the input field probably does nothing, because Tauri's `dragDropEnabled` is on by default | Windows |
 | Windows and macOS: the README steps for `rs-timelog-cli` | those systems |
 | CI: the release job, which downloads the artifacts and publishes them, only runs for a tag | the trial tag |
-| Ubuntu: the packages of the CI start, and the app of the `.deb` can be pinned to the dock | a real desktop |
 | Linux with Wayland and NVIDIA: WebKitGTK may show a blank window (`WEBKIT_DISABLE_DMABUF_RENDERER`) | only if it happens |
 
 ## Decisions for the owner
@@ -70,9 +66,8 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 - A second start while a D-Bus session bus exists exits with status 0 and leaves the first
   instance running (checked on Linux). Without a session bus
   (`env -u DBUS_SESSION_BUS_ADDRESS`) the app starts, but a second start is not prevented: two
-  instances run side by side, because `tauri-plugin-single-instance` falls back silently. Not
-  checked: that the window comes forward and the cursor lands in the entry field after a second
-  start: that needs a desktop. macOS and Windows are not checked at all.
+  instances run side by side, because `tauri-plugin-single-instance` falls back silently.
+  See the stage 4 package results for window recovery and focus.
 - The end-to-end tests on Windows run only in the CI, because they write to the real
   `%APPDATA%` settings and need `CI=true` (CONTRIBUTING). Locally they have not run on Windows.
 - The first CI runs (2026-11-29) showed that the debug build of the app starts on Windows. They
@@ -81,41 +76,82 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
   so the e2e build gets the debugging arguments from `app/e2e/tauri.e2e.json` instead
   (CONTRIBUTING). Microsoft calls this behaviour intended
   ([WebView2Feedback#5645](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645)).
-- `npm audit` reports 14 moderate advisories in transitive development dependencies of WebdriverIO
-  (`app/e2e`), and `npm ci` warns that `whatwg-encoding` is deprecated. Both come from upstream.
-  Nothing of it is shipped.
+- The CI package dependency install reported 14 moderate and one critical npm advisory. It also
+  warned that `whatwg-encoding` is deprecated. [Linux build job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252208241)
 
 ## Before the first release
 
-- macOS calls a downloaded build damaged, although its signature is consistent with its contents.
-  Notarising needs an Apple certificate, which version 1 does without. Check the macOS steps in
-  the README with a release download.
-- AppImage: the editor and `gsettings` inherit the AppImage's library settings
-  (`LD_LIBRARY_PATH`, `GIO_MODULE_DIR`, `XDG_DATA_DIRS`). The editor may not start, and the import
-  may silently skip GSettings. Rated a release blocker candidate.
 - CI: `gh release create` without `--verify-tag`; no `concurrency` or `timeout-minutes`; builds for
   a tag use a restored cache; actions are pinned to tags, not to commits.
 
-## Stage 4: tray, settings, translations
+## Stage 4 package checks
 
-- Not yet tested by hand, because changing `settings.toml` is awkward without the settings dialog
-  (owner's tests of stage 2 on macOS, 2026-11-29):
-  - The automatic switch to the new day: set `virtual-midnight` a few minutes ahead, restart the
-    app and wait. Automatic tests cover it.
-  - Testing with a copy of the log file, set as `log-file`.
-- macOS: closing the window quits the app. Design section 9 wants it to stay in the Dock.
-- Unknown keys in `settings.toml`, including gtimelog's spellings (`virtual_midnight`,
-  `gtk-completion`), are ignored without a message. So is a misspelled `log-file` or one below a
-  `[section]` header: the default log is used.
-- Error messages about settings are technical (e.g. for `hours = "7"`). A double-quoted Windows
-  path whose backslashes happen to be valid escapes names a garbled path.
-- Invalid settings: some broken files are refused although their log file could be told; nested
-  keys are treated differently in valid and invalid files; the banner says "using defaults" even
-  if the log file was taken from the file.
-- A relative `log-file` is resolved against the working directory.
-- `to_toml` can write values that `from_toml` rejects, if code sets them. A path that is not Unicode
-  would be saved lossily.
-- The settings file gets mode 0600. A settings file that is a dangling symbolic link counts as none.
+Stage 4 was accepted and closed on 2026-12-04. The CI-tested commit was
+`bc34db594cc57d44b0a94198794010375d59fe6b`. [Successful CI run 47180379656](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656)
+
+### Verified and accepted
+
+- **Windows.** The owner confirmed that all desktop checks passed.
+- **Ubuntu 22.04 GNOME.** The owner accepted the updated `.deb` and confirmed that the AppImage
+  rendered when started from the command line.
+- **macOS.** CI verified that **Window → Show Window** and **Control+0** restored the closed window
+  in the English DMG and the German ZIP. [macOS bundle job](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656/job/144522571993)
+
+### Intentionally skipped at acceptance
+
+- **Ubuntu 22.04 GNOME.** Cold launch from a pinned favorite after integrating the AppImage.
+- **macOS.** Restoring the closed window after changing the language while the app was running,
+  and checking enabled and disabled autostart across actual sign-ins.
+
+[PR #5](https://github.com/sercxanto/rs-timelog/pull/5) remains a draft. Merge, tagging and release
+are separate from stage acceptance.
+
+### Earlier package checks
+
+CI built and exercised all six package files for commit `adc9113b6340c7bc90c974a52952789fc78a8fd5`.
+GitHub checked out PR merge commit `568690bfd6dd046bacfc71fd55d72c99e5738be3`, which has the same
+tree `73a2299bfea935ec6b95d4d3c13a790ad1f83ff3` as the tested PR head.
+[CI run 46818133605](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605)
+
+| CI artifact | Package files | Runner |
+| --- | --- | --- |
+| `rs-timelog-ubuntu-22.04` | `rs-timelog_0.1.0_amd64.deb`, `rs-timelog_0.1.0_amd64.AppImage` | Ubuntu 22.04.5 LTS, x86_64, X11 |
+| `rs-timelog-macos-latest` | `rs-timelog_0.1.0_universal.dmg`, `rs-timelog_0.1.0_universal.app.zip` | macOS 26.7.2 (25G332), Apple Silicon |
+| `rs-timelog-windows-latest` | `rs-timelog_0.1.0_x64-setup.exe`, `rs-timelog_0.1.0_x64-portable.exe` | Windows Server 2025 Datacenter (10.0.26100), x64 |
+
+- **Ubuntu .deb.** Apt installed the downloaded package on a fresh runner. The installed desktop
+  file launched `/usr/bin/rs-timelog` in Openbox. The native close command exited the process with
+  default settings. A fresh launch restored the saved size and position. With `close-to-tray = true`, closing
+  hid the window. A second launch restored the original active window and its size. Typing
+  immediately appended the synthetic entry. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
+- **Ubuntu AppImage.** The artifact in a fixed directory opened a visible window via FUSE in a
+  complete Xfce session with its session manager, settings daemon, window manager, desktop and
+  panel. First start displayed the GSettings source and the 6.5-hour work goal. The host Mousepad
+  editor saved a synthetic entry which appeared in rs-timelog. In a separate Openbox session,
+  **Today** advanced in the same window and process after the injected clock moved from 11:59:30
+  to 12:00:30. The build
+  checked the downloaded and embedded launcher against the pinned upstream SHA-256 digest.
+  [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289), [Linux build job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252208241)
+- **macOS DMG and ZIP.** Both bundles contained arm64 and x86_64 slices, passed ad-hoc signature
+  verification and opened a visible native window on arm64. [macOS package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252209953)
+- **Windows NSIS and portable.** Both executables opened visible native windows and exited
+  cleanly on window close with the default setting. The installed app displayed the enabled
+  close-to-tray option. Escape dismissed Settings and returned focus to its button. Closing the
+  window then hid it. A second launch exited and restored the original foreground window and
+  process. UI Automation confirmed entry focus. [Windows package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252250519)
+
+The Linux AppImage verified the common report sample. `08:00 arrived`, `08:30 Project: Review -- team`
+and `08:45 Coffee **` produced 30 minutes of work and 15 minutes of break. The activity and tag
+appeared in both languages. In each language, the preview, clipboard and newly saved UTF-8 file
+matched byte for byte, and the log stayed unchanged. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)
+
+On an earlier Ubuntu GNOME build, the installed `.deb` showed a white web view with a working
+native menu. APT reported that the declared dependency `libwebkit2gtk-4.1-0` was missing. The
+owner installed the package successfully with `apt --fix-broken install` and the local `.deb`
+path. The cause of the initial dependency state is uncertain. A favorite pinned from an earlier
+running AppImage window failed to launch it after exit. The registered AppImage desktop entry
+cold-launched twice in an isolated X11 session. An earlier macOS CI download started after the
+quarantine mark was removed in November 2026.
 
 ## Small points, for when the code is touched
 
@@ -126,11 +162,15 @@ checked. The Dependabot alert stays open until Tauri moves to a fixed version.
 - The file dialog is not modal on Linux: the form stays usable while it is open.
 - The window stays blank while the first start reads GSettings (up to 5 s). A hanging `gsettings`
   is never killed. On Windows a console window may flash.
-- A settings file appearing while the dialog is open needs a restart. Between the check and the
-  write there is a small race (`persist_noclobber` would close it).
+- If a settings file appears while the first-start dialog is open, restart the app to use it.
 - `~otheruser` in `GTIMELOG_HOME` is not expanded, unlike in gtimelog.
 - The parent folder of a new log file is not synced to disk.
 - UTF-16 is recognised by its byte order mark only, and only when appending.
+
+### Settings
+
+- `Settings::to_toml` can serialize programmatically constructed values that `from_toml` rejects.
+  The settings editor validates the updated document before writing it.
 
 ### File watching and editor
 

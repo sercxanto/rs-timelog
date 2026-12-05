@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addEntry, getLogView } from './api'
@@ -5,7 +6,7 @@ import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
 import { dayView, deferred, logView } from './testData'
-import { useLogView } from './useLogView'
+import { type AppendProblem, useLogView } from './useLogView'
 
 vi.mock('./api')
 
@@ -32,9 +33,14 @@ function onThe26th({ date }: LogViewRequest): Promise<LogView> {
   return Promise.resolve(date === yesterday.anchorDate ? yesterday : today)
 }
 
+function useViewWithAppendStatus() {
+  const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
+  return { ...useLogView(setAddProblem), addProblem }
+}
+
 /** Renders the hook and waits for the first view. */
 async function setup() {
-  const hook = renderHook(() => useLogView())
+  const hook = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(hook.result.current.view).not.toBeNull())
   return hook.result
 }
@@ -42,7 +48,7 @@ async function setup() {
 describe('useLogView', () => {
   beforeEach(() => {
     vi.mocked(getLogView).mockImplementation(onThe26th)
-    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, problem: null })
+    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, warnings: [], problem: null })
   })
 
   it('starts with today', async () => {
@@ -146,7 +152,7 @@ describe('useLogView', () => {
     })
     await act(async () => {
       vi.mocked(getLogView).mockResolvedValue(added)
-      adding.resolve({ view: addedDay, problem: null })
+      adding.resolve({ view: addedDay, warnings: [], problem: null })
       await add
     })
     await act(async () => slow.resolve(today))
@@ -161,7 +167,7 @@ describe('useLogView', () => {
     act(() => void (add = result.current.add('Mail')))
     await act(() => result.current.select({ date: yesterday.anchorDate }))
     await act(async () => {
-      adding.resolve({ view: addedDay, problem: null })
+      adding.resolve({ view: addedDay, warnings: [], problem: null })
       await add
     })
     expect(result.current.view).toEqual(yesterday)
@@ -184,7 +190,7 @@ describe('useLogView', () => {
   it('clears_and_reports_when_the_entry_was_added_but_not_read_again', async () => {
     const result = await setup()
     const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
-    vi.mocked(addEntry).mockResolvedValue({ view: null, problem })
+    vi.mocked(addEntry).mockResolvedValue({ view: null, warnings: [], problem })
     // Resolves: the entry is in the file, so it must not be entered again.
     await act(() => result.current.add('Mail'))
     expect(result.current.addProblem).toBe(problem)
@@ -198,7 +204,7 @@ describe('useLogView', () => {
   it('shows_the_new_view_along_with_a_problem_that_came_with_it', async () => {
     const result = await setup()
     const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
-    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, problem })
+    vi.mocked(addEntry).mockResolvedValue({ view: addedDay, warnings: [], problem })
     vi.mocked(getLogView).mockResolvedValueOnce(added)
     await act(() => result.current.add('Mail'))
     expect(result.current.view).toEqual(added)
@@ -213,15 +219,15 @@ describe('useLogView', () => {
   it('removes_the_problem_with_the_next_add_whether_it_succeeds_or_fails', async () => {
     const result = await setup()
     const problem = 'The entry was added to /logs/timelog.txt, but the system could not confirm it'
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, warnings: [], problem })
     await act(() => result.current.add('Mail'))
     expect(result.current.addProblem).toBe(problem)
 
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem: null })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, warnings: [], problem: null })
     await act(() => result.current.add('Next'))
     expect(result.current.addProblem).toBeNull()
 
-    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, problem })
+    vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, warnings: [], problem })
     await act(() => result.current.add('Again'))
     expect(result.current.addProblem).toBe(problem)
     const failure = { kind: 'io', message: 'disk full' }
@@ -239,7 +245,7 @@ describe('useLogView', () => {
     await act(() => result.current.select({ date: yesterday.anchorDate }))
     const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
     await act(async () => {
-      adding.resolve({ view: null, problem })
+      adding.resolve({ view: null, warnings: [], problem })
       await add
     })
     expect(result.current.view).toEqual(yesterday)
@@ -259,7 +265,7 @@ describe('useLogView', () => {
 
 it('a_late_search_cannot_replace_the_newer_view', async () => {
   vi.mocked(getLogView).mockResolvedValue(logView())
-  const { result } = renderHook(useLogView)
+  const { result } = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(result.current.view).not.toBeNull())
 
   const olderSearch = deferred<LogView>()
@@ -284,7 +290,7 @@ it('an_append_does_not_undo_navigation', async () => {
   const adding = deferred<AddEntryResult>()
   vi.mocked(addEntry).mockReturnValue(adding.promise)
   vi.mocked(getLogView).mockResolvedValue(logView())
-  const { result } = renderHook(useLogView)
+  const { result } = renderHook(useViewWithAppendStatus)
   await waitFor(() => expect(result.current.view).not.toBeNull())
 
   let done!: Promise<void>
@@ -294,7 +300,7 @@ it('an_append_does_not_undo_navigation', async () => {
   )
   await act(() => result.current.select({ date: '2026-11-18', period: 'week' }))
   await act(async () => {
-    adding.resolve({ view: dayView(), problem: null })
+    adding.resolve({ view: dayView(), warnings: [], problem: null })
     await done
   })
 

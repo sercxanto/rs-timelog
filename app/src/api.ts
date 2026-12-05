@@ -9,6 +9,8 @@ import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
+import type { Preferences } from './bindings/Preferences'
+import type { PreferenceValues } from './bindings/PreferenceValues'
 import type { ReportRequest } from './bindings/ReportRequest'
 import type { ReportView } from './bindings/ReportView'
 import type { StartupState } from './bindings/StartupState'
@@ -93,4 +95,51 @@ export function onWindowFocus(cb: () => void): Promise<() => void> {
   return getCurrentWindow().onFocusChanged(({ payload: focused }) => {
     if (focused) cb()
   })
+}
+
+export function getPreferences(): Promise<Preferences> {
+  return invoke('get_preferences')
+}
+
+let latestAppliedRevision = -1
+
+function applyPreferences(applied: Preferences) {
+  if (applied.revision > latestAppliedRevision) {
+    latestAppliedRevision = applied.revision
+    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: applied.status }))
+  }
+  return applied
+}
+
+export function savePreferences(
+  expectedRevision: number,
+  changes: PreferenceValues,
+  applySavedAutostart?: boolean,
+): Promise<Preferences> {
+  return invoke<Preferences>('save_preferences', {
+    expectedRevision,
+    changes,
+    applySavedAutostart,
+  }).then(applyPreferences)
+}
+
+export function reloadPreferences(): Promise<Preferences> {
+  return invoke<Preferences>('reload_preferences').then(applyPreferences)
+}
+
+export function getDesktopPlatform(): Promise<string> {
+  return invoke('desktop_platform')
+}
+
+export function quitApp(): Promise<void> {
+  return invoke('quit_app')
+}
+
+export type MenuAction =
+  'show' | 'tray-editor' | 'editor' | 'reload' | 'reports' | 'settings' | 'about'
+
+export function onMenuAction(cb: (action: MenuAction) => void): Promise<() => void> {
+  return getCurrentWindow().listen<MenuAction>('application-menu-action', ({ payload }) =>
+    cb(payload),
+  )
 }

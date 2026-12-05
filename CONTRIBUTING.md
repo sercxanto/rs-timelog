@@ -215,7 +215,8 @@ The configuration lists the window again, because Tauri replaces lists when it m
 line with `app/src-tauri/tauri.conf.json`.
 
 Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
-use a temporary home folder and do not touch your settings.
+use a temporary home folder. The tests seed two synthetic logs and an English Stage 3-style TOML
+file, then check switching logs, German settings and reports, and persistence across a restart.
 
 **Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
 the known folders be redirected. They run only with the environment variable `CI=true`. An existing
@@ -267,6 +268,35 @@ mise -C app exec -- npm run tauri build -- --locked
 
 Local packages are for testing. Official ones come from the CI only.
 
+### Package smoke tests
+
+[Stage 4's plan](docs/superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
+describes the desktop acceptance checks. The [CI workflow](.github/workflows/ci.yml) runs the
+[scripts](.github/scripts) against the packages it builds. The Linux smoke job downloads the Linux
+artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
+use the same commands and packages on disposable runners or VMs with their own desktop sessions.
+
+- On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
+  It launches the installed desktop entry by ID and checks the renderer environment, painted web
+  content, host editor, closing, reopening and keyboard focus in a private D-Bus/Xvfb/Openbox
+  session. Install the smoke-test dependencies listed in the CI workflow.
+- Run `.github/scripts/smoke-linux.sh appimage-first-start /path/to/rs-timelog.AppImage` on a
+  runner without the gtimelog schema. It checks that the unseeded AppImage paints its welcome
+  heading in Xfce and creates an empty log only after Continue.
+- Run `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`
+  for AppImage startup, GSettings import, the host Mousepad editor and English and German report
+  exports. This mode starts a full Xfce desktop in a new D-Bus/Xvfb session and needs the installed
+  gtimelog schema. Run the same command with `appimage-rollover` instead of `appimage` to check the
+  visible virtual-day change in a separate Openbox session with `libfaketime`.
+- The Windows script installs NSIS silently and launches the installed and portable programs in
+  turn. It uses the runner's settings directory with backup and restore, and refuses to run
+  without `CI=true`.
+- The macOS script verifies both universal architectures and the ad-hoc signature in the
+  mounted DMG and the extracted ZIP. It checks both app windows in a graphical login session.
+  With macOS Accessibility and keyboard automation available, it also checks Cmd+W, reopening
+  through the native Window menu and Control+0, and Cmd+Q with the window hidden. It tests English
+  in the DMG and German in the ZIP and reports which checks the runner could not exercise.
+
 ## Windows cross-check
 
 The dev container can compile for Windows x86_64 with
@@ -304,7 +334,7 @@ Pushes and pull requests that change nothing but documentation (Markdown files, 
 `LICENSE`) start no run; tags always do. A branch pushed without a pull request is not tested: open
 a draft pull request for that.
 
-A release is made by a tag:
+Releases stay in the `0.x` series for now. A release is made by a tag:
 
 1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, the only place where it is
    written. Then update `Cargo.lock`:
@@ -314,7 +344,7 @@ A release is made by a tag:
    ```
 
 2. Commit both files and get the commit into `main`.
-3. Tag that commit `v<version>`, for example `v1.2.3` for version `1.2.3`, and push the tag.
+3. Tag that commit `v<version>`, for example `v0.2.0` for version `0.2.0`, and push the tag.
 
 The workflow then builds the packages and creates a GitHub release with generated notes and the
 files listed in the [README](README.md#installation), without the command line tool. It fails if

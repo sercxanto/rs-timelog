@@ -75,7 +75,7 @@ pub struct Settings {
     /// Whether the entry field completes what is typed.
     pub completion: bool,
     /// The log file, if it is not where gtimelog has it.
-    #[serde(serialize_with = "lossy_path")]
+    #[serde(deserialize_with = "log_path")]
     pub log_file: Option<PathBuf>,
     /// Language of the user interface, if not that of the system.
     pub language: Option<String>,
@@ -111,11 +111,8 @@ impl Settings {
     }
 
     /// The contents of a settings file with these settings.
-    ///
-    /// TOML holds Unicode only: parts of a `log_file` path that are not
-    /// Unicode are replaced by U+FFFD.
-    pub fn to_toml(&self) -> String {
-        toml::to_string(self).expect("every setting can be written as TOML")
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string(self)
     }
 }
 
@@ -131,6 +128,13 @@ impl fmt::Display for SettingsError {
 }
 
 impl Error for SettingsError {}
+
+impl SettingsError {
+    /// Byte range of the issue, when supplied by the TOML parser.
+    pub fn span(&self) -> Option<std::ops::Range<usize>> {
+        self.0.span()
+    }
+}
 
 /// What a settings file says about the log file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,32 +163,103 @@ pub fn salvage_log_file(content: &str) -> LogFileEntry {
     }
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     match toml::from_str::<toml::Table>(content) {
-        Ok(table) => match table.get(LOG_FILE_KEY) {
-            Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
-            Some(_) => LogFileEntry::Unreadable,
-            // Say below a `[section]` header: not the setting, but maybe meant.
-            None if table.values().any(has_log_file_key) => LogFileEntry::Unreadable,
-            None => LogFileEntry::Absent,
-        },
+        Ok(table) if invalid_log_file_key(&table).is_some() => LogFileEntry::Unreadable,
+        Ok(table) => table
+            .get(LOG_FILE_KEY)
+            .and_then(toml::Value::as_str)
+            .map_or(LogFileEntry::Absent, |path| LogFileEntry::Path(path.into())),
         Err(_) => salvage_from_lines(content),
+    }
+}
+
+/// The offending log setting in parseable TOML, displayed as a dotted key.
+pub fn log_file_issue_field(content: &str) -> Option<String> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    invalid_log_file_key(&toml::from_str(content).ok()?)
+}
+
+fn invalid_log_file_key(table: &toml::Table) -> Option<String> {
+    if table.contains_key("log_file") {
+        return Some("log_file".into());
+    }
+    child_log_file_key(table).or_else(|| {
+        table
+            .get(LOG_FILE_KEY)
+            .filter(|value| !value.is_str())
+            .map(|_| LOG_FILE_KEY.into())
+    })
+}
+
+fn child_log_file_key(table: &toml::Table) -> Option<String> {
+    table.iter().find_map(|(key, value)| {
+        nested_log_file_key(value).map(|child| {
+            let key = if !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                key.to_owned()
+            } else {
+                toml::Value::String(key.to_owned()).to_string()
+            };
+            let separator = if child.starts_with('[') { "" } else { "." };
+            format!("{key}{separator}{child}")
+        })
+    })
+}
+
+fn nested_log_file_key(value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::Table(table) => [LOG_FILE_KEY, "log_file"]
+            .into_iter()
+            .find(|key| table.contains_key(*key))
+            .map(str::to_owned)
+            .or_else(|| child_log_file_key(table)),
+        toml::Value::Array(items) => items.iter().enumerate().find_map(|(index, value)| {
+            nested_log_file_key(value).map(|child| {
+                let separator = if child.starts_with('[') { "" } else { "." };
+                format!("[{index}]{separator}{child}")
+            })
+        }),
+        _ => None,
     }
 }
 
 /// Whether there is a `log-file` key anywhere inside `value`.
 fn has_log_file_key(value: &toml::Value) -> bool {
-    match value {
-        toml::Value::Table(table) => {
-            table.contains_key(LOG_FILE_KEY) || table.values().any(has_log_file_key)
-        }
-        toml::Value::Array(array) => array.iter().any(has_log_file_key),
-        _ => false,
-    }
+    nested_log_file_key(value).is_some()
 }
 
 /// [`salvage_log_file`] for contents which are not TOML as a whole.
 fn salvage_from_lines(content: &str) -> LogFileEntry {
     // A lone CR ends no line in TOML, but must not hide an entry here.
     let lines: Vec<&str> = content.split(['\n', '\r']).map(str::trim_start).collect();
+    // An independently parseable line has unambiguous keys and values even
+    // when a different line broke the document. Detect nested and escaped
+    // keys without mistaking escapes or prose in string values for keys.
+    let ambiguous = lines.iter().any(|line| {
+        if line.starts_with('#')
+            || ![LOG_FILE_KEY, "log_file", "\\u", "\\U"]
+                .iter()
+                .any(|s| line.contains(s))
+        {
+            return false;
+        }
+        if let Ok(table) = toml::from_str::<toml::Table>(line) {
+            return table.contains_key("log_file")
+                || table.values().any(has_log_file_key)
+                || (table.contains_key(LOG_FILE_KEY) && !starts_with_key(line));
+        }
+        let key = line.split_once('=').map_or(*line, |(key, _)| key);
+        has_nested_escaped_key(line)
+            || key.contains("\\u")
+            || key.contains("\\U")
+            || is_log_file_entry(&line.replace("log_file", LOG_FILE_KEY))
+                && line.contains("log_file")
+    });
+    if ambiguous {
+        return LogFileEntry::Unreadable;
+    }
     let mut entries = (0..lines.len()).filter(|&at| is_log_file_entry(lines[at]));
     let Some(at) = entries.next() else {
         return LogFileEntry::Absent;
@@ -207,6 +282,37 @@ fn salvage_from_lines(content: &str) -> LogFileEntry {
         Some(toml::Value::String(path)) => LogFileEntry::Path(path.into()),
         _ => LogFileEntry::Unreadable,
     }
+}
+
+/// On an otherwise unparseable line, look for escaped basic strings in
+/// key position, including after the opening brace of an inline table.
+/// Skip literal strings, comments and the interiors of ordinary values.
+fn has_nested_escaped_key(line: &str) -> bool {
+    let mut chars = line.char_indices();
+    while let Some((start, quote)) = chars.next() {
+        if quote == '#' {
+            break;
+        }
+        if !matches!(quote, '"' | '\'') {
+            continue;
+        }
+        let mut escaped = false;
+        while let Some((end, c)) = chars.next() {
+            if quote == '"' && c == '\\' {
+                escaped |= matches!(chars.next(), Some((_, 'u' | 'U')));
+            } else if c == quote {
+                if escaped && line[end + 1..].trim_start().starts_with(['=', '.']) {
+                    return true;
+                }
+                break;
+            } else if escaped && chars.as_str().is_empty() {
+                // An unfinished quoted key following a table or dotted-key
+                // separator cannot safely be classified as absent.
+                return line[..start].trim_end().ends_with(['{', ',', '.']);
+            }
+        }
+    }
+    false
 }
 
 /// Whether `line`, which has no leading whitespace, starts with the key, bare
@@ -261,11 +367,52 @@ fn log_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Er
     Ok(order)
 }
 
-/// Writes a path as text. Serde's own way fails for paths that are not Unicode.
-fn lossy_path<S: Serializer>(path: &Option<PathBuf>, serializer: S) -> Result<S::Ok, S::Error> {
-    path.as_deref()
-        .map(Path::to_string_lossy)
-        .serialize(serializer)
+fn log_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
+    let path = String::deserialize(deserializer)?;
+    if path.chars().any(char::is_control) {
+        return Err(D::Error::custom("log-file contains control characters"));
+    }
+    Ok(Some(path.into()))
+}
+
+/// Why a configured log path cannot be resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogPathError {
+    NotUnicode,
+    ControlCharacters,
+    NotAbsolute,
+}
+
+impl fmt::Display for LogPathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotUnicode => "log-file is not valid Unicode",
+            Self::ControlCharacters => "log-file contains control characters",
+            Self::NotAbsolute => "log-file must be absolute or start with a resolvable ~/",
+        })
+    }
+}
+
+impl Error for LogPathError {}
+
+/// Resolve a configured override without depending on the working directory.
+pub fn resolve_override(path: &Path, home: &Path) -> Result<Option<PathBuf>, LogPathError> {
+    let text = path.to_str().ok_or(LogPathError::NotUnicode)?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().any(char::is_control) {
+        return Err(LogPathError::ControlCharacters);
+    }
+    let resolved = if text.starts_with("~/") {
+        crate::expand_tilde(path, home)
+    } else {
+        path.to_owned()
+    };
+    if !resolved.is_absolute() {
+        return Err(LogPathError::NotAbsolute);
+    }
+    Ok(Some(resolved))
 }
 
 /// A time of day as a string `"HH:MM"`.
@@ -524,7 +671,6 @@ close-to-tray = true
             "\u{feff}log-file = \"/data/log.txt\"\r\nhours = 30\r\n",
             "  log-file='/data/log.txt' # mine\nname = 1\n",
             "\"log-file\" = \"/data/log.txt\"\nhours = \"7\"\n",
-            "log-file = \"/data/log.txt\"\nhours = 30\n[old]\nlog-file = \"/old.txt\"\n",
         ] {
             assert_eq!(salvaged(content), named("/data/log.txt"), "{content:?}");
         }
@@ -572,8 +718,6 @@ close-to-tray = true
             "name = Max",
             "# log-file = \"/data/log.txt\"\nhours = 30",
             "  #log-file = \"/data/log.txt\"\nname = Max",
-            "log_file = \"/data/log.txt\"\nhours = 30",
-            "log_file = \"/data/log.txt\"\nname = Max",
             "log-files = \"/data/log.txt\"\nname = Max",
             "old-log-file = \"/data/log.txt\"\nname = Max",
             "name = \"my log-file\"\nhours = 30",
@@ -679,15 +823,106 @@ close-to-tray = true
     }
 
     #[test]
+    fn misspelled_or_nested_log_keys_require_clarification() {
+        for entry in ["log_file = '/data/log'", "[other]\nlog-file = '/data/log'"] {
+            for prefix in ["", "hours = '7'\n", "hours = invalid\n"] {
+                assert_eq!(
+                    salvage_log_file(&format!("{prefix}{entry}")),
+                    LogFileEntry::Unreadable
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn virtual_midnight_accepts_the_first_and_last_minute() {
+        for time in ["00:00", "23:59"] {
+            assert!(Settings::from_toml(&format!("virtual-midnight = '{time}'")).is_ok());
+        }
+        assert!(Settings::from_toml("virtual-midnight = '24:00'").is_err());
+    }
+
+    #[test]
+    fn literal_windows_path_round_trips_without_interpreting_backslashes() {
+        let settings = Settings::from_toml(r"log-file = 'C:\Users\test\notes'").unwrap();
+        assert_eq!(
+            settings.log_file.as_deref(),
+            Some(Path::new(r"C:\Users\test\notes"))
+        );
+        assert_eq!(
+            Settings::from_toml(&settings.to_toml().unwrap()).unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn a_broken_document_cannot_hide_a_log_key_behind_a_toml_escape() {
+        assert_eq!(
+            salvage_log_file(
+                r#""log\u002dfile" = '/mine'
+hours = broken"#
+            ),
+            LogFileEntry::Unreadable
+        );
+    }
+
+    #[test]
+    fn damaged_toml_preserves_the_path_decision_for_dotted_keys_and_escaped_values() {
+        for (line, expected) in [
+            ("extension.log-file.child = 'x'", LogFileEntry::Unreadable),
+            (r#"name = "\u0041""#, LogFileEntry::Absent),
+        ] {
+            for suffix in ["", "\nhours = broken"] {
+                assert_eq!(
+                    salvage_log_file(&format!("{line}{suffix}")),
+                    expected,
+                    "{line}{suffix}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_inline_tables_distinguish_escaped_keys_from_escaped_values() {
+        for (line, expected) in [
+            (
+                r#"extension = { "log\u002dfile" = '/mine', broken = }"#,
+                LogFileEntry::Unreadable,
+            ),
+            (
+                r#"extension = { name = "\u0041", broken = }"#,
+                LogFileEntry::Absent,
+            ),
+            (
+                r#"extension = { name = 'text "key\u0041" = value', broken = }"#,
+                LogFileEntry::Absent,
+            ),
+        ] {
+            assert_eq!(salvage_log_file(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn escaped_control_characters_in_log_paths_are_invalid() {
+        assert!(Settings::from_toml(r#"log-file = "/tmp/a\tb""#).is_err());
+    }
+
+    #[test]
     fn round_trips_settings_with_every_field_set() {
         let settings = all_set();
-        assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap(), settings);
+        assert_eq!(
+            Settings::from_toml(&settings.to_toml().unwrap()).unwrap(),
+            settings
+        );
     }
 
     #[test]
     fn round_trips_the_defaults() {
         let settings = Settings::default();
-        assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap(), settings);
+        assert_eq!(
+            Settings::from_toml(&settings.to_toml().unwrap()).unwrap(),
+            settings
+        );
     }
 
     #[test]
@@ -696,7 +931,8 @@ close-to-tray = true
             name: "Max".to_string(),
             ..all_set()
         }
-        .to_toml();
+        .to_toml()
+        .unwrap();
         let lines: Vec<&str> = toml.lines().collect();
         for line in [
             "hours = 7.5",
@@ -718,7 +954,7 @@ close-to-tray = true
 
     #[test]
     fn unset_options_are_not_written() {
-        let toml = Settings::default().to_toml();
+        let toml = Settings::default().to_toml().unwrap();
         assert!(!toml.contains("log-file"), "{toml}");
         assert!(!toml.contains("language"), "{toml}");
     }
@@ -731,26 +967,26 @@ close-to-tray = true
             office_hours: f64::INFINITY,
             ..Settings::default()
         }
-        .to_toml();
+        .to_toml()
+        .unwrap();
         assert!(toml.contains("hours = nan"), "{toml}");
         assert!(toml.contains("office-hours = inf"), "{toml}");
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_log_file_path_that_is_not_unicode_is_written_lossily() {
+    fn a_log_file_path_that_is_not_unicode_is_rejected() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
 
         let path = PathBuf::from(OsString::from_vec(b"/tmp/\xff.txt".to_vec()));
-        let toml = Settings {
-            log_file: Some(path),
-            ..Settings::default()
-        }
-        .to_toml();
-        assert_eq!(
-            Settings::from_toml(&toml).unwrap().log_file,
-            Some(PathBuf::from("/tmp/\u{fffd}.txt"))
+        assert!(
+            Settings {
+                log_file: Some(path),
+                ..Settings::default()
+            }
+            .to_toml()
+            .is_err()
         );
     }
 }

@@ -14,7 +14,9 @@ use timelog_file::read_log;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::commands::{now, parse_date, read_error};
-use crate::dto::{CommandError, ReportRangeView, ReportRequest, ReportView};
+use crate::dto::{
+    CommandError, MessageCode as Code, MessageView, ReportRangeView, ReportRequest, ReportView,
+};
 use crate::state::AppState;
 
 #[tauri::command(async)]
@@ -25,12 +27,12 @@ pub fn get_report(
     report_at(&state, request, now())
 }
 
-fn report_at(
+pub(crate) fn report_at(
     state: &AppState,
     request: ReportRequest,
     now: NaiveDateTime,
 ) -> Result<ReportView, CommandError> {
-    let (path, vm, style, name) = {
+    let (path, vm, style, name, language) = {
         let config = state.lock();
         let settings = &config.settings;
         (
@@ -38,6 +40,7 @@ fn report_at(
             settings.virtual_midnight,
             request.style.map_or(settings.report_style, Into::into),
             settings.name.clone(),
+            config.language(),
         )
     };
     let range = match request.range {
@@ -53,14 +56,20 @@ fn report_at(
             if first > last {
                 return Err(CommandError::io(
                     "The report end date must be on or after its start date.",
+                    MessageView::new(Code::ReportInvalidRange),
                 ));
             }
             ReportRange::Custom(DateRange { first, last })
         }
     };
     let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
-    let report = render_report(&log.entries, range, vm, style, &name)
-        .map_err(|error| CommandError::io(error.to_string()))?;
+    let report =
+        render_report(&log.entries, range, vm, style, &name, language).map_err(|error| {
+            CommandError::io(
+                error.to_string(),
+                MessageView::new(Code::ReportInvalidRange),
+            )
+        })?;
     Ok(ReportView {
         text: report.text,
         suggested_file_name: report.suggested_file_name,
@@ -69,9 +78,12 @@ fn report_at(
 
 #[tauri::command(async)]
 pub fn copy_report(app: AppHandle, text: String) -> Result<(), CommandError> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|error| CommandError::io(format!("Could not copy the report: {error}")))
+    app.clipboard().write_text(text).map_err(|error| {
+        CommandError::io(
+            format!("Could not copy the report: {error}"),
+            MessageView::new(Code::ReportCopy).with_detail(error),
+        )
+    })
 }
 
 #[tauri::command]
@@ -80,11 +92,16 @@ pub async fn save_report(
     state: State<'_, AppState>,
     report: ReportView,
 ) -> Result<bool, CommandError> {
+    let (title, filter) = match state.lock().language() {
+        timelog_core::Language::En => ("Save report", "Text files"),
+        timelog_core::Language::De => ("Bericht speichern", "Textdateien"),
+    };
     let dialog = tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = app
             .dialog()
             .file()
-            .add_filter("Text files", &["txt"])
+            .set_title(title)
+            .add_filter(filter, &["txt"])
             .set_file_name(report.suggested_file_name);
         if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
             dialog = dialog.set_parent(&window);
@@ -92,16 +109,26 @@ pub async fn save_report(
         dialog.blocking_save_file()
     })
     .await
-    .map_err(|error| CommandError::io(format!("Could not open the save dialog: {error}")))?;
+    .map_err(|error| {
+        CommandError::io(
+            format!("Could not open the save dialog: {error}"),
+            MessageView::new(Code::ReportDialog).with_detail(error),
+        )
+    })?;
     let path = dialog
         .map(|file| file.into_path())
         .transpose()
-        .map_err(|error| CommandError::io(format!("Could not use the chosen file: {error}")))?;
+        .map_err(|error| {
+            CommandError::io(
+                format!("Could not use the chosen file: {error}"),
+                MessageView::new(Code::ReportUseFile).with_detail(error),
+            )
+        })?;
     export_report(&state, path, &report.text)
 }
 
 /// Writes the complete preview beside its destination and publishes it under a free name.
-fn export_report(
+pub(crate) fn export_report(
     state: &AppState,
     path: Option<PathBuf>,
     text: &str,
@@ -109,11 +136,20 @@ fn export_report(
     let Some(path) = path else {
         return Ok(false);
     };
-    let failed =
-        |error: io::Error| CommandError::io(format!("Could not save {}: {error}", path.display()));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| CommandError::io("Choose a file name for the report."))?;
+    let failed = |error: io::Error| {
+        CommandError::io(
+            format!("Could not save {}: {error}", path.display()),
+            MessageView::new(Code::ReportSave)
+                .with_path(path.display())
+                .with_detail(error),
+        )
+    };
+    let file_name = path.file_name().ok_or_else(|| {
+        CommandError::io(
+            "Choose a file name for the report.",
+            MessageView::new(Code::ReportMissingFileName),
+        )
+    })?;
     let folder = fs::canonicalize(parent_folder(&path)).map_err(&failed)?;
     let destination = folder.join(file_name);
 
@@ -122,16 +158,17 @@ fn export_report(
     if is_log_path(&destination, config.log_path()).map_err(&failed)? {
         return Err(CommandError::io(
             "Choose a different file name. The report cannot be saved as the log file.",
+            MessageView::new(Code::ReportPathIsLog).with_path(path.display()),
         ));
     }
     let mut temp = NamedTempFile::new_in(&folder).map_err(&failed)?;
     temp.write_all(text.as_bytes()).map_err(&failed)?;
     temp.persist_noclobber(&destination).map_err(|error| {
         if error.error.kind() == io::ErrorKind::AlreadyExists {
-            CommandError::io(format!(
-                "{} already exists. Choose a new file name.",
-                path.display()
-            ))
+            CommandError::io(
+                format!("{} already exists. Choose a new file name.", path.display()),
+                MessageView::new(Code::ReportPathExists).with_path(path.display()),
+            )
         } else {
             failed(error.error)
         }
@@ -146,7 +183,7 @@ fn parent_folder(path: &Path) -> &Path {
 }
 
 /// Compare the resolved parents and follow log links even if their final target is absent.
-fn is_log_path(destination: &Path, mut log_path: PathBuf) -> io::Result<bool> {
+pub(crate) fn is_log_path(destination: &Path, mut log_path: PathBuf) -> io::Result<bool> {
     for _ in 0..40 {
         let Some(name) = log_path.file_name() else {
             return Ok(false);

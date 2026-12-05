@@ -202,3 +202,16 @@ describe('FirstStart', () => {
     ).toBeTruthy()
   })
 })
+
+it('renders the German first start and uses the same language for the picker title', async () => {
+  vi.mocked(open).mockResolvedValue(null)
+  const { user } = setup({ language: 'de' })
+  expect(screen.getByRole('heading', { name: 'Willkommen bei rs-timelog' })).toBeTruthy()
+  expect(document.documentElement.lang).toBe('de')
+  await user.click(screen.getByRole('button', { name: 'Andere Datei auswählen…' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    title: 'Logdatei auswählen',
+    multiple: false,
+    directory: false,
+  })
+})

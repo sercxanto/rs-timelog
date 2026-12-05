@@ -1,25 +1,24 @@
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
+import { localizeMessage, useTexts } from '../i18n'
 
 /** Says that the settings file cannot be used, and what follows from that. */
 export function SettingsWarning({ status }: { status: SettingsStatusView }) {
-  const { error, addingDisabled, logPath } = status
-  if (error === null) return null
+  const text = useTexts()
+  const { error, errorMessage, addingDisabled, logPath, language } = status
+  if (error === null && errorMessage === null) return null
 
   return (
     <div role="alert" className="banner banner-warning">
-      <p>Settings file is invalid – using defaults.</p>
-      {addingDisabled && (
+      <p>{text.settingsInvalid}</p>
+      {addingDisabled ? (
         <p>
-          <strong>
-            Adding entries is disabled, because the settings file does not tell which log file to
-            use. Fix it and restart rs-timelog.
-          </strong>
+          <strong>{text.settingsBlocked}</strong>
         </p>
+      ) : (
+        <p>{text.logInUse(logPath)}</p>
       )}
-      <p>Log file in use: {logPath}</p>
-      {/* Last, as it can be long. */}
       <p>
-        <code>{error}</code>
+        <code>{errorMessage ? localizeMessage(errorMessage, language) : error}</code>
       </p>
     </div>
   )

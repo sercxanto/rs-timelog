@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use chrono::{NaiveDateTime, TimeDelta};
 
 use crate::entry::{EntryKind, split_category};
+use crate::language::Language;
 use crate::settings::DetailLevel;
 use crate::timeline::{TimedEntry, Totals, totals};
 
@@ -17,11 +18,19 @@ pub struct ActivityGroup {
     pub duration: TimeDelta,
 }
 
+/// Work grouped by its original category, or by the absence of a category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryGroup {
+    pub category: Option<String>,
+    pub duration: TimeDelta,
+}
+
 /// The rows for the selected detail level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActivityRows {
     Chronological(Vec<TimedEntry>),
     Aggregated(Vec<ActivityGroup>),
+    Categories(Vec<CategoryGroup>),
 }
 
 /// The visible activity rows and the totals of the full window.
@@ -80,21 +89,22 @@ pub fn group_titles(entries: &[TimedEntry], order: &str) -> Vec<ActivityGroup> {
 
 /// Groups work by category. Uncategorized work comes first, then named categories
 /// in alphabetical order.
-pub fn category_groups(entries: &[TimedEntry]) -> Vec<ActivityGroup> {
-    let mut groups = BTreeMap::new();
+pub fn category_groups(entries: &[TimedEntry]) -> Vec<CategoryGroup> {
+    let mut groups = BTreeMap::<_, TimeDelta>::new();
     for entry in entries
         .iter()
         .filter(|entry| !entry.is_day_start && entry.kind == EntryKind::Work)
     {
         let (category, _) = split_category(&entry.title);
-        ActivityGroup::record(
-            &mut groups,
-            category,
-            category.unwrap_or("No category"),
-            entry,
-        );
+        *groups.entry(category).or_default() += entry.duration;
     }
-    groups.into_values().collect()
+    groups
+        .into_iter()
+        .map(|(category, duration)| CategoryGroup {
+            category: category.map(str::to_owned),
+            duration,
+        })
+        .collect()
 }
 
 /// Selects activity rows using a case-sensitive search of their visible titles or categories.
@@ -103,6 +113,7 @@ pub fn activity_view(
     detail: DetailLevel,
     order: &str,
     query: &str,
+    language: Language,
 ) -> ActivityView {
     let window_totals = totals(&entries);
     let mut matching_minutes = None;
@@ -115,23 +126,27 @@ pub fn activity_view(
             }
             ActivityRows::Chronological(entries)
         }
-        DetailLevel::Grouped | DetailLevel::Summary => {
-            let mut groups = if detail == DetailLevel::Grouped {
-                group_titles(&entries, order)
-            } else {
-                category_groups(&entries)
-            };
+        DetailLevel::Grouped => {
+            let mut groups = group_titles(&entries, order);
             if !query.is_empty() {
                 groups.retain(|group| group.label.contains(query));
-                matching_minutes = Some(
-                    groups
-                        .iter()
-                        .map(|group| group.duration)
-                        .sum::<TimeDelta>()
-                        .num_minutes(),
-                );
+                matching_minutes =
+                    Some(matching_duration(groups.iter().map(|group| group.duration)));
             }
             ActivityRows::Aggregated(groups)
+        }
+        DetailLevel::Summary => {
+            let mut groups = category_groups(&entries);
+            if !query.is_empty() {
+                groups.retain(|group| {
+                    language
+                        .category_label(group.category.as_deref())
+                        .contains(query)
+                });
+                matching_minutes =
+                    Some(matching_duration(groups.iter().map(|group| group.duration)));
+            }
+            ActivityRows::Categories(groups)
         }
     };
     ActivityView {
@@ -139,6 +154,10 @@ pub fn activity_view(
         totals: window_totals,
         matching_minutes,
     }
+}
+
+fn matching_duration(durations: impl Iterator<Item = TimeDelta>) -> i64 {
+    durations.sum::<TimeDelta>().num_minutes()
 }
 
 #[cfg(test)]
@@ -183,17 +202,25 @@ mod tests {
                     usize::from(detail == DetailLevel::Chronological),
                 ),
             ] {
-                let view = activity_view(week(FIRST_DAY), detail, "start-time", query);
+                let view =
+                    activity_view(week(FIRST_DAY), detail, "start-time", query, Language::En);
                 assert_eq!(view.matching_minutes, Some(minutes), "{query}");
                 assert_eq!(view.totals.work_minutes(), 75);
                 assert_eq!(view.totals.slack_minutes(), 45);
                 match view.rows {
                     ActivityRows::Chronological(rows) => assert_eq!(rows.len(), row_count),
                     ActivityRows::Aggregated(rows) => assert_eq!(rows.len(), row_count),
+                    ActivityRows::Categories(_) => panic!("expected activities"),
                 }
             }
         }
-        let view = activity_view(week(FIRST_DAY), DetailLevel::Chronological, "name", "");
+        let view = activity_view(
+            week(FIRST_DAY),
+            DetailLevel::Chronological,
+            "name",
+            "",
+            Language::En,
+        );
         assert_eq!(view.matching_minutes, None);
         let ActivityRows::Chronological(rows) = view.rows else {
             panic!("expected chronological rows");
@@ -226,14 +253,20 @@ mod tests {
         assert_eq!(groups[1].first_start, entries[1].end);
 
         for (query, minutes) in [("Project", 60), ("Review", 0)] {
-            let view = activity_view(entries.clone(), DetailLevel::Summary, "name", query);
+            let view = activity_view(
+                entries.clone(),
+                DetailLevel::Summary,
+                "name",
+                query,
+                Language::En,
+            );
             assert_eq!(view.matching_minutes, Some(minutes));
-            let ActivityRows::Aggregated(groups) = view.rows else {
+            let ActivityRows::Categories(groups) = view.rows else {
                 panic!("expected aggregated rows");
             };
             if query == "Project" {
                 assert_eq!(groups.len(), 1);
-                assert_eq!(groups[0].label, "Project");
+                assert_eq!(groups[0].category.as_deref(), Some("Project"));
             } else {
                 assert!(groups.is_empty());
             }
@@ -290,9 +323,9 @@ mod tests {
         assert_eq!(
             groups
                 .iter()
-                .map(|group| (group.label.as_str(), group.duration.num_minutes()))
+                .map(|group| (group.category.as_deref(), group.duration.num_minutes()))
                 .collect::<Vec<_>>(),
-            [("No category", 10), ("Admin", 5), ("Project", 30)]
+            [(None, 10), (Some("Admin"), 5), (Some("Project"), 30)]
         );
     }
 }

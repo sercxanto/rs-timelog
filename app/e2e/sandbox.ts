@@ -16,6 +16,7 @@ export const application = path.resolve(
 
 /** The environment variable telling the specs where the log file is. */
 export const LOG_FILE_VARIABLE = 'RS_TIMELOG_E2E_LOG'
+export const ALTERNATE_LOG_VARIABLE = 'RS_TIMELOG_E2E_ALTERNATE_LOG'
 
 /**
  * Throws unless the end-to-end tests can run here. There is no WebDriver for
@@ -54,7 +55,13 @@ export function timestamp(date: Date): string {
 export function createSandbox(): void {
   assertSupportedPlatform()
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-timelog-e2e-'))
+  sandboxFolder = folder
+  process.once('exit', restoreSettings)
   const logFile = path.join(folder, 'timelog.txt')
+  const alternateFolder = path.join(folder, 'alternate')
+  const alternateLog = path.join(alternateFolder, 'timelog.txt')
+  fs.mkdirSync(alternateFolder)
+  process.env.GTIMELOG_HOME = alternateFolder
   // A TOML literal string takes the path as it is, backslashes included, but
   // cannot hold these.
   if (/['\r\n]/.test(logFile)) throw new Error(`The path ${logFile} does not fit into TOML.`)
@@ -78,6 +85,16 @@ export function createSandbox(): void {
     ].join('\n'),
   )
 
+  fs.writeFileSync(
+    alternateLog,
+    [
+      `${minutesAgo(90)}: arrived`,
+      `${minutesAgo(60)}: Project: Review -- team`,
+      `${minutesAgo(45)}: Coffee **`,
+      '',
+    ].join('\n'),
+  )
+
   let configFolder: string
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA
@@ -87,19 +104,23 @@ export function createSandbox(): void {
     process.env.XDG_CONFIG_HOME = folder
     process.env.XDG_DATA_HOME = folder
     process.env.HOME = folder
-    delete process.env.GTIMELOG_HOME
     configFolder = path.join(folder, IDENTIFIER)
   }
   // Twelve hours away from now, so that the day does not end during the tests.
   const midnight = String((new Date(now).getHours() + 12) % 24).padStart(2, '0')
-  writeSettings(configFolder, `log-file = '${logFile}'\nvirtual-midnight = "${midnight}:00"\n`)
+  writeSettings(
+    configFolder,
+    `log-file = '${logFile}'\nvirtual-midnight = "${midnight}:00"\nlanguage = "en"\n`,
+  )
   process.env[LOG_FILE_VARIABLE] = logFile
+  process.env[ALTERNATE_LOG_VARIABLE] = alternateLog
 }
 
 /**
  * What `restoreSettings` has to undo: the settings file written, where the one it
  * replaced was moved to, and the folder made for it.
  */
+let sandboxFolder: string | undefined
 let written: { file: string; backup: string | null; folder: string | null } | null = null
 
 /**
@@ -118,7 +139,6 @@ function writeSettings(folder: string, content: string): void {
   const existing = fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined
   if (existing) fs.renameSync(file, backup)
   written = { file, backup: existing ? backup : null, folder: madeFolder }
-  process.once('exit', restoreSettings)
   fs.writeFileSync(file, content, { flag: 'wx' })
 }
 
@@ -128,19 +148,24 @@ function writeSettings(folder: string, content: string): void {
  * empty. Does nothing a second time.
  */
 export function restoreSettings(): void {
-  if (!written) return
-  const { file, backup, folder } = written
-  written = null
-  if (backup) {
-    fs.renameSync(backup, file)
-    return
-  }
-  fs.rmSync(file, { force: true })
-  if (folder) {
-    try {
-      fs.rmdirSync(folder)
-    } catch {
-      // Not empty: the app has put files of its own there.
+  if (written) {
+    const { file, backup, folder } = written
+    written = null
+    if (backup) {
+      fs.renameSync(backup, file)
+    } else {
+      fs.rmSync(file, { force: true })
+      if (folder) {
+        try {
+          fs.rmdirSync(folder)
+        } catch {
+          // Not empty: the app has put files of its own there.
+        }
+      }
     }
+  }
+  if (sandboxFolder) {
+    fs.rmSync(sandboxFolder, { recursive: true, force: true })
+    sandboxFolder = undefined
   }
 }

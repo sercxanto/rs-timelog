@@ -1,4 +1,5 @@
 import type { LogView } from '../bindings/LogView'
+import { useTexts } from '../i18n'
 
 /** Says that the log file, or even its folder, is not there. */
 export function LogFileNotice({
@@ -8,17 +9,17 @@ export function LogFileNotice({
   view: Pick<LogView, 'logFileStatus' | 'logPath'>
   addingDisabled: boolean
 }) {
+  const text = useTexts()
   const { logFileStatus, logPath } = view
   if (logFileStatus === 'exists') return null
 
   return (
     <p role="status" className="banner banner-warning">
       {logFileStatus === 'folderMissing'
-        ? `The folder of the log file does not exist: ${logPath}. ` +
-          'Adding entries will fail: rs-timelog does not create the folder.'
+        ? text.folderMissing(logPath)
         : addingDisabled
-          ? `The log file does not exist: ${logPath}.`
-          : `The log file does not exist yet: ${logPath}. The first entry will create it.`}
+          ? text.logMissing(logPath)
+          : text.logWillBeCreated(logPath)}
     </p>
   )
 }

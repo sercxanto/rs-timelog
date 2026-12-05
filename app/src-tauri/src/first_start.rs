@@ -4,7 +4,6 @@
 //! once. The settings file is written only when the user confirms, and a log
 //! file that is there is never changed.
 
-use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,8 +15,8 @@ use timelog_core::{
 use timelog_file::create_log_file;
 
 use crate::dto::{
-    CommandError, FirstStartChoice, FirstStartInfo, ImportSourceView, SettingsStatusView,
-    StartupState,
+    CommandError, FirstStartChoice, FirstStartInfo, ImportSourceView, MessageCode as Code,
+    MessageView, SettingsStatusView, StartupState,
 };
 use crate::settings_store::{self, SettingsLoad};
 use crate::state::Config;
@@ -78,6 +77,7 @@ pub fn first_start_info(
     source: ImportSource,
     applied: Vec<&'static str>,
     preview: &Settings,
+    language: timelog_core::Language,
 ) -> FirstStartInfo {
     // For display; `complete` refuses a path that this changes.
     let shown = |path: &Path| path.to_string_lossy().into_owned();
@@ -87,6 +87,7 @@ pub fn first_start_info(
         ImportSource::Defaults => (ImportSourceView::Defaults, None),
     };
     FirstStartInfo {
+        language: language.into(),
         candidates: candidates
             .iter()
             .filter(|path| exists(path))
@@ -130,15 +131,24 @@ pub fn startup_state(
         source,
         applied,
         &preview,
+        config.language(),
     );
     config.first_start = Some(values);
     StartupState::FirstStart { info }
 }
 
 /// What the main window says about the settings of `config`.
-fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
+pub(crate) fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
     SettingsStatusView {
-        error: config.settings_error.clone(),
+        language: config.language().into(),
+        error: config
+            .settings_error
+            .as_ref()
+            .map(|issue| issue.message.clone()),
+        error_message: config
+            .settings_error
+            .as_ref()
+            .map(|issue| issue.localized.clone()),
         adding_disabled: config.log_file_unknown,
         log_path: config.log_path_in(env).display().to_string(),
     }
@@ -160,16 +170,32 @@ pub fn complete(
     let Some(import) = &config.first_start else {
         return Err(CommandError::io(
             "The first start has already been completed",
+            MessageView::new(Code::FirstStartAlreadyCompleted),
         ));
     };
     let settings_path = &config.settings_path;
     // It may have appeared since the dialog opened.
     if startup_state_for(&settings_store::load(settings_path)) == StartupKind::Ready {
-        return Err(CommandError::io(format!(
-            "There is a settings file now, which is left as it is: {} \
+        return Err(CommandError::io(
+            format!(
+                "There is a settings file now, which is left as it is: {} \
              (restart rs-timelog to use it)",
-            settings_path.display()
-        )));
+                settings_path.display()
+            ),
+            MessageView::new(Code::FirstStartSettingsAppeared).with_path(settings_path.display()),
+        ));
+    }
+    let document = settings_store::SettingsDocument::open(settings_path).map_err(|e| {
+        CommandError::io(
+            e.to_string(),
+            settings_command_message(&e, Code::FirstStartOpenSettings, settings_path),
+        )
+    })?;
+    if !document.is_missing() {
+        return Err(CommandError::io(
+            "Settings appeared; reload settings",
+            MessageView::new(Code::FirstStartSettingsAppeared).with_path(settings_path.display()),
+        ));
     }
     let log_file = match choice {
         FirstStartChoice::UseExisting { path } => {
@@ -179,6 +205,12 @@ pub fn complete(
         }
         FirstStartChoice::CreateNew { path } => {
             let path = chosen_path(path, env)?;
+            settings_store::ensure_distinct(settings_path, &path).map_err(|e| {
+                CommandError::io(
+                    format!("Could not create log file {}: {e}", path.display()),
+                    settings_command_message(&e, Code::FirstStartCreateLog, &path),
+                )
+            })?;
             create_unless_there(&path)?;
             path
         }
@@ -186,15 +218,29 @@ pub fn complete(
     let mut settings = Settings::default();
     import.apply_to(&mut settings);
     settings.log_file = Some(log_file);
-    settings_store::save(settings_path, &settings).map_err(|error| {
-        CommandError::io(format!(
-            "Could not save the settings to {}: {error}",
-            settings_path.display()
-        ))
+    document.save(&settings, env).map_err(|error| {
+        CommandError::io(
+            format!(
+                "Could not save the settings to {}: {error}",
+                settings_path.display()
+            ),
+            settings_command_message(&error, Code::FirstStartSaveSettings, settings_path),
+        )
     })?;
     config.settings = settings;
     config.first_start = None;
     Ok(())
+}
+
+fn settings_command_message(error: &io::Error, fallback: Code, path: &Path) -> MessageView {
+    settings_store::specific_issue(error).map_or_else(
+        || {
+            MessageView::new(fallback)
+                .with_path(path.display())
+                .with_detail(error)
+        },
+        |issue| issue.localized.clone(),
+    )
 }
 
 /// The text of `gtimelogrc`, if there is a file that can be read.
@@ -214,28 +260,43 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
         .iter()
         .any(|path| path.to_str().is_none() && path.to_string_lossy() == chosen)
     {
-        return Err(CommandError::io(format!(
-            "The path of the log file is not valid Unicode and cannot be saved: {chosen}"
-        )));
+        return Err(CommandError::io(
+            format!("The path of the log file is not valid Unicode and cannot be saved: {chosen}"),
+            MessageView::new(Code::FirstStartPathNotUnicode)
+                .with_field("log-file")
+                .with_path(chosen),
+        ));
     }
     let path = PathBuf::from(chosen);
     // A relative path would depend on where the app is started from.
     if !path.is_absolute() {
-        return Err(CommandError::io(format!(
-            "Not an absolute path: {chosen:?}"
-        )));
+        return Err(CommandError::io(
+            format!("Not an absolute path: {chosen:?}"),
+            MessageView::new(Code::FirstStartNotAbsolute)
+                .with_field("log-file")
+                .with_path(chosen),
+        ));
     }
+    timelog_core::settings::resolve_override(&path, env.home).map_err(|error| {
+        let issue = settings_store::log_path_issue(error, &path, None);
+        CommandError::io(issue.message, issue.localized)
+    })?;
     Ok(path)
 }
 
 fn require_file(path: &Path) -> Result<(), CommandError> {
-    let unusable = |why: &dyn Display| {
-        CommandError::io(format!("Could not use log file {}: {why}", path.display()))
-    };
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(()),
-        Ok(_) => Err(unusable(&"not a file")),
-        Err(error) => Err(unusable(&error)),
+        Ok(_) => Err(CommandError::io(
+            format!("Could not use log file {}: not a file", path.display()),
+            MessageView::new(Code::FirstStartNotFile).with_path(path.display()),
+        )),
+        Err(error) => Err(CommandError::io(
+            format!("Could not use log file {}: {error}", path.display()),
+            MessageView::new(Code::FirstStartUseLog)
+                .with_path(path.display())
+                .with_detail(error),
+        )),
     }
 }
 
@@ -244,10 +305,12 @@ fn create_unless_there(path: &Path) -> Result<(), CommandError> {
     match create_log_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
-        Err(error) => Err(CommandError::io(format!(
-            "Could not create log file {}: {error}",
-            path.display()
-        ))),
+        Err(error) => Err(CommandError::io(
+            format!("Could not create log file {}: {error}", path.display()),
+            MessageView::new(Code::FirstStartCreateLog)
+                .with_path(path.display())
+                .with_detail(error),
+        )),
     }
 }
 
@@ -365,7 +428,13 @@ mod tests {
             adding_disabled: bool,
         ) -> SettingsStatusView {
             SettingsStatusView {
+                language: timelog_core::Language::resolve(
+                    None,
+                    crate::locale::desktop_locale().as_deref(),
+                )
+                .into(),
                 error: error.map(String::from),
+                error_message: None,
                 adding_disabled,
                 log_path: self.default_log().display().to_string(),
             }
@@ -432,8 +501,31 @@ mod tests {
     }
 
     #[test]
+    fn first_start_identifies_a_path_with_control_characters() {
+        let system = System::new();
+        let mut config = system.config();
+        let bad = config.settings_path.with_file_name("bad\nlog.txt");
+        let error = system.complete(&mut config, &create_new(&bad)).unwrap_err();
+        assert_eq!(error.localized.code, Code::LogPathControl);
+        assert_eq!(error.localized.field.as_deref(), Some("log-file"));
+        assert!(
+            error
+                .localized
+                .value
+                .as_deref()
+                .unwrap()
+                .contains("bad\\nlog.txt")
+        );
+        assert_eq!(error.localized.detail, None);
+        assert!(!config.settings_path.exists());
+    }
+
+    #[test]
     fn invalid_settings_is_not_first_start() {
-        let invalid = SettingsLoad::Invalid("broken".to_string());
+        let invalid = SettingsLoad::Invalid(crate::dto::PreferenceFailure {
+            message: "broken".to_owned(),
+            localized: MessageView::new(Code::SettingsInvalidDocument),
+        });
         assert_eq!(startup_state_for(&invalid), StartupKind::Ready);
         assert_eq!(
             startup_state_for(&SettingsLoad::Missing),
@@ -490,6 +582,7 @@ mod tests {
             ImportSource::Defaults,
             Vec::new(),
             &Settings::default(),
+            timelog_core::Language::En,
         );
         assert_eq!(info.candidates, ["/z/log", "/a/log"]);
         assert_eq!(info.default_new_path, "/new/log");
@@ -511,12 +604,14 @@ mod tests {
                 source,
                 vec!["hours", "virtual-midnight"],
                 &preview,
+                timelog_core::Language::En,
             )
         };
         let rc = info(ImportSource::Gtimelogrc(PathBuf::from("/c/gtimelogrc")));
         assert_eq!(
             rc,
             FirstStartInfo {
+                language: crate::dto::LanguageView::En,
                 candidates: Vec::new(),
                 default_new_path: "/new/log".to_string(),
                 import_source: ImportSourceView::Gtimelogrc,
@@ -699,7 +794,14 @@ mod tests {
                 panic!("not ready: {content:?}")
             };
             assert_eq!(settings.error.is_some(), error, "{content:?}");
-            assert_eq!(settings.error, config.settings_error, "{content:?}");
+            assert_eq!(
+                settings.error.as_deref(),
+                config
+                    .settings_error
+                    .as_ref()
+                    .map(|issue| issue.message.as_str()),
+                "{content:?}"
+            );
             assert_eq!(settings.adding_disabled, adding_disabled, "{content:?}");
             assert_eq!(
                 settings.log_path,
@@ -716,6 +818,16 @@ mod tests {
         let info = system.first_start(&mut system.config(), None);
         assert!(info.candidates.is_empty(), "{:?}", info.candidates);
         assert_eq!(info.import_source, ImportSourceView::Defaults);
+    }
+
+    #[test]
+    fn first_start_exposes_the_desktop_language_before_saving() {
+        let system = System::new();
+        let mut config = system.config();
+        let expected = config.language().into();
+        let info = system.first_start(&mut config, None);
+        assert_eq!(info.language, expected);
+        assert!(!config.settings_path.exists());
     }
 
     #[test]
@@ -775,7 +887,9 @@ mod tests {
             system.state_without_gsettings(&mut config),
             StartupState::Ready {
                 settings: SettingsStatusView {
+                    language: config.language().into(),
                     error: None,
+                    error_message: None,
                     adding_disabled: false,
                     log_path: log.display().to_string(),
                 }
@@ -1006,12 +1120,14 @@ mod tests {
             ImportSource::GSettings,
             vec!["hours"],
             &Settings::default(),
+            timelog_core::Language::En,
         );
         assert_eq!(
             serde_json::to_value(StartupState::FirstStart { info }).unwrap(),
             serde_json::json!({
                 "kind": "firstStart",
                 "info": {
+                    "language": "en",
                     "candidates": ["/a/log"],
                     "defaultNewPath": "/new/log",
                     "importSource": "gsettings",
@@ -1026,7 +1142,9 @@ mod tests {
         assert_eq!(
             serde_json::to_value(StartupState::Ready {
                 settings: SettingsStatusView {
+                    language: crate::dto::LanguageView::De,
                     error: Some("broken".to_string()),
+                    error_message: None,
                     adding_disabled: true,
                     log_path: "/a/log".to_string(),
                 }
@@ -1035,7 +1153,9 @@ mod tests {
             serde_json::json!({
                 "kind": "ready",
                 "settings": {
+                    "language": "de",
                     "error": "broken",
+                    "errorMessage": null,
                     "addingDisabled": true,
                     "logPath": "/a/log",
                 },

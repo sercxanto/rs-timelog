@@ -259,6 +259,7 @@ Typischer Ablauf beim Auftraggeber: Er klickt auf das angeheftete Symbol im Dock
   - Die Pakete werden als Artefakte hochgeladen. Das sind die Testversionen jeder Etappe.
   - Der Kompatibilitätstest gegen gtimelog und die Ende-zu-Ende-Tests laufen wie in Abschnitt 10 beschrieben.
 - **Release:** Ein Tag `v*` erzeugt ein GitHub-Release mit allen Paketen, z. B. über `tauri-action`. Die Version steht an einer Stelle und wird in alle Manifeste übernommen. **(Builder-Entscheidung)** zum Mechanismus.
+- **Versionsreihe:** Veröffentlichungen bleiben vorerst bei `0.x`. Über einen späteren Wechsel auf `1.0.0` entscheidet der Auftraggeber separat.
 - **Dependabot** für Cargo, npm und GitHub Actions.
 - **Mitwirkenden-Doku:** Es gibt nur eine, `CONTRIBUTING.md`. Sie richtet sich an Menschen und Agenten und erklärt Aufbau, Befehle, Tests, Regeln zum Dateiformat und die Clean-Room-Regel für gtimelog. `AGENTS.md` und `CLAUDE.md` verweisen nur darauf und wiederholen nichts.
 - **Später, nach Version 1:** Flatpak mit Flathub als Ziel. Das ist eine eigene Etappe, weil die Sandbox Freigaben für die Logdatei und eigene Wege für Editor, Taskleiste und Autostart braucht.
@@ -277,7 +278,7 @@ Jede Etappe endet mit installierbaren Testversionen aus der CI für alle drei Sy
    - README und `CONTRIBUTING.md` als Grundgerüst, Lizenz, Dependabot
 2. **Eingabe komplett:** Auto-Vervollständigung, Zeitkorrektur, Fußzeile mit allen Werten, eine einzige Instanz, Fokusverhalten, Ende-zu-Ende-Tests.
 3. **Ansichten und Berichte:** gruppierte und Kategorie-Ansicht, Woche und Monat, Suchfilter, Berichte mit Zwischenablage und Speichern, optional CSV.
-4. **Abschluss:** Taskleiste, Autostart, Einstellungsdialog, Übersetzungen EN/DE, fertige README, Release v1.0.
+4. **Abschluss:** Taskleiste, Autostart, Einstellungsdialog, Übersetzungen EN/DE, fertige README und Abnahme der CI-Testpakete. Ein Release ist eine separate Entscheidung.
 
 Für jede Etappe entsteht ein eigener Arbeitsplan.
 

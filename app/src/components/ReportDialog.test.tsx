@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { copyReport, getReport, saveReport } from '../api'
+import { LanguageContext } from '../i18n'
 import { deferred } from '../testData'
 import { ReportDialog } from './ReportDialog'
 
@@ -146,4 +147,27 @@ describe('ReportDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(opener)
   })
+})
+
+it('blocks exporting the previous language until a fresh preview arrives', async () => {
+  vi.mocked(getReport).mockResolvedValue(firstReport)
+  const pending = deferred<typeof firstReport>()
+  const onClose = vi.fn()
+  const renderDialog = (language: 'en' | 'de') => (
+    <LanguageContext value={language}>
+      <ReportDialog period="week" anchorDate="2026-11-29" reportStyle="plain" onClose={onClose} />
+    </LanguageContext>
+  )
+  const { rerender } = render(renderDialog('en'))
+  await screen.findByDisplayValue(/Work report/)
+  vi.mocked(getReport).mockReturnValueOnce(pending.promise)
+  rerender(renderDialog('de'))
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern…' })
+  expect(save.disabled).toBe(true)
+  expect(screen.getByRole('status').textContent).toBe('Bericht wird geladen…')
+  await act(async () => pending.resolve({ ...firstReport, text: 'Arbeitsbericht' }))
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Berichtsvorschau' }).value).toBe(
+    'Arbeitsbericht',
+  )
+  expect(save.disabled).toBe(false)
 })

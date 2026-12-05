@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { browseHistory, getSuggestions } from '../api'
 import type { SuggestionView } from '../bindings/SuggestionView'
 import { deferred } from '../testData'
+import { useEntryDraft } from '../useEntryDraft'
 import { EntryInput } from './EntryInput'
 
 vi.mock('../api')
@@ -16,7 +17,11 @@ function setup(
   onTextChange?: (text: string) => void,
 ) {
   const user = userEvent.setup()
-  render(<EntryInput onSubmit={onSubmit} onTextChange={onTextChange} />)
+  function Field() {
+    const draft = useEntryDraft()
+    return <EntryInput draft={draft} onSubmit={onSubmit} onTextChange={onTextChange} />
+  }
+  render(<Field />)
   const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
   const button = screen.getByRole('button', { name: 'Add' })
   return { user, field, button, onSubmit }
