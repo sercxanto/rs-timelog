@@ -494,6 +494,33 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
+  it('keeps the selected localized heading between the navigation arrows', async () => {
+    const { user } = await setup(logView({ periodLabel: 'Friday, January 1, 2021 · Week 53' }))
+    const previous = screen.getByRole('button', { name: 'Previous day' })
+    const next = screen.getByRole('button', { name: 'Next day' })
+    const heading = screen.getByRole('heading')
+    expect(
+      previous.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(heading.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ periodLabel: 'Thursday, December 31, 2020 · Week 53', followsToday: false }),
+    )
+    await user.click(previous)
+    expect(heading.textContent).toBe('Thursday, December 31, 2020 · Week 53')
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ periodLabel: 'Donnerstag, 31. Dezember 2020 · KW 53', followsToday: false }),
+    )
+    await act(async () =>
+      window.dispatchEvent(
+        new CustomEvent('preferences-applied', { detail: settingsStatus({ language: 'de' }) }),
+      ),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Donnerstag, 31. Dezember 2020 · KW 53' }),
+    ).toBeTruthy()
+  })
+
   it('shows the new entry from the updated cache', async () => {
     const { user } = await setup()
     const entries: DayEntryView[] = [
