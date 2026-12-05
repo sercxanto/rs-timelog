@@ -185,11 +185,11 @@ select {
   overflow-wrap: anywhere;
 }
 
-.entry-work .entry-duration {
+.entry-chronological .entry-work .entry-duration {
   color: var(--duration);
 }
 
-.entry-work .entry-time {
+.entry-chronological .entry-work .entry-time {
   color: var(--interval);
 }
 

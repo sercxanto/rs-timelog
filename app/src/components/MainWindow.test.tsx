@@ -996,7 +996,7 @@ describe('MainWindow', () => {
         entries: [
           {
             line: 2,
-            startTime: '09:35',
+            startTime: '09:45',
             time: '10:00',
             durationMinutes: 15,
             text: 'external B',
@@ -1006,7 +1006,7 @@ describe('MainWindow', () => {
       }),
     )
     await act(async () => listener())
-    expect(rows()).toEqual([['0 h 15 min', '(09:35–10:00)', 'external B']])
+    expect(rows()).toEqual([['0 h 15 min', '(09:45–10:00)', 'external B']])
   })
 
   it('preserves a late durability warning and prevents resubmission while append is pending', async () => {

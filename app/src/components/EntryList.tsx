@@ -32,7 +32,7 @@ export function EntryList({
       <table aria-label={text.entries}>
         {rows?.kind === 'chronological' &&
           rows.sections.map((section) => (
-            <tbody key={section.date}>
+            <tbody key={section.date} className="entry-chronological">
               {period !== 'day' && (
                 <tr>
                   <th colSpan={3} scope="rowgroup">
