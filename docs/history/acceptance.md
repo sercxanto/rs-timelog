@@ -88,3 +88,12 @@ isolated X11. A November macOS download launched after quarantine removal.
   is already in the E2E overlay; these are [testing constraints](../testing.md#end-to-end-tests),
   not unfinished Windows implementation. See also
   [WebView2Feedback #5645](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645).
+
+## Unrelated log file confirmation 2026-12-06
+
+OP-001 was closed on branch `fix/op-001-unrelated-log-file` (code through `3b15d9a`).
+The first start and Settings refuse a non-empty file without log entries until the
+user confirms it with **Use anyway**; Rust unit tests cover the file check, both
+commands, the unchanged-path, default-path and `~` cases, and Vitest covers both dialogs.
+This is automated evidence from the dev container only: no native dialog was opened, and
+the file filters remain unverified on every system (tracked in OP-011).
