@@ -100,6 +100,46 @@ a pull request. Regenerate the locks with `mise -E e2e,devcontainer lock` and `m
 `mise -E e2e,devcontainer lock --check`, and commit the updated locks with the config. If updating
 the mise bootstrap version, also update the container download and CI pin.
 
+## Refreshing screenshots
+
+The README and user guide use real Linux app captures, with invented activities
+from [screenshot-timelog.txt](examples/screenshot-timelog.txt) and explicit English
+[settings](examples/screenshot-settings.toml). The current images were captured on
+2026-12-06 using the app sources at `248cba55123062e8f17e71d1fb6f792174165ad0`;
+the subsequent changes before capture were documentation only.
+
+Use the Linux dev container with its existing E2E tools, `dbus-run-session`,
+`xvfb-run`, `xdotool`, and Python's GTK 3 bindings (`python3-gi`, `gir1.2-gtk-3.0`).
+The [capture helper](examples/capture-screenshots.py) uses the standard Python library
+for WebDriver control and GDK for actual native window pixels. WebKit's WebDriver
+screenshot call can hang when an HTML modal is open, so the helper does not use it.
+
+From the repository root:
+
+```sh
+mise run setup
+mise -C app -E e2e exec -- npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
+mise -E e2e exec -- python3 docs/examples/capture-screenshots.py "${CARGO_TARGET_DIR:-target}/debug/rs-timelog"
+```
+
+The helper starts a private D-Bus/Xvfb session and temporary HOME/settings/log,
+refuses occupied driver ports 4544/4545, and checks that Rust reads only the copied
+sample file. The settings template's `@LOG_FILE@` is substituted in that temporary
+copy. It does not register autostart, touch real logs or attach to another instance.
+
+It selects the sample day through the UI and verifies 285 minutes of work and 45
+minutes of breaks. The main window is 1000 × 600 pixels; the report capture uses
+1000 × 700 so its preview is readable. Both PNGs are written to `docs/images/`.
+The sample log's hash must be unchanged after capture. The private processes and
+profile are cleaned up when the helper exits.
+
+Keep the sample date within a month of the capture date; when refreshing later,
+change all fixture dates to a recent fixed day while retaining the times and
+activities. The helper deliberately refuses a long period-by-period navigation.
+Inspect both images after capture, check them at README rendering size, and update
+the provenance above if the app source changed. Follow build-cache cleanup below
+after the final build/check activity.
+
 ## Build cache cleanup
 
 After completing a feature, run the cleanup below once after the final build and test checks,

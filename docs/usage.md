@@ -122,6 +122,10 @@ It is updated every 5 seconds and whenever you change the text. `hours = 0` hide
 
 ## Reports
 
+![Categorized daily report with a text preview and Copy and Save controls](images/report.png)
+
+Report preview in the Linux app, using the same sample day as the README.
+
 Open **Reports…** to preview the period being viewed, or choose another period or a custom date
 range. Both dates of a custom range are included, using your virtual midnight. Reports cover the
 whole selected period, regardless of the search in the main window.

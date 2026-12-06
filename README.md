@@ -8,6 +8,10 @@ rs-timelog uses the same `timelog.txt` as
 [gtimelog](https://github.com/gtimelog/gtimelog), so you can keep your existing history
 and use either program, one at a time.
 
+![rs-timelog showing a chronological day with categorized work, breaks and totals](docs/images/main-window.png)
+
+The Linux app with an invented example day. The interface is also available in German.
+
 ## A few words after each activity
 
 Start the day with an arrival entry. When you finish something, describe it:
