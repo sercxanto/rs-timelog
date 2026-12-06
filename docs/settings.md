@@ -1,0 +1,162 @@
+# Settings
+
+[Overview](../README.md) · [User guide](usage.md)
+
+## Settings dialog
+
+Open **Settings** (**Einstellungen** in German). **Save** applies the changes right away.
+**Cancel** or Escape discards the draft.
+
+| Field                                                  | What it controls                                                                                                                                               |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Work per day and office hours per day                  | Work and attendance goals. Use a value from 0 to 24 for each. A zero hides that goal.                                                                          |
+| Virtual midnight                                       | The local time when a new day starts for entries, totals and reports.                                                                                          |
+| Default view                                           | Chronological, grouped by activity title, or summarized by category.                                                                                           |
+| Activity order                                         | Start time, name, duration, or task list. Task list currently sorts by name.                                                                                   |
+| Report style and name                                  | Start with a plain or categorized report, and optionally include your name in report headings.                                                                 |
+| Show suggestions while typing                          | Controls the suggestions list. Page Up and Page Down still browse entries.                                                                                     |
+| Log file                                               | Use the default log from the first-start rules or pick an existing log file. Changing the path changes the entries, suggestions and totals to match that file. |
+| Language                                               | English, German, or the system language. English is used for other system languages. Reports follow the same choice.                                           |
+| Keep running in the system tray when the window closes | Available on Windows and Linux. See [Desktop controls](#desktop-controls).                                                                                     |
+| Start rs-timelog when I log in                         | Registers the current app for your account. The dialog also shows the system's registration status.                                                            |
+
+## Log file location
+
+gtimelog keeps its `timelog.txt` in one folder, which rs-timelog determines the way gtimelog 0.12
+does, on every system. `~` is your home folder (on Windows your user profile folder).
+
+- If the variable `GTIMELOG_HOME` is set and not empty, it is the folder the variable names.
+- If `GTIMELOG_HOME` is not set and the folder `~/.gtimelog` exists, it is `~/.gtimelog`.
+- Otherwise, which includes a `GTIMELOG_HOME` that is set but empty, it is the XDG folder:
+  `$XDG_DATA_HOME/gtimelog`, or `~/.local/share/gtimelog` if `XDG_DATA_HOME` is not set or empty.
+
+The dialog offers the `timelog.txt` found in this folder first, followed by those found in
+`~/.gtimelog` and in the XDG folder, as far as these are other folders. The first file offered is
+preselected. If gtimelog's folder holds no file, the offered ones are not those your gtimelog
+uses, so check the selection.
+
+You can also:
+
+- pick any existing file with **Choose other file…**
+- select **Create new file at …**, which creates `timelog.txt` in gtimelog's folder, along with the
+  folder if it is missing. gtimelog finds the file there, also if you install it later. This choice
+  is preselected if nothing was found, and not shown if that file already exists.
+
+rs-timelog needs an absolute path. If a variable names a relative folder, for example
+`GTIMELOG_HOME=logs`, using or creating a file there from the list fails with a message. Pick a file
+with **Choose other file…** instead; if there is none in that folder yet, create an empty
+`timelog.txt` there first.
+
+**macOS:** apps started from the Dock or Finder do not see environment variables set in your shell,
+such as `GTIMELOG_HOME` or `XDG_DATA_HOME`, so the dialog does not know a folder named by one of
+them. Pick your file there with **Choose other file…**; if there is none yet, create an empty
+`timelog.txt` in that folder first.
+
+## Settings taken over from gtimelog
+
+rs-timelog reads gtimelog's settings once and never writes to them. It uses the first of:
+
+1. gtimelog's GSettings (`org.gtimelog`), read with the `gsettings` program, if gtimelog has
+   stored its settings there
+2. the file `gtimelogrc` in the folder chosen as for the [log file](#log-file-location), except that the
+   XDG folder is `$XDG_CONFIG_HOME/gtimelog`, or `~/.config/gtimelog`
+3. the defaults
+
+The dialog says where the settings come from and which ones are taken over, and shows the work
+hours, office hours and start of the day that will apply. **Continue** saves the settings file with
+the chosen log file. If you close the window instead, no settings are saved. An existing log file is
+not changed.
+
+## Desktop controls
+
+- **Windows and Linux.** By default, closing the window quits. Enable **Keep running in the system
+  tray when the window closes** to hide the window if a tray is available. The tray menu can
+  bring it back, open the active log in your editor, or quit. On Windows, clicking the tray icon
+  also brings the window back. Starting rs-timelog again opens the existing window with focus in
+  the entry field.
+- **GNOME.** Without an AppIndicator extension, GNOME may hide the tray icon. Reopen rs-timelog
+  from its desktop launcher to show the existing window, or use **Quit** in the window.
+- **macOS.** The red window button and Cmd+W hide the window. While rs-timelog is active, choose
+  **Window → Show Window** (**Fenster → Fenster zeigen**) or press Control+0 to bring it back.
+  You can also click the Dock icon or choose **Show window** from the tray menu. Use Cmd+Q or
+  **Quit** to stop the app.
+
+Login startup opens the usual window. Keep a portable executable or AppImage in a fixed location.
+On macOS, move rs-timelog to Applications or another permanent folder before registering it.
+Turning off the option in Settings removes or disables its registration. If the saved preference
+and the actual registration differ, **Apply the saved preference on Save** makes the operating
+system use the saved value.
+
+## TOML settings file
+
+The first start creates `settings.toml`. Settings shows the file's location:
+
+| System  | Location                                                                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `~/.config/io.github.sercxanto.rs-timelog/settings.toml` (below `$XDG_CONFIG_HOME` instead of `~/.config` if that is set to an absolute path) |
+| macOS   | `~/Library/Application Support/io.github.sercxanto.rs-timelog/settings.toml`                                                                  |
+| Windows | `%APPDATA%\io.github.sercxanto.rs-timelog\settings.toml`                                                                                      |
+
+After editing the file by hand, open Settings and choose **Reload settings**. This discards
+unsaved edits in the dialog and reads the current file. **Reload** in the main window reads the
+log file. If you delete the settings file, the next start is a first start again.
+
+All keys are optional and belong at the top of the file, without a `[section]` header.
+
+| Key                | Default           | Meaning and allowed values                                                                       |
+| ------------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| `log-file`         | unset             | absolute path or a path starting with `~/`                                                       |
+| `virtual-midnight` | `"02:00"`         | start of the virtual day as `"HH:MM"`                                                            |
+| `hours`            | `8.0`             | hours of work per day, from 0 to 24                                                              |
+| `office-hours`     | `9.0`             | hours of presence per day including breaks, from 0 to 24                                         |
+| `detail-level`     | `"chronological"` | `"chronological"`, `"grouped"` or `"summary"`                                                    |
+| `log-order`        | `"start-time"`    | `"start-time"`, `"name"`, `"duration"` or `"task-list"`                                          |
+| `report-style`     | `"plain"`         | `"plain"` or `"categorized"`                                                                     |
+| `name`             | `""`              | your name for report headings                                                                    |
+| `completion`       | `true`            | suggestions while typing, `true` or `false`                                                      |
+| `language`         | unset             | system language if omitted, or select `"en"` or `"de"`                                           |
+| `autostart`        | `false`           | saved login-startup choice, `true` or `false`. Use the dialog to update the system registration. |
+| `close-to-tray`    | `false`           | keep running when closed on Windows and Linux, `true` or `false`                                 |
+
+Example:
+
+```toml
+log-file = "~/timelog/timelog.txt"
+virtual-midnight = "03:00"
+```
+
+On Windows, put paths in single quotes, so that backslashes are taken literally:
+
+```toml
+log-file = 'C:\Users\you\timelog\timelog.txt'
+```
+
+- Use an absolute path for `log-file`, or one starting with `~/` for your home folder. Without
+  `log-file`, or with an empty one, rs-timelog uses the one place gtimelog would use (see
+  [Log file](#log-file-location)).
+- If the log file does not exist, the window says so, and the first entry creates it. If its folder
+  does not exist either, the window says so and adding entries fails: rs-timelog does not create
+  the folder. (Only the [first start](#log-file-location) creates folders, along with a new log file.)
+- Settings lists unknown keys and preserves them when saving. Use the spelling in the table for
+  keys rs-timelog understands. For example, use `virtual-midnight` and `completion` for the
+  corresponding gtimelog settings.
+
+## Invalid settings file
+
+The file is invalid if it has a syntax error, or a value of the wrong type or outside the allowed
+ones. rs-timelog then leaves it as it is, shows a warning which names the log file in use, and
+**uses the defaults for all settings except `log-file`**:
+
+- **The `log-file` entry can still be read** (the rest of the file is the problem): that log file is
+  used.
+- **There is no `log-file` entry** (commented lines do not count): the default log file is used, as
+  with a valid file without one.
+- **There is a `log-file` entry that cannot be read,** for example a Windows path in double quotes
+  or a value that is not text, or **the settings file cannot be read at all** (for example because
+  it is not saved as UTF-8): the window shows the default log file, but **adding entries is
+  disabled**. Nothing is written to any log file.
+
+Adding is also disabled if rs-timelog cannot be sure which entry is meant, for example with two
+`log-file` lines, or one below a `[section]` header. Settings shows the problem and names the
+affected key when it can identify it. Correct the file in an editor, then choose **Reload
+settings** in the dialog.
