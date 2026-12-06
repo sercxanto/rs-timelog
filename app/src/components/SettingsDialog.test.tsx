@@ -218,3 +218,67 @@ it('identifies the status as current-account registration on Windows', async () 
   const { dialog } = await setup()
   expect(dialog.getByText('Windows account login startup: Off')).toBeTruthy()
 })
+
+/** How saving refuses the file at `path` as unrelated to a time log. */
+function unrelated(path: string) {
+  return {
+    kind: 'validation',
+    failure: {
+      message: `${path} contains no log entries`,
+      localized: { code: 'unrelatedLogFile', path, value: null, detail: null, field: null },
+    },
+  }
+}
+
+it('asks before saving an unrelated log file', async () => {
+  vi.mocked(open).mockResolvedValue('/home/u/shopping.txt')
+  vi.mocked(savePreferences)
+    .mockRejectedValueOnce(unrelated('/home/u/shopping.txt'))
+    .mockResolvedValue(preferences())
+  const { user, dialog, onClose } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Choose file…' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(dialog.getByRole('alert').textContent).toContain(
+    '/home/u/shopping.txt contains no time log entries. New entries would be appended to it.',
+  )
+  expect(onClose).not.toHaveBeenCalled()
+
+  await user.click(dialog.getByRole('button', { name: 'Use anyway' }))
+  expect(savePreferences).toHaveBeenLastCalledWith(
+    1,
+    expect.objectContaining({ logFile: '/home/u/shopping.txt' }),
+    undefined,
+    true,
+  )
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('editing the log file clears the unrelated notice', async () => {
+  vi.mocked(open).mockResolvedValue('/home/u/shopping.txt')
+  vi.mocked(savePreferences).mockRejectedValueOnce(unrelated('/home/u/shopping.txt'))
+  const { user, dialog } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Choose file…' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(dialog.getByRole('button', { name: 'Use anyway' })).toBeTruthy()
+
+  await user.click(
+    dialog.getByRole('radio', { name: 'Use default log file: /default/timelog.txt' }),
+  )
+  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Use anyway' })).toBeNull()
+})
+
+it('the picker prefers text files', async () => {
+  vi.mocked(open).mockResolvedValue(null)
+  const { user, dialog } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Choose file…' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    title: 'Choose log file',
+    multiple: false,
+    directory: false,
+    filters: [
+      { name: 'Text files', extensions: ['txt'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  })
+})

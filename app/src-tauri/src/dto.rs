@@ -438,6 +438,8 @@ pub enum MessageCode {
     SettingsLogAlias,
     SettingsLogFileUnclear,
     SettingsRead,
+    /// The chosen log file has content but no entries; using it needs a confirmation.
+    UnrelatedLogFile,
 }
 
 /// The values needed to render a full message, with OS errors as additional details.

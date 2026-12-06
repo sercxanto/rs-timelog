@@ -39,8 +39,12 @@ pub fn complete_first_start(
     app: AppHandle,
     state: State<'_, AppState>,
     choice: FirstStartChoice,
+    confirm_unrelated: Option<bool>,
 ) -> Result<(), CommandError> {
-    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice))?;
+    let confirm_unrelated = confirm_unrelated.unwrap_or(false);
+    with_system_env(|env| {
+        first_start::complete(&mut state.lock(), env, &choice, confirm_unrelated)
+    })?;
     // The chosen file, or its folder, may be another one or new.
     watch_log_file(&app);
     Ok(())

@@ -1,10 +1,10 @@
-import { open } from '@tauri-apps/plugin-dialog'
 import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getDesktopPlatform, getPreferences, reloadPreferences, savePreferences } from '../api'
 import type { PreferenceError } from '../bindings/PreferenceError'
 import type { Preferences } from '../bindings/Preferences'
 import type { PreferenceValues } from '../bindings/PreferenceValues'
 import { type Catalog, localizedError, localizeMessage, useLanguage, useTexts } from '../i18n'
+import { chooseLogFile, unrelatedLogPath } from '../logFileDialog'
 import { Modal } from './Modal'
 
 type Draft = Omit<PreferenceValues, 'hours' | 'officeHours'> & {
@@ -111,6 +111,14 @@ export function SettingsDialog({
     setDraft((current) => current && { ...current, [key]: value })
   }
 
+  /** Another log file needs its own confirmation. */
+  function updateLogFile(value: Draft['logFile']) {
+    update('logFile', value)
+    setProblem((current) =>
+      current && unrelatedLogPath(current.failure) !== null ? null : current,
+    )
+  }
+
   function cancel() {
     if (!running.current) onClose()
   }
@@ -139,11 +147,11 @@ export function SettingsDialog({
 
   async function pick() {
     await run('picker', async () => {
-      const path = await open({ title: text.chooseLogFile, multiple: false, directory: false })
+      const path = await chooseLogFile(text)
       if (path === null) return
       setPicked(path)
       setCustom(true)
-      update('logFile', path)
+      updateLogFile(path)
     })
     requestAnimationFrame(() => choosePath.current?.focus())
   }
@@ -172,6 +180,10 @@ export function SettingsDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
+    save(false)
+  }
+
+  function save(confirmUnrelated: boolean) {
     if (blocked || !original || !draft) return
     void run('save', async () => {
       const values = {
@@ -179,7 +191,9 @@ export function SettingsDialog({
         hours: Number(draft.hours),
         officeHours: Number(draft.officeHours),
       }
-      if (reconcile && applySavedAutostart) await savePreferences(original.revision, values, true)
+      const apply = reconcile && applySavedAutostart ? true : undefined
+      if (confirmUnrelated) await savePreferences(original.revision, values, apply, true)
+      else if (apply) await savePreferences(original.revision, values, true)
       else await savePreferences(original.revision, values)
       onSaved()
     })
@@ -217,9 +231,14 @@ export function SettingsDialog({
         </>
       )}
       {problem && (
-        <p role="alert" className="banner banner-error">
-          {localizedError(problem.failure, language)}
-        </p>
+        <div role="alert" className="banner banner-error">
+          <p>{localizedError(problem.failure, language)}</p>
+          {unrelatedLogPath(problem.failure) !== null && (
+            <button type="button" disabled={operation !== null} onClick={() => save(true)}>
+              {text.useAnyway}
+            </button>
+          )}
+        </div>
       )}
       <form onSubmit={submit} aria-busy={operation !== null}>
         {original && draft && (
@@ -333,7 +352,7 @@ export function SettingsDialog({
                   checked={!custom}
                   onChange={() => {
                     setCustom(false)
-                    update('logFile', null)
+                    updateLogFile(null)
                   }}
                 />
                 {labels.defaultPath(original.defaultLogPath)}
@@ -345,7 +364,7 @@ export function SettingsDialog({
                   checked={custom}
                   onChange={() => {
                     setCustom(true)
-                    update('logFile', picked)
+                    updateLogFile(picked)
                   }}
                 />
                 {labels.customPath}

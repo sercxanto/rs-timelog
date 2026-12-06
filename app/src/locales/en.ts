@@ -42,6 +42,9 @@ export const en = {
   welcome: 'Welcome to rs-timelog',
   logFile: 'Log file',
   chooseLogFile: 'Choose log file',
+  textFiles: 'Text files',
+  allFiles: 'All files',
+  useAnyway: 'Use anyway',
   useLogFile: (path: string) => `Use ${path}`,
   createLogFile: (path: string) => `Create new file at ${path}`,
   chooseOtherFile: 'Choose other file…',
@@ -216,5 +219,7 @@ export const en = {
         ? `The log file could not be determined from ${path}. Set it under the top-level key log-file.`
         : `The key “${field}” in ${path} leaves the log file unclear. Correct or remove this setting. Use the top-level key log-file to select the log file.`,
     settingsRead: ({ path }) => `The settings file ${path} could not be read.`,
+    unrelatedLogFile: ({ path }) =>
+      `${path} contains no time log entries. New entries would be appended to it.`,
   } satisfies Record<MessageCode, (message: MessageView) => string>,
 }

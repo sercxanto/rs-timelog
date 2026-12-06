@@ -7,18 +7,18 @@
 Open **Settings** (**Einstellungen** in German). **Save** applies the changes right away.
 **Cancel** or Escape discards the draft.
 
-| Field                                                  | What it controls                                                                                                                                               |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Work per day and office hours per day                  | Work and attendance goals. Use a value from 0 to 24 for each. A zero hides that goal.                                                                          |
-| Virtual midnight                                       | The local time when a new day starts for entries, totals and reports.                                                                                          |
-| Default view                                           | Chronological, grouped by activity title, or summarized by category.                                                                                           |
-| Activity order                                         | Start time, name, duration, or task list. Task list currently sorts by name.                                                                                   |
-| Report style and name                                  | Start with a plain or categorized report, and optionally include your name in report headings.                                                                 |
-| Show suggestions while typing                          | Controls the suggestions list. Page Up and Page Down still browse entries.                                                                                     |
-| Log file                                               | Use the default log from the first-start rules or pick an existing log file. Changing the path changes the entries, suggestions and totals to match that file. |
-| Language                                               | English, German, or the system language. English is used for other system languages. Reports follow the same choice.                                           |
-| Keep running in the system tray when the window closes | Available on Windows and Linux. See [Desktop controls](#desktop-controls).                                                                                     |
-| Start rs-timelog when I log in                         | Registers the current app for your account. The dialog also shows the system's registration status.                                                            |
+| Field                                                  | What it controls                                                                                                                                                                                                                                      |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Work per day and office hours per day                  | Work and attendance goals. Use a value from 0 to 24 for each. A zero hides that goal.                                                                                                                                                                 |
+| Virtual midnight                                       | The local time when a new day starts for entries, totals and reports.                                                                                                                                                                                 |
+| Default view                                           | Chronological, grouped by activity title, or summarized by category.                                                                                                                                                                                  |
+| Activity order                                         | Start time, name, duration, or task list. Task list currently sorts by name.                                                                                                                                                                          |
+| Report style and name                                  | Start with a plain or categorized report, and optionally include your name in report headings.                                                                                                                                                        |
+| Show suggestions while typing                          | Controls the suggestions list. Page Up and Page Down still browse entries.                                                                                                                                                                            |
+| Log file                                               | Use the default log from the first-start rules or pick an existing log file. Changing the path changes the entries, suggestions and totals to match that file. Switching to a file with content but no entries asks for **Use anyway** before saving. |
+| Language                                               | English, German, or the system language. English is used for other system languages. Reports follow the same choice.                                                                                                                                  |
+| Keep running in the system tray when the window closes | Available on Windows and Linux. See [Desktop controls](#desktop-controls).                                                                                                                                                                            |
+| Start rs-timelog when I log in                         | Registers the current app for your account. The dialog also shows the system's registration status.                                                                                                                                                   |
 
 ## Log file location
 
@@ -38,8 +38,10 @@ uses, so check the selection.
 You can also:
 
 - pick your intended existing time log, or an empty file created for that purpose,
-  with **Choose other file…**. The picker does not check log content; do not select
-  an unrelated document, because later entries would be appended to it.
+  with **Choose other file…**. The picker shows text files first and can show all files (on
+  macOS it shows all files). If the chosen file has content but no time log entries, for
+  example a shopping list or a file with only comments, **Continue** asks first: later entries
+  would be appended to it. Choose another file, or confirm with **Use anyway**.
 - select **Create new file at …**, which creates `timelog.txt` in gtimelog's folder, along with the
   folder if it is missing. gtimelog finds the file there, also if you install it later. This choice
   is preselected if nothing was found, and not shown if that file already exists.

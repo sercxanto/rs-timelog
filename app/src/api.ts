@@ -22,8 +22,11 @@ export function getStartupState(): Promise<StartupState> {
 }
 
 /** Saves the settings of the first start with the log file chosen. */
-export function completeFirstStart(choice: FirstStartChoice): Promise<void> {
-  return invoke('complete_first_start', { choice })
+export function completeFirstStart(
+  choice: FirstStartChoice,
+  confirmUnrelated?: boolean,
+): Promise<void> {
+  return invoke('complete_first_start', { choice, confirmUnrelated })
 }
 
 /** Projects the log for the requested period, detail and search. */
@@ -115,11 +118,13 @@ export function savePreferences(
   expectedRevision: number,
   changes: PreferenceValues,
   applySavedAutostart?: boolean,
+  confirmUnrelated?: boolean,
 ): Promise<Preferences> {
   return invoke<Preferences>('save_preferences', {
     expectedRevision,
     changes,
     applySavedAutostart,
+    confirmUnrelated,
   }).then(applyPreferences)
 }
 

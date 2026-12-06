@@ -10,7 +10,7 @@ use crate::state::{AppState, Config, resolve_log_path, with_system_env};
 use chrono::NaiveTime;
 use std::{io, sync::PoisonError};
 use tauri::{AppHandle, State};
-use timelog_core::Settings;
+use timelog_core::{Env, Settings};
 
 #[derive(Default)]
 pub(crate) struct Session {
@@ -195,6 +195,7 @@ fn save_config(
     revision: u32,
     changes: PreferenceValues,
     apply_saved_autostart: bool,
+    confirm_unrelated: bool,
 ) -> Result<Preferences, PreferenceError> {
     let mut config = state.lock();
     let mut session = state
@@ -214,6 +215,7 @@ fn save_config(
     };
     let settings = changes.into_settings()?;
     document.check_current()?;
+    with_system_env(|env| check_unrelated_log(&config, &settings, env, confirm_unrelated))?;
     let requested = apply_saved_autostart || settings.autostart != document.settings()?.autostart;
     let mut persist = || {
         with_system_env(|env| {
@@ -277,6 +279,33 @@ fn save_config(
     ))
 }
 
+/// Refuses to switch to a log file that looks unrelated to a time log unless
+/// that is confirmed. Keeping the log file in use never asks, and neither does
+/// a file that cannot be read: using it reports that later.
+fn check_unrelated_log(
+    config: &Config,
+    settings: &Settings,
+    env: &Env,
+    confirm_unrelated: bool,
+) -> Result<(), PreferenceError> {
+    let path = resolve_log_path(settings, env);
+    // Saving reports a path it refuses more precisely, such as the settings file
+    // itself or an invalid name, so a path that cannot be compared is left to it.
+    if crate::settings_store::ensure_distinct(&config.settings_path, &path).is_err() {
+        return Ok(());
+    }
+    if confirm_unrelated
+        || path == config.log_path_in(env)
+        || !timelog_file::is_unrelated_log(&path).unwrap_or(false)
+    {
+        return Ok(());
+    }
+    Err(PreferenceError::Validation(Box::new(PreferenceFailure {
+        message: format!("{} contains no log entries", path.display()),
+        localized: MessageView::new(Code::UnrelatedLogFile).with_path(path.display()),
+    })))
+}
+
 fn reload_config(state: &AppState) -> Preferences {
     let mut config = state.lock();
     let path = config.settings_path.clone();
@@ -304,9 +333,16 @@ fn save(
     revision: u32,
     changes: PreferenceValues,
     apply_saved_autostart: bool,
+    confirm_unrelated: bool,
     emit: impl Fn(&'static str) + Send + 'static,
 ) -> Result<Preferences, PreferenceError> {
-    let applied = save_config(state, revision, changes, apply_saved_autostart)?;
+    let applied = save_config(
+        state,
+        revision,
+        changes,
+        apply_saved_autostart,
+        confirm_unrelated,
+    )?;
     crate::watch_log_events(state, emit);
     Ok(applied)
 }
@@ -329,12 +365,14 @@ pub fn save_preferences(
     expected_revision: u32,
     changes: PreferenceValues,
     apply_saved_autostart: Option<bool>,
+    confirm_unrelated: Option<bool>,
 ) -> Result<Preferences, PreferenceError> {
     let applied = save(
         &state,
         expected_revision,
         changes,
         apply_saved_autostart.unwrap_or(false),
+        confirm_unrelated.unwrap_or(false),
         crate::log_change_emitter(&app),
     )?;
     crate::desktop::update_menus(&app);
@@ -356,7 +394,7 @@ mod tests {
         revision: u32,
         values: PreferenceValues,
     ) -> Result<Preferences, PreferenceError> {
-        super::save_config(state, revision, values, false)
+        super::save_config(state, revision, values, false, false)
     }
     use std::fs;
     use tempfile::TempDir;
@@ -390,7 +428,7 @@ mod tests {
         fake.state.lock().unwrap().fail_read = true;
         let mut draft = opened.values;
         draft.name = "Other preference".into();
-        let preferences = super::save_config(&state, opened.revision, draft, false).unwrap();
+        let preferences = super::save_config(&state, opened.revision, draft, false, false).unwrap();
         assert!(matches!(
             preferences.autostart_status,
             AutostartStatus::Unavailable(_)
@@ -399,8 +437,14 @@ mod tests {
         assert!(preferences.values.autostart);
         fake.state.lock().unwrap().fail_read = false;
 
-        let preferences =
-            super::save_config(&state, preferences.revision, preferences.values, true).unwrap();
+        let preferences = super::save_config(
+            &state,
+            preferences.revision,
+            preferences.values,
+            true,
+            false,
+        )
+        .unwrap();
         assert!(matches!(
             preferences.autostart_status,
             AutostartStatus::Enabled
@@ -431,7 +475,7 @@ mod tests {
         let mut draft = opened.values;
         draft.autostart = true;
         let Err(PreferenceError::Autostart(failure)) =
-            super::save_config(&state, opened.revision, draft, false)
+            super::save_config(&state, opened.revision, draft, false, false)
         else {
             panic!("expected a structured rollback error");
         };
@@ -473,7 +517,7 @@ mod tests {
         assert!(opened.document_error.is_none());
         let mut draft = opened.values;
         draft.autostart = true;
-        let result = super::save_config(&state, opened.revision, draft, false);
+        let result = super::save_config(&state, opened.revision, draft, false, false);
         fs::set_permissions(&settings_dir, fs::Permissions::from_mode(0o700)).unwrap();
         let Err(PreferenceError::Autostart(failure)) = result else {
             panic!("expected a structured rollback error");
@@ -499,7 +543,7 @@ mod tests {
         draft.autostart = true;
         draft.log_file = Some("relative.txt".into());
         let Err(PreferenceError::Autostart(failure)) =
-            super::save_config(&state, opened.revision, draft, false)
+            super::save_config(&state, opened.revision, draft, false, false)
         else {
             panic!("expected a structured rollback error");
         };
@@ -513,7 +557,7 @@ mod tests {
         assert!(matches!(opened.autostart_status, AutostartStatus::Enabled));
         let mut corrected = opened.values;
         corrected.autostart = true;
-        super::save_config(&state, opened.revision, corrected, false).unwrap();
+        super::save_config(&state, opened.revision, corrected, false, false).unwrap();
         assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
         assert_eq!(fs::read_to_string(path).unwrap(), "autostart = true\n");
     }
@@ -875,9 +919,16 @@ mod tests {
         );
         let (send, recv) = mpsc::channel();
         prefs.values.log_file = Some(b.to_str().unwrap().into());
-        save(&state, prefs.revision, prefs.values, false, move |event| {
-            let _ = send.send(event);
-        })
+        save(
+            &state,
+            prefs.revision,
+            prefs.values,
+            false,
+            false,
+            move |event| {
+                let _ = send.send(event);
+            },
+        )
         .unwrap();
         // Drain duplicate notifications queued by a platform watcher.
         while old_events.try_recv().is_ok() {}
@@ -983,5 +1034,178 @@ mod tests {
             Err(PreferenceError::Conflict(_))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "hours = 7\n");
+    }
+
+    /// A state whose settings name the log file `log`, which holds `content`.
+    fn state_with_log(dir: &TempDir, log: &str, content: &str) -> AppState {
+        let path = dir.path().join("settings.toml");
+        let log = dir.path().join(log);
+        fs::write(&log, content).unwrap();
+        fs::write(&path, config_for(&log)).unwrap();
+        AppState::new(Config::load(path))
+    }
+
+    fn unrelated_refusal(result: Result<Preferences, PreferenceError>) -> MessageView {
+        match result {
+            Err(PreferenceError::Validation(failure))
+                if failure.localized.code == Code::UnrelatedLogFile =>
+            {
+                failure.localized
+            }
+            other => panic!("not refused as unrelated: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn changing_to_an_unrelated_file_needs_confirmation() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        let shopping = dir.path().join("shopping.txt");
+        fs::write(&shopping, "milk\n").unwrap();
+        let settings = fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        let opened = open(&state);
+        let mut changes = opened.values;
+        changes.log_file = Some(shopping.to_str().unwrap().into());
+
+        let refusal = unrelated_refusal(save_config(&state, opened.revision, changes.clone()));
+
+        assert_eq!(refusal.path, Some(shopping.display().to_string()));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("settings.toml")).unwrap(),
+            settings
+        );
+        assert_eq!(state.log_path(), dir.path().join("a.txt"));
+        // The dialog can confirm without reloading.
+        super::save_config(&state, opened.revision, changes, false, true).unwrap();
+        assert_eq!(state.log_path(), shopping);
+        assert_eq!(fs::read_to_string(&shopping).unwrap(), "milk\n");
+    }
+
+    #[test]
+    fn a_confirmed_unrelated_file_is_saved() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        let shopping = dir.path().join("shopping.txt");
+        fs::write(&shopping, "milk\n").unwrap();
+        let opened = open(&state);
+        let mut changes = opened.values;
+        changes.log_file = Some(shopping.to_str().unwrap().into());
+
+        let saved = super::save_config(&state, opened.revision, changes, false, true).unwrap();
+
+        assert_eq!(
+            saved.values.log_file,
+            Some(shopping.to_str().unwrap().into())
+        );
+        assert_eq!(state.log_path(), shopping);
+    }
+
+    #[test]
+    fn saving_other_values_with_an_unrelated_log_does_not_ask() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "shopping.txt", "milk\n");
+        let opened = open(&state);
+        let mut changes = opened.values;
+        changes.hours = 7.0;
+
+        let saved = save_config(&state, opened.revision, changes).unwrap();
+
+        assert_eq!(saved.values.hours, 7.0);
+    }
+
+    #[test]
+    fn returning_to_an_unrelated_default_log_asks() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        let home = dir.path().join("home");
+        let default = home
+            .join(".local")
+            .join("share")
+            .join("gtimelog")
+            .join("timelog.txt");
+        fs::create_dir_all(default.parent().unwrap()).unwrap();
+        fs::write(&default, "milk\n").unwrap();
+        let env = Env {
+            var: &|_| None,
+            home: &home,
+            is_dir: &std::path::Path::is_dir,
+        };
+        let back = Settings {
+            log_file: None,
+            ..Settings::default()
+        };
+
+        let refusal = check_unrelated_log(&state.lock(), &back, &env, false).unwrap_err();
+        let PreferenceError::Validation(failure) = refusal else {
+            panic!("not a validation failure");
+        };
+        assert_eq!(failure.localized.code, Code::UnrelatedLogFile);
+        assert_eq!(failure.localized.path, Some(default.display().to_string()));
+        check_unrelated_log(&state.lock(), &back, &env, true).unwrap();
+    }
+
+    #[test]
+    fn a_tilde_path_to_the_current_unrelated_log_does_not_ask() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(home.join("shopping.txt"), "milk\n").unwrap();
+        fs::write(&path, config_for(&home.join("shopping.txt"))).unwrap();
+        let state = AppState::new(Config::load(path));
+        let env = Env {
+            var: &|_| None,
+            home: &home,
+            is_dir: &std::path::Path::is_dir,
+        };
+        let tilde = Settings {
+            log_file: Some("~/shopping.txt".into()),
+            ..Settings::default()
+        };
+
+        check_unrelated_log(&state.lock(), &tilde, &env, false).unwrap();
+    }
+
+    #[test]
+    fn a_path_the_check_cannot_compare_is_left_to_saving() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        // Below a file: comparing it fails with another error than NotFound.
+        // On Windows, a name with a line break fails the same way.
+        let below_file = Settings {
+            log_file: Some(dir.path().join("a.txt").join("child.txt")),
+            ..Settings::default()
+        };
+
+        let checked =
+            with_system_env(|env| check_unrelated_log(&state.lock(), &below_file, env, false));
+
+        assert!(checked.is_ok(), "{checked:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_new_log_does_not_ask() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        let locked = dir.path().join("locked.txt");
+        fs::write(&locked, "milk\n").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let opened = open(&state);
+        let mut changes = opened.values;
+        changes.log_file = Some(locked.to_str().unwrap().into());
+
+        // Root reads it anyway: then there is nothing to test.
+        if fs::File::open(&locked).is_ok() {
+            return;
+        }
+
+        // Saving reports the file as it did before, without asking.
+        if let Err(PreferenceError::Validation(failure)) =
+            save_config(&state, opened.revision, changes)
+        {
+            assert_ne!(failure.localized.code, Code::UnrelatedLogFile);
+        }
     }
 }

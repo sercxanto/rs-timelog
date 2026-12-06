@@ -48,6 +48,9 @@ export const de = {
   welcome: 'Willkommen bei rs-timelog',
   logFile: 'Logdatei',
   chooseLogFile: 'Logdatei auswählen',
+  textFiles: 'Textdateien',
+  allFiles: 'Alle Dateien',
+  useAnyway: 'Trotzdem verwenden',
   useLogFile: (path: string) => `${path} verwenden`,
   createLogFile: (path: string) => `Neue Datei unter ${path} anlegen`,
   chooseOtherFile: 'Andere Datei auswählen…',
@@ -228,5 +231,7 @@ export const de = {
         ? `Die Logdatei lässt sich aus ${path} nicht ermitteln. Verwende den Schlüssel log-file auf der obersten Ebene.`
         : `Der Schlüssel „${field}“ in ${path} gibt die Logdatei nicht eindeutig an. Korrigiere oder entferne diese Einstellung. Der Schlüssel log-file auf der obersten Ebene legt die Logdatei fest.`,
     settingsRead: ({ path }) => `Die Einstellungsdatei ${path} konnte nicht gelesen werden.`,
+    unrelatedLogFile: ({ path }) =>
+      `${path} enthält keine Einträge eines Zeitlogs. Neue Einträge würden an diese Datei angehängt.`,
   } satisfies Record<MessageCode, (message: MessageView) => string>,
 } satisfies typeof en

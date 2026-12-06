@@ -8,8 +8,8 @@ use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use tempfile::tempdir;
 use timelog_core::{AppendError, DEFAULT_VIRTUAL_MIDNIGHT, parse_log, platform_line_ending};
 use timelog_file::{
-    AppendFileError, LogFileStatus, WriteOutcome, append_entry, create_log_file, log_file_status,
-    read_log,
+    AppendFileError, LogFileStatus, WriteOutcome, append_entry, create_log_file, is_unrelated_log,
+    log_file_status, read_log,
 };
 
 /// A time in November 2026.
@@ -348,4 +348,45 @@ fn log_file_status_reports_what_it_cannot_tell() {
     symlink("a", dir.path().join("b")).unwrap();
 
     assert!(log_file_status(&path).is_err());
+}
+
+/// Whether a file holding `bytes` counts as unrelated to a time log.
+fn unrelated(bytes: &[u8]) -> bool {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("chosen.txt");
+    fs::write(&path, bytes).unwrap();
+    is_unrelated_log(&path).unwrap()
+}
+
+#[test]
+fn unrelated_text_without_entries() {
+    assert!(unrelated(b"milk\neggs\n"));
+}
+
+#[test]
+fn comment_only_is_unrelated() {
+    assert!(unrelated(b"# notes\n"));
+}
+
+#[test]
+fn utf16_text_is_unrelated() {
+    assert!(unrelated(b"\xFF\xFEa\x00\n\x00"));
+}
+
+#[test]
+fn empty_blank_and_bom_only_are_not_unrelated() {
+    assert!(!unrelated(b""));
+    assert!(!unrelated(b"\n \r\n\t\n"));
+    assert!(!unrelated(b"\xEF\xBB\xBF\n"));
+}
+
+#[test]
+fn a_log_with_one_entry_among_junk_is_not_unrelated() {
+    assert!(!unrelated(b"junk\n2026-12-06 09:00: arrived\n"));
+}
+
+#[test]
+fn missing_file_is_not_unrelated() {
+    let dir = tempdir().unwrap();
+    assert!(!is_unrelated_log(&dir.path().join("nope.txt")).unwrap());
 }

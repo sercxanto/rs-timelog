@@ -166,6 +166,7 @@ pub fn complete(
     config: &mut Config,
     env: &Env,
     choice: &FirstStartChoice,
+    confirm_unrelated: bool,
 ) -> Result<(), CommandError> {
     let Some(import) = &config.first_start else {
         return Err(CommandError::io(
@@ -201,6 +202,12 @@ pub fn complete(
         FirstStartChoice::UseExisting { path } => {
             let path = chosen_path(path, env)?;
             require_file(&path)?;
+            if !confirm_unrelated && is_unrelated(&path)? {
+                return Err(CommandError::io(
+                    format!("{} contains no log entries", path.display()),
+                    MessageView::new(Code::UnrelatedLogFile).with_path(path.display()),
+                ));
+            }
             path
         }
         FirstStartChoice::CreateNew { path } => {
@@ -282,6 +289,19 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
         CommandError::io(issue.message, issue.localized)
     })?;
     Ok(path)
+}
+
+/// Whether the file at `path` looks unrelated to a time log, see
+/// [`timelog_file::is_unrelated_log`].
+fn is_unrelated(path: &Path) -> Result<bool, CommandError> {
+    timelog_file::is_unrelated_log(path).map_err(|error| {
+        CommandError::io(
+            format!("Could not use log file {}: {error}", path.display()),
+            MessageView::new(Code::FirstStartUseLog)
+                .with_path(path.display())
+                .with_detail(error),
+        )
+    })
 }
 
 fn require_file(path: &Path) -> Result<(), CommandError> {
@@ -450,7 +470,17 @@ mod tests {
             config: &mut Config,
             choice: &FirstStartChoice,
         ) -> Result<(), CommandError> {
-            self.env(|env| complete(config, env, choice))
+            self.complete_with(config, choice, false)
+        }
+
+        /// [`Self::complete`], with an unrelated file confirmed or not.
+        fn complete_with(
+            &self,
+            config: &mut Config,
+            choice: &FirstStartChoice,
+            confirm_unrelated: bool,
+        ) -> Result<(), CommandError> {
+            self.env(|env| complete(config, env, choice, confirm_unrelated))
         }
 
         /// Everything below the directory, to see that nothing has appeared.
@@ -705,7 +735,7 @@ mod tests {
             path: info.default_new_path,
         };
         system
-            .env_with(&vars, |env| complete(&mut config, env, &choice))
+            .env_with(&vars, |env| complete(&mut config, env, &choice, false))
             .unwrap();
 
         assert_eq!(fs::read(&log).unwrap(), b"");
@@ -731,7 +761,7 @@ mod tests {
         };
         let before = system.tree();
         let error = system
-            .env_with(&vars, |env| complete(&mut config, env, &choice))
+            .env_with(&vars, |env| complete(&mut config, env, &choice, false))
             .unwrap_err();
         assert_eq!(error.message, format!("Not an absolute path: {relative:?}"));
         assert_eq!(system.tree(), before);
@@ -740,7 +770,7 @@ mod tests {
 
         system
             .env_with(&vars, |env| {
-                complete(&mut config, env, &use_existing(&other))
+                complete(&mut config, env, &use_existing(&other), false)
             })
             .unwrap();
         assert_eq!(saved(&config).log_file, Some(other));
@@ -896,6 +926,55 @@ mod tests {
             }
         );
         assert_eq!(fs::read_to_string(&log).unwrap(), LOG);
+    }
+
+    #[test]
+    fn an_unrelated_existing_file_needs_confirmation() {
+        let system = System::new();
+        let file = system.write("shopping.txt", "milk\n");
+        let mut config = system.config();
+        system.first_start(&mut config, None);
+        let before = system.tree();
+
+        let error = system
+            .complete_with(&mut config, &use_existing(&file), false)
+            .unwrap_err();
+
+        assert_eq!(error.localized.code, Code::UnrelatedLogFile);
+        assert_eq!(error.localized.path, Some(file.display().to_string()));
+        assert!(config.first_start.is_some());
+        assert_eq!(system.tree(), before);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "milk\n");
+    }
+
+    #[test]
+    fn a_confirmed_unrelated_file_is_used() {
+        let system = System::new();
+        let file = system.write("shopping.txt", "milk\n");
+        let mut config = system.config();
+        system.first_start(&mut config, None);
+
+        system
+            .complete_with(&mut config, &use_existing(&file), true)
+            .unwrap();
+
+        assert_eq!(saved(&config).log_file, Some(file.clone()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "milk\n");
+    }
+
+    #[test]
+    fn creating_a_new_file_never_asks() {
+        let system = System::new();
+        let file = system.write("shopping.txt", "milk\n");
+        let mut config = system.config();
+        system.first_start(&mut config, None);
+
+        system
+            .complete_with(&mut config, &create_new(&file), false)
+            .unwrap();
+
+        assert_eq!(saved(&config).log_file, Some(file.clone()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "milk\n");
     }
 
     #[test]
@@ -1100,7 +1179,7 @@ mod tests {
         ];
         let before = system.tree();
         for choice in choices {
-            let error = complete(&mut config, &env, &choice).unwrap_err();
+            let error = complete(&mut config, &env, &choice, false).unwrap_err();
             assert_eq!(error.kind, CommandErrorKind::Io);
             assert!(
                 error.message.contains("not valid Unicode"),
