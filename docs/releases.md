@@ -55,6 +55,11 @@ suffix such as `0.1.0-rc.1`, becomes a GitHub **prerelease**: public and downloa
 marked as the latest release. A version without suffix, such as `0.1.0`, becomes a regular
 release. Either way the tag job publishes immediately, so a trial tag publishes too.
 
+Inside the `.deb`, the CI writes such a version with a tilde (`0.1.0~rc.1`), because in Debian
+versions a hyphen starts the package revision and dpkg would otherwise order `0.1.0-rc.1` after
+`0.1.0`. [deb-version.sh](../.github/scripts/deb-version.sh) does this after the Tauri build; the
+file name keeps the hyphen. A local `tauri build` does not run it.
+
 A tag that has been pushed to GitHub is never reused, not even after a failed tag run: fix the
 problem, raise the version (for example to `0.1.0-rc.2`) and tag that. A partially created
 release may be deleted, its tag stays.

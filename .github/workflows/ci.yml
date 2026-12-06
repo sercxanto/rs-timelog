@@ -244,6 +244,8 @@ jobs:
           printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" "$work/AppRun-x86_64" | sha256sum --check
           install -m 755 "$work/AppRun-x86_64" "$cache/AppRun-x86_64"
           npm run tauri build -- --bundles deb,appimage -- --locked
+          # dpkg orders 0.1.0-rc.1 after 0.1.0; the package gets 0.1.0~rc.1.
+          ../.github/scripts/deb-version.sh "../target/release/bundle/deb/rs-timelog_${VERSION}_amd64.deb"
           artifact=$(realpath "../target/release/bundle/appimage/rs-timelog_${VERSION}_amd64.AppImage")
           (
             cd "$work"
