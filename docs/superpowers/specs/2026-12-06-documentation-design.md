@@ -2,8 +2,9 @@
 
 Date: 2026-12-06
 
-Status: proposed; the owner selected the structure below and requested screenshots.
-The written design still needs approval before implementation.
+Status: approved by the owner on 2026-12-06, including the document structure
+and real application screenshots. The independent builder check found no
+important questions left.
 
 ## Intent
 
@@ -50,19 +51,19 @@ would add maintenance without helping this personal-use stage.
 
 ## Document ownership
 
-| File | Maintained content |
-| --- | --- |
-| `README.md` | Purpose, main benefits, genuine main-window screenshot, brief entry example, honest development status, installation entry point, guide links and license. Aim for 100–150 lines; clarity takes precedence over a hard limit. |
-| `docs/installation.md` | Current ways to obtain test builds, package names, platform installation, unsigned-package guidance, AppImage integration and installation troubleshooting. Describe a release download only if a release actually exists. |
-| `docs/usage.md` | First-start walkthrough, entries, corrections, suggestions, navigation, search, footer, reports, gtimelog behavior differences and relevant operational limitations. Include a report screenshot. |
-| `docs/settings.md` | Settings dialog, desktop controls and autostart, log/configuration paths, gtimelog import details, TOML reference and invalid-settings recovery. Usage links here for path-resolution details. |
-| `docs/cli.md` | CLI acquisition, platform commands, comparison with gtimelog, totals, append examples and CLI limitations. |
-| `CONTRIBUTING.md` | Project authority and design references, ground rules, every log-file invariant, concise architecture map, standard setup/build/check commands, required-check policy and task-specific links. Aim for about 100–150 lines without weakening rules. |
-| `docs/development.md` | Native/container setup, isolated app startup, generated bindings, dependency/tool updates and cache cleanup. |
-| `docs/testing.md` | Detailed lint/test commands, compatibility, E2E, package smoke checks and Windows cross-compilation checks, with platform prerequisites and safety constraints. |
-| `docs/releases.md` | CI behavior, package-build commands, artifact conventions, versioning and the release procedure. Link installation's canonical package-file table rather than duplicating it. |
-| `docs/open-points.md` | Only outstanding bugs, unverified checks and deferred improvements, with stable item identifiers, impact, completion criteria and evidence/source when useful. |
-| `docs/history/acceptance.md` | Concise dated acceptance records and important evidence links, clearly scoped to the tested commits, platforms and intentionally omitted checks. |
+| File                         | Maintained content                                                                                                                                                                                                                                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`                  | Purpose, main benefits, genuine main-window screenshot, brief entry example, honest development status, installation entry point, guide links and license. Aim for 100–150 lines; clarity takes precedence over a hard limit.                       |
+| `docs/installation.md`       | Current ways to obtain test builds, package names, platform installation, unsigned-package guidance, AppImage integration and installation troubleshooting. Describe a release download only if a release actually exists.                          |
+| `docs/usage.md`              | First-start walkthrough, entries, corrections, suggestions, navigation, search, footer, reports, gtimelog behavior differences and relevant operational limitations. Include a report screenshot.                                                   |
+| `docs/settings.md`           | Settings dialog, desktop controls and autostart, log/configuration paths, gtimelog import details, TOML reference and invalid-settings recovery. Usage links here for path-resolution details.                                                      |
+| `docs/cli.md`                | CLI acquisition, platform commands, comparison with gtimelog, totals, append examples and CLI limitations.                                                                                                                                          |
+| `CONTRIBUTING.md`            | Project authority and design references, ground rules, every log-file invariant, concise architecture map, standard setup/build/check commands, required-check policy and task-specific links. Aim for about 100–150 lines without weakening rules. |
+| `docs/development.md`        | Native/container setup, isolated app startup, generated bindings, dependency/tool updates and cache cleanup.                                                                                                                                        |
+| `docs/testing.md`            | Detailed lint/test commands, compatibility, E2E, package smoke checks and Windows cross-compilation checks, with platform prerequisites and safety constraints.                                                                                     |
+| `docs/releases.md`           | CI behavior, package-build commands, artifact conventions, versioning and the release procedure. Link installation's canonical package-file table rather than duplicating it.                                                                       |
+| `docs/open-points.md`        | Only outstanding bugs, unverified checks and deferred improvements, with stable item identifiers, impact, completion criteria and evidence/source when useful.                                                                                      |
+| `docs/history/acceptance.md` | Concise dated acceptance records and important evidence links, clearly scoped to the tested commits, platforms and intentionally omitted checks.                                                                                                    |
 
 No additional index page is needed: README and CONTRIBUTING provide navigation.
 Preserve AGENTS.md and CLAUDE.md as short pointers to CONTRIBUTING. Repair relative
