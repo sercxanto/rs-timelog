@@ -29,6 +29,15 @@ function choices() {
     .map((radio) => (radio.checked ? '* ' : '') + radio.labels?.[0].textContent)
 }
 
+/** How the first start refuses the file at `path` as unrelated to a time log. */
+function unrelated(path: string) {
+  return {
+    kind: 'io',
+    message: `${path} contains no log entries`,
+    localized: { code: 'unrelatedLogFile', path, value: null, detail: null, field: null },
+  }
+}
+
 const continueButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Continue' })
 const chooseButton = () =>
   screen.getByRole<HTMLButtonElement>('button', { name: 'Choose other file…' })
@@ -80,6 +89,10 @@ describe('FirstStart', () => {
       title: 'Choose log file',
       multiple: false,
       directory: false,
+      filters: [
+        { name: 'Text files', extensions: ['txt'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
     })
     expect(choices()).toEqual([
       `Use ${OLD}`,
@@ -151,6 +164,31 @@ describe('FirstStart', () => {
     expect(onDone).toHaveBeenCalledOnce()
   })
 
+  it('asks_before_using_an_unrelated_file', async () => {
+    const { user, onDone } = setup({ candidates: [OLD] })
+    vi.mocked(completeFirstStart).mockRejectedValueOnce(unrelated(OLD))
+    await user.click(continueButton())
+    expect(screen.getByRole('alert').textContent).toContain(
+      `${OLD} contains no time log entries. New entries would be appended to it.`,
+    )
+    expect(onDone).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Use anyway' }))
+    expect(completeFirstStart).toHaveBeenLastCalledWith({ kind: 'useExisting', path: OLD }, true)
+    expect(onDone).toHaveBeenCalledOnce()
+  })
+
+  it('changing_the_choice_clears_the_unrelated_notice', async () => {
+    const { user } = setup({ candidates: [OLD, XDG] })
+    vi.mocked(completeFirstStart).mockRejectedValueOnce(unrelated(OLD))
+    await user.click(continueButton())
+    expect(screen.getByRole('button', { name: 'Use anyway' })).toBeTruthy()
+
+    await user.click(screen.getByRole('radio', { name: `Use ${XDG}` }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Use anyway' })).toBeNull()
+  })
+
   it('does_nothing_else_while_it_is_completing', async () => {
     const pending = deferred<void>()
     const { user, onDone } = setup({ candidates: [OLD] })
@@ -213,5 +251,9 @@ it('renders the German first start and uses the same language for the picker tit
     title: 'Logdatei auswählen',
     multiple: false,
     directory: false,
+    filters: [
+      { name: 'Textdateien', extensions: ['txt'] },
+      { name: 'Alle Dateien', extensions: ['*'] },
+    ],
   })
 })
