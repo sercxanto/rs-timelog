@@ -42,7 +42,7 @@ Releases stay in the `0.x` series for now. A release is made by a tag:
    ```
 
 2. Commit both files and get the commit into `main`.
-3. Tag that commit `v<version>`, for example `v0.2.0` for version `0.2.0`, and push the tag.
+3. Tag that commit `v<version>`, for example `v0.1.0-rc.1` for version `0.1.0-rc.1`, and push the tag.
 
 The workflow then builds the packages and creates a GitHub release with generated notes and the
 files listed in the [installation guide](installation.md#packages), without the command line tool. It fails if
@@ -50,11 +50,19 @@ tag and version differ, or if one of the files is missing. The names of these fi
 the command line tool are written out in the workflow, so change them there and in the installation guide
 together.
 
-The tag job publishes a **prerelease** immediately: it is public and downloadable, but not
-marked as the latest release. A trial tag therefore publishes too. `--verify-tag` makes the job
-fail instead of creating a tag that is missing on GitHub. Tag runs restore and save no caches,
-so the packages are built from scratch. A running tag run is never cancelled; a newer run
-of the same tag waits for it, and GitHub keeps only the newest waiting run. A new push to a pull request cancels its older run. Every job has a time limit,
-sized for a build without caches. The tag-only publication path still needs its first
+Versions follow [Semantic Versioning](https://semver.org/). A pre-release version, one with a
+suffix such as `0.1.0-rc.1`, becomes a GitHub **prerelease**: public and downloadable, but not
+marked as the latest release. A version without suffix, such as `0.1.0`, becomes a regular
+release. Either way the tag job publishes immediately, so a trial tag publishes too.
+
+A tag that has been pushed to GitHub is never reused, not even after a failed tag run: fix the
+problem, raise the version (for example to `0.1.0-rc.2`) and tag that. A partially created
+release may be deleted, its tag stays.
+
+`--verify-tag` makes the job fail instead of creating a tag that is missing on GitHub. Tag runs
+restore and save no caches, so the packages are built from scratch. A running tag run is never
+cancelled; a newer run of the same tag waits for it, and GitHub keeps only the newest waiting
+run. A new push to a pull request cancels its older run. Every job has a time limit, sized for a
+build without caches. The tag-only publication path still needs its first
 end-to-end verification; see [open points](open-points.md). Do not push a tag as part of
 ordinary development.

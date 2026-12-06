@@ -433,5 +433,11 @@ jobs:
             "dist/rs-timelog_${VERSION}_universal.app.zip"
           )
           ls -l "${files[@]}"
+          # A SemVer pre-release version (with a suffix such as -rc.1) makes a
+          # prerelease; a plain version makes a regular release.
+          flags=(--verify-tag)
+          if [[ $VERSION == *-* ]]; then
+            flags+=(--prerelease)
+          fi
           gh release create "$TAG" --title "rs-timelog $VERSION" --generate-notes \
-            --prerelease --verify-tag "${files[@]}"
+            "${flags[@]}" "${files[@]}"
