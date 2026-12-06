@@ -24,6 +24,7 @@
     "active": true,
     "targets": ["deb", "appimage", "nsis", "app", "dmg"],
     "license": "Apache-2.0",
+    "publisher": "Georg Lutz",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",

@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+authors.workspace = true
 
 # The suffix keeps the names of library and binary apart, which Windows needs:
 # https://github.com/rust-lang/cargo/issues/8519

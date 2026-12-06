@@ -7,6 +7,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/sercxanto/rs-timelog"
+authors = ["Georg Lutz <georg-com@georglutz.de>"]
 
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
