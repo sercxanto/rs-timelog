@@ -100,6 +100,10 @@ select {
   margin: 0;
 }
 
+.banner button {
+  margin-top: 0.4rem;
+}
+
 .banner-warning {
   background: var(--warning);
 }
