@@ -24,7 +24,16 @@ const tomorrow = logView({
 })
 /** Today with the entry that has just been added. */
 const addedDay = dayView({
-  entries: [{ line: 1, time: '09:30', durationMinutes: 30, text: 'added', kind: 'work' }],
+  entries: [
+    {
+      line: 1,
+      startTime: '09:00',
+      time: '09:30',
+      durationMinutes: 30,
+      text: 'added',
+      kind: 'work',
+    },
+  ],
 })
 const added = logView({ entries: addedDay.entries })
 

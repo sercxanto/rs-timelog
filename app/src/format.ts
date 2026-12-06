@@ -1,3 +1,8 @@
+/** Formats a nonnegative duration in minutes as hours and minutes. */
+export function formatDuration(minutes: number): string {
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
 /** Formats a number of minutes, which must not be negative, as `H:MM`. */
 export function formatMinutes(min: number): string {
   const minutes = String(min % 60).padStart(2, '0')

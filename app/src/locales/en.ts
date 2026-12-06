@@ -73,7 +73,7 @@ export const en = {
   dayTime: (time: string, context: string) => `${time} (${context})`,
   workLeft: (time: string, until: string) => `Time left: ${time} (until ${until})`,
   workOvertime: (finishedAt: string, overtime: string) =>
-    `Time left: 0:00 (should have finished at ${finishedAt}, ${overtime} overtime)`,
+    `Time left: 0 h 0 min (should have finished at ${finishedAt}, ${overtime} overtime)`,
   officeLeft: (present: string, left: string) => `At office: ${present} (${left} left)`,
   officeOvertime: (present: string, overtime: string) =>
     `At office: ${present} (${overtime} overtime)`,
