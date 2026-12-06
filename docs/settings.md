@@ -37,7 +37,9 @@ uses, so check the selection.
 
 You can also:
 
-- pick any existing file with **Choose other file…**
+- pick your intended existing time log, or an empty file created for that purpose,
+  with **Choose other file…**. The picker does not check log content; do not select
+  an unrelated document, because later entries would be appended to it.
 - select **Create new file at …**, which creates `timelog.txt` in gtimelog's folder, along with the
   folder if it is missing. gtimelog finds the file there, also if you install it later. This choice
   is preselected if nothing was found, and not shown if that file already exists.

@@ -5,6 +5,9 @@ The [README](README.md) introduces the application to users.
 
 ## Project authority
 
+Write design documents and implementation plans in English. Use the actual localized
+UI text when documenting or testing a translation.
+
 - The [version 1 design](docs/superpowers/specs/2026-11-26-rs-timelog-design.md) is binding.
   The [briefing](rs-timelog-briefing.md), especially “Fakten zu gtimelog”, is part of it;
   the design wins where they differ. Behave like gtimelog 0.12 unless a design specifies otherwise.

@@ -7,6 +7,10 @@ collected in that document; no skipped test is inferred to have passed.
 
 ## Foundation and stage 3
 
+- On the owner's Mac on 2026-11-28, a native build ran, picked up external editor
+  changes, refused pasted text containing two lines, opened its file dialog and
+  showed correct sample totals; Rust tests passed. The exact build commit was not
+  recorded in that note, and text dropping was not tested.
 - The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942458)
   for `dca8e0f` built installable test packages for all three systems with all jobs green.
 - [Stage 3 CI](https://github.com/sercxanto/rs-timelog/actions/runs/46284654270)

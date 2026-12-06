@@ -126,12 +126,16 @@ The helper starts a private D-Bus/Xvfb session and temporary HOME/settings/log,
 refuses occupied driver ports 4544/4545, and checks that Rust reads only the copied
 sample file. The settings template's `@LOG_FILE@` is substituted in that temporary
 copy. It does not register autostart, touch real logs or attach to another instance.
+Loopback WebDriver requests bypass inherited HTTP proxies.
 
 It selects the sample day through the UI and verifies 285 minutes of work and 45
 minutes of breaks. The main window is 1000 × 600 pixels; the report capture uses
 1000 × 700 so its preview is readable. Both PNGs are written to `docs/images/`.
 The sample log's hash must be unchanged after capture. The private processes and
 profile are cleaned up when the helper exits.
+Both images are staged privately and replaced only after the displayed day, report
+period/style/date and log hash pass verification; a failed refresh preserves the
+previous pair.
 
 Keep the sample date within a month of the capture date; when refreshing later,
 change all fixture dates to a recent fixed day while retaining the times and
@@ -160,6 +164,16 @@ mise exec -- cargo autoprune status
 mise exec -- cargo autoprune --max-size 10G
 mise exec -- cargo autoprune status
 ```
+
+If the tool says it cannot find Cargo profile directories in a known build cache,
+check its layout before treating it as empty. Version 0.1.2 recognizes a profile
+by `.cargo-lock` or `.cargo-build-lock` and a `CACHEDIR.TAG` in an ancestor directory.
+A missing `/var/cache/cargo-target/CACHEDIR.TAG` caused this failure in the dev
+container even with build output present. Restore the standard Cargo cache tag
+only after confirming the directory is the intended Cargo build cache, then run
+`status` again before cleanup. Its first line is
+`Signature: 8a477f597d28d172789f06886806bc55`. The wrapper-not-configured notice is
+informational for these manual commands; it does not require adding a wrapper.
 
 The commands use `CARGO_TARGET_DIR` when set (`/var/cache/cargo-target` in the dev container),
 otherwise `./target`. Cleanup covers all projects sharing that directory. The budget is **10 GiB

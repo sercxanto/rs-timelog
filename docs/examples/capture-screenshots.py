@@ -16,10 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT, NATIVE_PORT = 4544, 4545
+LOCAL_HTTP = build_opener(ProxyHandler({}))
 
 
 def wait_for(check, description):
@@ -38,7 +39,7 @@ def request(method, endpoint, body=None):
         data=None if body is None else json.dumps(body).encode(),
         headers={"Content-Type": "application/json"}, method=method,
     )
-    with urlopen(req, timeout=30) as response:
+    with LOCAL_HTTP.open(req, timeout=30) as response:
         return json.load(response)["value"]
 
 
@@ -103,10 +104,12 @@ def capture(application):
             view = execute(view_script, sample.isoformat())
             assert view["logPath"] == str(log), "The app selected an unexpected log."
             assert view["totals"] == {"workMinutes": 285, "slackMinutes": 45}, view["totals"]
+            assert execute("return document.querySelector('h1').textContent") == view["periodLabel"], "The displayed day differs from the sample day."
             wait_for(lambda: execute("return document.querySelector('table').textContent.includes('Coffee **')"),
                      "sample activities")
             images = ROOT / "docs/images"
-            images.mkdir(exist_ok=True)
+            staged = folder / "images"
+            staged.mkdir()
 
             def screenshot(name):
                 # WebKit's WebDriver screenshot can hang with an HTML modal open.
@@ -128,7 +131,7 @@ def capture(application):
                     int(geometry["WIDTH"]), int(geometry["HEIGHT"]),
                 )
                 assert pixels is not None, "The native app window has no pixels."
-                pixels.savev(str(images / name), "png", [], [])
+                pixels.savev(str(staged / name), "png", [], [])
                 print(f"Captured {name} from the native window.", flush=True)
 
             screenshot("main-window.png")
@@ -136,9 +139,28 @@ def capture(application):
             execute("document.querySelector('[data-menu-action=reports]').click()")
             preview = "document.querySelector('textarea[aria-label=\"Report preview\"]')?.value || ''"
             wait_for(lambda: "Mail" in execute("return " + preview), "the report preview")
-            assert "Project Atlas" in execute("return " + preview)
+            controls = execute("return [...document.querySelectorAll('dialog select')].map(select => select.value)")
+            assert controls == ["day", "categorized"], f"Unexpected report period/style: {controls}"
+            report_text = execute("return " + preview)
+            assert report_text.startswith(f"Daily report ({sample})"), "The report date differs from the sample."
+            assert "Project Atlas" in report_text
             screenshot("report.png")
             assert hashlib.sha256(log.read_bytes()).digest() == original, "Capture changed the sample log."
+            # Publish neither image until both captures and every check have passed.
+            # Keep copies so a filesystem error during replacement can restore the pair.
+            images.mkdir(exist_ok=True)
+            previous = {name: (images / name).read_bytes() if (images / name).exists() else None
+                        for name in ("main-window.png", "report.png")}
+            try:
+                for name in previous:
+                    shutil.copyfile(staged / name, images / name)
+            except OSError:
+                for name, content in previous.items():
+                    if content is None:
+                        (images / name).unlink(missing_ok=True)
+                    else:
+                        (images / name).write_bytes(content)
+                raise
             print(f"Captured both native screenshots; sample log unchanged ({sample}).")
         finally:
             try:

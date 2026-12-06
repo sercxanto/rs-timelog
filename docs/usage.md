@@ -4,8 +4,8 @@
 
 ## First start
 
-The first launch asks which log file to use. Check the proposed file, choose another
-existing file, or create a new `timelog.txt` at the suggested location. If you already
+The first launch asks which log file to use. Check the proposed file, choose your
+intended existing time log, or create a new `timelog.txt` at the suggested location. If you already
 use gtimelog, select its file to keep your history. Use the two programs one at a time.
 
 The dialog also shows any settings imported from gtimelog. **Continue** saves your
@@ -32,8 +32,11 @@ starting with a UTF-16 byte order mark cannot be appended to; save it as UTF-8 f
 ## Adding entries
 
 Type what you have done into the field below the daily totals and press Enter or **Add**. The entry
-ends now, and the field is empty at once, so you can go on typing. An entry is one line. Pasting or dropping text with a line break between its parts
-inserts nothing and explains why. Line breaks at the start or end are trimmed.
+ends now, and the field is empty at once, so you can go on typing. An entry is one line.
+Pasting text with a line break between its parts inserts nothing and explains why.
+Line breaks at the start or end are trimmed. Text dropped into the field uses the same
+validation when the platform delivers it. Native text dropping on Windows and macOS
+is still [unverified](open-points.md#unverified-checks).
 
 `**` in the text marks slacking, `***` an entry that counts towards neither total.
 

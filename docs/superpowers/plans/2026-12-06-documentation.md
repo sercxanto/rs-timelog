@@ -174,23 +174,23 @@ sample log, descriptive alt text, Linux captions and a refresh recipe with prove
 **Interfaces:** Consumes Tasks 1–4. Produces a coherent documented current state,
 reviewable diff and an evidence-based handoff.
 
-- [ ] Implement a temporary local Markdown link/fragment check outside the repository
+- [x] Implement a temporary local Markdown link/fragment check outside the repository
       (no new dependency): resolve relative paths from each source file, decode URL
       fragments, recognize GitHub heading slugs including duplicates, skip fenced code
       examples/external URLs, and include image references. Run it over tracked Markdown;
       distinguish pre-existing historical issues from new regressions and fix affected links.
-- [ ] Run the installed Prettier against changed Markdown only, using the existing
+- [x] Run the installed Prettier against changed Markdown only, using the existing
       app configuration: `mise -C app exec -- npx --no-install prettier --config .prettierrc --check <paths-relative-to-app>`.
       Format only the changed documents if needed. Do not introduce a formatter
       dependency or mass-format unrelated files.
-- [ ] Recheck the two source inventories, every contributor invariant, file ownership,
+- [x] Recheck the two source inventories, every contributor invariant, file ownership,
       current/unverified status distinctions, image captions and screenshot provenance.
       Read README as a prospective user and CONTRIBUTING as an agent starting a task.
-- [ ] Run `git diff --check`, inspect the final branch diff and worktree status, and
+- [x] Run `git diff --check`, inspect the final branch diff and worktree status, and
       confirm no app/config/dependency changes escaped the documentation scope.
-- [ ] Obtain an independent whole-branch review using the agreed execution workflow;
+- [x] Obtain an independent whole-branch review using the agreed execution workflow;
       resolve supported findings and repeat only affected checks. Commit any final fixes.
-- [ ] Report the new entry points, approximate entry-file sizes, screenshot locations,
+- [x] Report the new entry points, approximate entry-file sizes, screenshot locations,
       validation results and any remaining capture/check limitations. Do not push, merge,
       tag or publish as part of this documentation task.
 
@@ -205,3 +205,39 @@ link checks and visual inspection rather than product tests that mirror prose.
 Recommended execution: native implementation in this session, then an independent
 whole-branch review. The tasks share many links and editorial decisions, so keeping
 one implementer avoids repeated context loading and conflicting edits.
+
+## Execution outcome
+
+Completed on 2026-12-06 on `docs/reorganize-documentation`.
+
+- README: 99 lines; CONTRIBUTING: 131 lines. User and contributor procedures have
+  the focused homes above. Open points retain 27 grouped outstanding items; dated
+  acceptance evidence has a separate history.
+- Both real Linux images were inspected and captured successfully. A wrong report
+  style was reproduced as a failing negative check, then rejected without changing
+  either published image. An offline proxy-routing check failed before the fix and
+  passed with a proxy-disabled loopback opener. The positive capture passed again.
+- Independent whole-branch review completed. Material findings were corrected:
+  intended-log selection, isolated loopback HTTP, staged/verified image replacement,
+  localized-text instructions, native-drop uncertainty and CLI acceptance scope.
+- Local paths/fragments/images, formatting, preserved safety rules, helper syntax
+  and documentation-only scope were verified. Product behavior was unchanged; no
+  full product test matrix was rerun for prose/assets.
+- The owner's cache hint resolved cleanup: restoring the missing standard
+  `/var/cache/cargo-target/CACHEDIR.TAG` allowed cargo-autoprune 0.1.2 to recognize
+  the 5.0-GiB profile. Dry-run and cleanup removed 0 B with zero reported errors;
+  the 10-GiB budget and default grace period were retained. No wrapper was configured.
+- Deferred minor: the usage guide's `completion` link goes to the settings page
+  heading rather than directly to its TOML table. The target exists and the table
+  remains accessible.
+
+Implementation decisions: use the existing clean documentation branch rather
+than an additional worktree (less filesystem isolation); validate prose with
+inventories, links and source review instead of product TDD (prose accuracy relies
+on those checks); start the unchanged app build early (possible extra build time);
+restore only Tauri's incidental lockfile reference normalization (it can recur on
+future builds); keep an executable capture helper under docs/examples (one extra
+helper to maintain); use native GTK pixels after WebKit's modal snapshot timed out
+(refresh needs the documented Linux tools); preserve genuinely unverified native
+checks (they still need platform acceptance); leave full product regression
+coverage to normal CI because app sources did not change.
