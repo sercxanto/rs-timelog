@@ -53,8 +53,8 @@ together.
 The tag job publishes a **prerelease** immediately: it is public and downloadable, but not
 marked as the latest release. A trial tag therefore publishes too. `--verify-tag` makes the job
 fail instead of creating a tag that is missing on GitHub. Tag runs restore and save no caches,
-so the packages are built from scratch, and they are never cancelled; runs of the same tag
-queue. A new push to a pull request cancels its older run. Every job has a time limit,
+so the packages are built from scratch. A running tag run is never cancelled; a newer run
+of the same tag waits for it, and GitHub keeps only the newest waiting run. A new push to a pull request cancels its older run. Every job has a time limit,
 sized for a build without caches. The tag-only publication path still needs its first
 end-to-end verification; see [open points](open-points.md). Do not push a tag as part of
 ordinary development.
