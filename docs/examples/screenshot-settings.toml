@@ -1,0 +1,11 @@
+# The capture helper substitutes an absolute temporary path for this placeholder.
+log-file = '@LOG_FILE@'
+language = "en"
+virtual-midnight = "02:00"
+detail-level = "chronological"
+report-style = "categorized"
+hours = 8.0
+office-hours = 9.0
+completion = true
+autostart = false
+close-to-tray = false

@@ -1,0 +1,90 @@
+# Acceptance history
+
+These are dated records for specific builds, not a claim that every later build
+has the same native acceptance. Outstanding and deliberately skipped checks live
+in [open points](../open-points.md). The source is the owner/CI evidence formerly
+collected in that document; no skipped test is inferred to have passed.
+
+## Foundation and stage 3
+
+- On the owner's Mac on 2026-11-28, a native build ran, picked up external editor
+  changes, refused pasted text containing two lines, opened its file dialog and
+  showed correct sample totals; Rust tests passed. The exact build commit was not
+  recorded in that note, and text dropping was not tested.
+- The [first CI run](https://github.com/sercxanto/rs-timelog/actions/runs/46171942458)
+  for `dca8e0f` built installable test packages for all three systems with all jobs green.
+- [Stage 3 CI](https://github.com/sercxanto/rs-timelog/actions/runs/46284654270)
+  built the packages for `172e3eb`. The owner accepted weekly navigation/search,
+  both report styles, custom dates, clipboard, saving/cancellation and log protection
+  on macOS 26.7.3 (Apple Silicon, synthetic log).
+- On 2026-11-30, Windows 25H2 (26200.9974) acceptance covered weekly navigation/search,
+  preview/clipboard/saving, cancellation and log protection; installed and portable
+  apps both started. An isolated Linux X11 debug build also matched preview,
+  clipboard and saved report bytes without changing the synthetic log.
+- On 2026-11-30, a local comparison using the owner's real log matched gtimelog
+  0.12.0 work and slacking totals for day, week and month, at virtual midnights
+  02:00 and 00:00. No real log data was committed.
+- Linux second-start behavior was checked with a D-Bus session: status 0 and the
+  original instance remained. Without a bus, two instances could run. This remains
+  a documented [desktop constraint](../usage.md#known-limitations).
+
+## Stage 4 accepted 2026-12-04
+
+Stage 4 was accepted and closed for commit
+`bc34db594cc57d44b0a94198794010375d59fe6b` in
+[CI run 47180379656](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656).
+[PR #5](https://github.com/sercxanto/rs-timelog/pull/5) has since merged.
+
+- **Windows:** the owner confirmed all desktop checks passed.
+- **Ubuntu 22.04 GNOME:** the owner accepted the updated .deb and confirmed that
+  AppImage rendered when started from the command line.
+- **macOS:** CI verified Window → Show Window and Control+0 restored the closed
+  window in the English DMG and German ZIP.
+  [Bundle job](https://github.com/sercxanto/rs-timelog/actions/runs/47180379656/job/144522571993)
+
+Explicitly skipped: GNOME cold launch from a pinned favorite after AppImage integration;
+macOS hidden-window restoration after a live language change, and enabled/disabled
+autostart across real sign-ins. These are still OP-007, not passed checks.
+
+## Earlier stage 4 package evidence
+
+[CI run 46818133605](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605)
+built and exercised all six version-0.1.0 package files for
+`adc9113b6340c7bc90c974a52952789fc78a8fd5`. The checked-out PR merge commit was
+`568690bfd6dd046bacfc71fd55d72c99e5738be3`; both had tree
+`73a2299bfea935ec6b95d4d3c13a790ad1f83ff3`.
+
+| Platform                             | Recorded checks and evidence                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ubuntu 22.04.5 x86_64/X11, .deb      | Fresh-runner apt install; installed desktop launch in Openbox; default close exits; geometry persistence; close-to-tray hides; second launch restores focus and permits immediate entry. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289)                                                                                        |
+| Ubuntu AppImage                      | FUSE launch in full Xfce; GSettings source/work goal import; host Mousepad edits detected; visible virtual-day rollover in a separate Openbox session. Launcher digest checked. [Linux package job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143253654289), [build job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252208241) |
+| macOS 26.7.2 (25G332), Apple Silicon | DMG/ZIP contained arm64 and x86_64 slices, passed ad-hoc signature verification and opened native windows on arm64. Intel execution was not demonstrated by this runner. [macOS job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252209953)                                                                                                                |
+| Windows Server 2025 x64 (10.0.26100) | NSIS/portable startup, default close, enabled tray option, Escape/focus, hide and second-start foreground restoration, entry focus via UI Automation. [Windows job](https://github.com/sercxanto/rs-timelog/actions/runs/46818133605/job/143252250519)                                                                                                                                 |
+
+The AppImage report sample (`08:00 arrived`, `08:30 Project: Review -- team`,
+`08:45 Coffee **`) yielded 30 minutes of work and 15 of break. English and German
+preview/clipboard/new UTF-8 file matched byte for byte; the log remained unchanged.
+
+Earlier GNOME testing found a white web view with working native menus and a
+missing declared WebKit dependency. Apt repair resolved the package state; the
+original cause was not established. A favorite pinned from a raw AppImage window
+failed after exit, while the registered desktop entry cold-launched twice on
+isolated X11. A November macOS download launched after quarantine removal.
+
+## Maintenance verification 2026-12-06
+
+- [PR #12](https://github.com/sercxanto/rs-timelog/pull/12) merged as
+  `248cba55123062e8f17e71d1fb6f792174165ad0`, pinning external Actions to full SHAs.
+  Its [main CI run](https://github.com/sercxanto/rs-timelog/actions/runs/47634678110)
+  completed successfully. This is CI evidence, not a repeat of owner-native checks.
+- The current lockfile's glib 0.22.11 is outside the affected range of
+  [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g), which is
+  fixed in 0.20. The old glib-0.18 finding is no longer applicable to this lockfile.
+- A fresh `npm audit --json` reproduced moderate development-tool findings but no
+  critical finding; `npm audit --omit=dev --json` reported none. This is a dated
+  check of the npm lockfile, not a full dependency or Rust security clearance.
+- Windows E2E is intentionally CI-only because it uses the real APPDATA settings
+  directory with backup/restore. The WebView2 admin debugging-argument workaround
+  is already in the E2E overlay; these are [testing constraints](../testing.md#end-to-end-tests),
+  not unfinished Windows implementation. See also
+  [WebView2Feedback #5645](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645).

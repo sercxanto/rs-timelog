@@ -1,0 +1,141 @@
+# Testing
+
+[Contributor guide](../CONTRIBUTING.md) · [Development](development.md) · [Packages and releases](releases.md)
+
+## Build, test and lint
+
+For individual checks, the commands below assume a mise-activated shell (or use `mise exec`).
+Run Cargo commands from the repository root and npm commands from `app`, unless a task sets the
+working directory. Install the npm packages first and build the interface, which the app embeds:
+
+```sh
+mise run setup
+mise run build:frontend
+```
+
+Rust:
+
+```sh
+cargo build --locked --workspace
+cargo test --locked --workspace
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+```
+
+User interface:
+
+```sh
+mise run check:frontend
+```
+
+To format:
+
+```sh
+cargo fmt
+mise -C app exec -- npx prettier --write .
+```
+
+All of these must pass, and test output must be free of warnings. Git checks out every file with LF
+line endings (see `.gitattributes`); the log files in `tests/compat/fixtures` keep their exact
+bytes.
+
+## Compatibility test
+
+```sh
+cargo build --locked -p timelog-cli
+tests/compat/run.sh "${CARGO_TARGET_DIR:-target}/debug/rs-timelog-cli"
+```
+
+It needs Bash, system Python 3 and network access to pypi.org and files.pythonhosted.org. CI runs
+it on Linux. It downloads gtimelog 0.12.0,
+checks it against the checksum PyPI publishes and puts `timelog.py` into the git-ignored
+`tests/compat/.cache/`. For the log files in `tests/compat/fixtures` it compares the day, week and
+month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
+entries. It also compares time corrections byte for byte with gtimelog (the correction cases in
+`tests/compat/compare.py`), for each virtual midnight. Run it after any change to parsing, totals,
+time corrections or appending. The test passes the text to `rs-timelog-cli append` after `--`, which
+a text that starts with `-` (a correction like `-15 Mail`) needs.
+
+## End-to-end tests
+
+The tests in `app/e2e` start the built app and drive it with
+[WebdriverIO](https://webdriver.io/) through `tauri-driver`. They need:
+
+- the WebDriver of the system: `webkit2gtk-driver` (apt) on Linux; on Windows `msedgedriver.exe`
+  that fits the installed WebView2 (the CI downloads it)
+- `tauri-driver`: `mise -E e2e install --locked` installs the pinned driver on Linux and Windows.
+  The container loads the `e2e` profile automatically and includes `webkit2gtk-driver`.
+- The Node.js version provided by mise, which meets WebdriverIO's requirements.
+- free ports 4444 and 4445. The run refuses to start if something listens on them.
+
+Build the app with the configuration in `app/e2e/tauri.e2e.json` added. On Windows it opens the
+debugging port of WebView2 through the configuration: when the app runs with admin rights, as on
+GitHub's runners, WebView2 ignores the arguments `msedgedriver` sets in the environment. Other
+systems ignore it. On Linux, run the tests under a session bus, which the single instance needs:
+
+```sh
+mise -C app -E e2e exec -- npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
+mise -C app -E e2e exec -- dbus-run-session -- npm run e2e
+```
+
+The configuration lists the window again, because Tauri replaces lists when it merges. Keep it in
+line with `app/src-tauri/tauri.conf.json`.
+
+Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
+use a temporary home folder. The tests seed two synthetic logs and an English Stage 3-style TOML
+file, then check switching logs, German settings and reports, and persistence across a restart.
+
+**Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
+the known folders be redirected. They run only with the environment variable `CI=true`. An existing
+`settings.toml` is backed up as `settings.toml.e2e-backup` and put back afterwards. If a crashed
+run left that backup behind, the next run refuses to start: move it back to `settings.toml`, or
+delete it, first. On a Windows test runner, use the same build command and run
+`mise -C app -E e2e exec -- npm run e2e` directly, without `dbus-run-session`.
+
+**macOS** is not supported: there is no WebDriver for WKWebView.
+
+## Package smoke tests
+
+[Stage 4's plan](superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
+describes the desktop acceptance checks. The [CI workflow](../.github/workflows/ci.yml) runs the
+[scripts](../.github/scripts) against the packages it builds. The Linux smoke job downloads the Linux
+artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
+use the same commands and packages on disposable runners or VMs with their own desktop sessions.
+
+- On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
+  It launches the installed desktop entry by ID and checks the renderer environment, painted web
+  content, host editor, closing, reopening and keyboard focus in a private D-Bus/Xvfb/Openbox
+  session. Install the smoke-test dependencies listed in the CI workflow.
+- Run `.github/scripts/smoke-linux.sh appimage-first-start /path/to/rs-timelog.AppImage` on a
+  runner without the gtimelog schema. It checks that the unseeded AppImage paints its welcome
+  heading in Xfce and creates an empty log only after Continue.
+- Run `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`
+  for AppImage startup, GSettings import, the host Mousepad editor and English and German report
+  exports. This mode starts a full Xfce desktop in a new D-Bus/Xvfb session and needs the installed
+  gtimelog schema. Run the same command with `appimage-rollover` instead of `appimage` to check the
+  visible virtual-day change in a separate Openbox session with `libfaketime`.
+- The Windows script installs NSIS silently and launches the installed and portable programs in
+  turn. It uses the runner's settings directory with backup and restore, and refuses to run
+  without `CI=true`.
+- The macOS script verifies both universal architectures and the ad-hoc signature in the
+  mounted DMG and the extracted ZIP. It checks both app windows in a graphical login session.
+  With macOS Accessibility and keyboard automation available, it also checks Cmd+W, reopening
+  through the native Window menu and Control+0, and Cmd+Q with the window hidden. It tests English
+  in the DMG and German in the ZIP and reports which checks the runner could not exercise.
+
+## Windows cross-check
+
+The dev container can compile for Windows x86_64 with
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin), but cannot run the result. cargo-xwin
+downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
+
+```sh
+mise run build:frontend
+mise exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+mise exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
+mise -C app exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
+```
+
+The last command builds the NSIS installer and the `.exe`. Linker warnings `LNK4099` about missing
+debug files come from the downloaded SDK. Keep the manifest that `app/src-tauri/build.rs` embeds in
+the app and its test programs: without it they do not start on Windows.
