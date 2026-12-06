@@ -18,7 +18,7 @@ The [README](README.md) introduces the application to users.
   [stage 4](docs/superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md).
 - Check relevant [open points](docs/open-points.md) when planning work. After a fix or verification,
   update or remove affected entries using evidence. Keep important acceptance evidence in
-  dated acceptance records separately; do not mark untested behavior as passed.
+  [acceptance history](docs/history/acceptance.md); do not mark untested behavior as passed.
 
 ## Ground rules
 

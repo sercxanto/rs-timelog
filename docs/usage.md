@@ -148,7 +148,15 @@ rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
 - **Time since the last entry:** if the last entry of today lies in the future, the time since it
   is 0, not negative.
 
+- **Unusual log syntax:** timestamp fields accept ASCII digits, not Unicode digits
+  or numeric underscores. Tag whitespace also excludes Python's U+001C–U+001F control
+  separators. Ordinary timestamps and space-separated tags are unaffected.
+
 ## Known limitations
+
+- On Linux, single-instance behavior requires a desktop D-Bus session. Without one,
+  multiple instances can run. Starting again within a normal desktop session brings
+  the existing window forward and focuses the entry field.
 
 - Changes to the log file are not noticed by themselves if the file is a symbolic link to a file in
   another folder, or if its folder was missing at start or removed while rs-timelog was running.

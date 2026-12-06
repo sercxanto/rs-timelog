@@ -52,6 +52,9 @@ such as `GTIMELOG_HOME` or `XDG_DATA_HOME`, so the dialog does not know a folder
 them. Pick your file there with **Choose other file…**; if there is none yet, create an empty
 `timelog.txt` in that folder first.
 
+A leading `~/` is expanded to your home folder; `~otheruser` is not expanded.
+Use an absolute path for another user's folder instead.
+
 ## Settings taken over from gtimelog
 
 rs-timelog reads gtimelog's settings once and never writes to them. It uses the first of:
