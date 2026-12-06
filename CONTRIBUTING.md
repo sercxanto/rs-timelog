@@ -356,7 +356,8 @@ user interface, the compatibility test, and then the packages for all three syst
 artifacts of the run. `rs-timelog-cli` is built there too and uploaded as separate artifacts,
 `rs-timelog-cli-<runner>`. Cargo runs with `--locked`, so commit `Cargo.lock` along with every
 change of dependencies. Dependabot proposes updates of Cargo and npm packages and of the actions
-weekly.
+weekly. Pin every external action to a full commit SHA and keep its release version in an
+inline comment, so reviews and Dependabot updates remain readable.
 
 Update tool pins in `mise.toml`, `rust-toolchain.toml` or the relevant `mise.<profile>.toml` in
 a pull request. Regenerate the locks with `mise -E e2e,devcontainer lock` and `mise lock rust`
