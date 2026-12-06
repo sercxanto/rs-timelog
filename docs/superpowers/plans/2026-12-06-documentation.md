@@ -227,9 +227,8 @@ Completed on 2026-12-06 on `docs/reorganize-documentation`.
   `/var/cache/cargo-target/CACHEDIR.TAG` allowed cargo-autoprune 0.1.2 to recognize
   the 5.0-GiB profile. Dry-run and cleanup removed 0 B with zero reported errors;
   the 10-GiB budget and default grace period were retained. No wrapper was configured.
-- Deferred minor: the usage guide's `completion` link goes to the settings page
-  heading rather than directly to its TOML table. The target exists and the table
-  remains accessible.
+- The remaining minor `completion` link was corrected on 2026-12-06 to point
+  directly to the TOML settings table. No documentation review findings remain open.
 
 Implementation decisions: use the existing clean documentation branch rather
 than an additional worktree (less filesystem isolation); validate prose with

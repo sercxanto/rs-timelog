@@ -77,7 +77,7 @@ at most 50 of them.
 | Page Up and Page Down | step back and forward through the earlier entries that start with what you typed (capitals matter here), without the list |
 
 A time correction you typed stays in front of the suggestion you pick. Suggestions come from the
-last 1000 different entries. Set `completion = false` in the [settings](settings.md#settings) to switch the
+last 1000 different entries. Set `completion = false` in the [settings](settings.md#toml-settings-file) to switch the
 list off; Page Up and Page Down still work.
 
 ## Reviewing entries
