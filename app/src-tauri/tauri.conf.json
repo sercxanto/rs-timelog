@@ -25,6 +25,7 @@
     "targets": ["deb", "appimage", "nsis", "app", "dmg"],
     "license": "Apache-2.0",
     "publisher": "Georg Lutz",
+    "copyright": "Copyright © 2026 Georg Lutz. Licensed under the Apache License 2.0.",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",
