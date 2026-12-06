@@ -50,7 +50,11 @@ tag and version differ, or if one of the files is missing. The names of these fi
 the command line tool are written out in the workflow, so change them there and in the installation guide
 together.
 
-The current tag job publishes a regular release immediately; it does not create a draft
-or mark the result as a prerelease. A trial tag therefore publishes too. The tag-only
-publication path still needs its first end-to-end verification; see
-[open points](open-points.md). Do not push a tag as part of ordinary development.
+The tag job publishes a **prerelease** immediately: it is public and downloadable, but not
+marked as the latest release. A trial tag therefore publishes too. `--verify-tag` makes the job
+fail instead of creating a tag that is missing on GitHub. Tag runs restore and save no caches,
+so the packages are built from scratch, and they are never cancelled; runs of the same tag
+queue. A new push to a pull request cancels its older run. Every job has a time limit,
+sized for a build without caches. The tag-only publication path still needs its first
+end-to-end verification; see [open points](open-points.md). Do not push a tag as part of
+ordinary development.

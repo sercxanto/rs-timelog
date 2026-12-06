@@ -10,6 +10,12 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
 
+# A new push to a pull request cancels its older run. Runs of a tag never
+# cancel each other, they queue. Runs of main are never cancelled or queued.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'tag' && github.ref || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -39,6 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system libraries
@@ -46,10 +53,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES
+      # Tag runs restore and save no caches (mise, npm, Rust): release
+      # packages are built from scratch.
       - &mise
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
       - &npm-cache-dir
         name: Locate the npm cache
         id: npm-cache
@@ -58,11 +68,13 @@ jobs:
           echo "path=$cache_path" >> "$GITHUB_OUTPUT"
       - &npm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_type != 'tag'
         with:
           path: ${{ steps.npm-cache.outputs.path }}
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       # The app embeds the built user interface when it is compiled.
       - run: mise run setup
       - run: mise run build:frontend
@@ -86,11 +98,13 @@ jobs:
 
   frontend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
           install_args: node
       - run: mise -E e2e,devcontainer lock --check
       - *npm-cache-dir
@@ -100,14 +114,17 @@ jobs:
 
   gtimelog-compat:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - &mise-rust
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
           install_args: rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       - run: cargo build --locked -p timelog-cli
       # Downloads gtimelog from PyPI and compares with it.
       - run: tests/compat/run.sh target/debug/rs-timelog-cli
@@ -121,6 +138,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system libraries and the WebDriver
@@ -131,10 +149,12 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
           mise_env: e2e
       - *npm-cache-dir
       - *npm-cache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       # The driver has to fit the version of WebView2 installed.
       - name: Install the WebDriver
         if: runner.os == 'Windows'
@@ -178,6 +198,7 @@ jobs:
         # packages low.
         os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system libraries
@@ -192,6 +213,7 @@ jobs:
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       - run: mise run setup
       - name: Read the version
         # jq on Windows ends its lines with CRLF.
@@ -324,6 +346,7 @@ jobs:
     # The Linux artifact may be available even when another bundle matrix job failed.
     if: ${{ !cancelled() && needs.bundle.result != 'skipped' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -360,6 +383,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
           mise_env: e2e
       - name: Check AppImage startup, GSettings, editor and reports on Xfce
         run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
@@ -370,6 +394,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [bundle, linux-package-smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -407,4 +432,5 @@ jobs:
             "dist/rs-timelog_${VERSION}_universal.app.zip"
           )
           ls -l "${files[@]}"
-          gh release create "$TAG" --title "rs-timelog $VERSION" --generate-notes "${files[@]}"
+          gh release create "$TAG" --title "rs-timelog $VERSION" --generate-notes \
+            --prerelease --verify-tag "${files[@]}"
