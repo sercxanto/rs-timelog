@@ -57,7 +57,7 @@ jobs:
           cache_path=$(npm config get cache | tr -d '\r')
           echo "path=$cache_path" >> "$GITHUB_OUTPUT"
       - &npm-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ steps.npm-cache.outputs.path }}
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/package-lock.json') }}
@@ -209,15 +209,15 @@ jobs:
           APPIMAGE_APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
         run: |
           # Tauri CLI 2.12 can cache a GitHub download error as AppRun.
-          # Seed its cache with the checked asset from tauri-apps/binary-releases (apprun-old).
+          # Seed its cache with the checked release asset, avoiding unauthenticated API rate limits.
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
           cache="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
           mkdir -p "$cache"
           curl --fail --silent --show-error --location --retry 4 \
-            --header 'Accept: application/octet-stream' --header 'Cache-Control: no-cache' \
+            --header 'Cache-Control: no-cache' \
             --output "$work/AppRun-x86_64" \
-            "https://api.github.com/repos/tauri-apps/binary-releases/releases/assets/274691722?build=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64?build=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" "$work/AppRun-x86_64" | sha256sum --check
           install -m 755 "$work/AppRun-x86_64" "$cache/AppRun-x86_64"
           npm run tauri build -- --bundles deb,appimage -- --locked

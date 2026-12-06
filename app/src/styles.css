@@ -6,6 +6,8 @@
   --warning: #fdf0c3;
   --error: #fbdcdc;
   --highlight: #dbe7fb;
+  --duration: #a34500;
+  --interval: #28703a;
 
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
@@ -23,6 +25,8 @@
     --warning: #52430f;
     --error: #5c2424;
     --highlight: #2c4266;
+    --duration: #ffb366;
+    --interval: #8bd49c;
   }
 }
 
@@ -181,6 +185,14 @@ select {
   overflow-wrap: anywhere;
 }
 
+.entry-chronological .entry-work .entry-duration {
+  color: var(--duration);
+}
+
+.entry-chronological .entry-work .entry-time {
+  color: var(--interval);
+}
+
 .entry-slack,
 .entry-ignored {
   color: var(--muted);
@@ -300,7 +312,8 @@ select {
 
 /* Level with the field, which has the padding of its row above it. */
 .since-last {
-  padding: 0.65rem 0.75rem 0 0;
+  padding: 0.65rem 0 0 0.75rem;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 

@@ -37,9 +37,30 @@ beforeEach(() => {
 })
 
 const sampleEntries: DayEntryView[] = [
-  { line: 3, time: '08:30', durationMinutes: null, text: 'arrived', kind: 'work' },
-  { line: 4, time: '09:15', durationMinutes: 45, text: 'Projekt A: Review', kind: 'work' },
-  { line: 5, time: '09:35', durationMinutes: 20, text: 'Kaffee **', kind: 'slack' },
+  {
+    line: 3,
+    startTime: '08:30',
+    time: '08:30',
+    durationMinutes: null,
+    text: 'arrived',
+    kind: 'work',
+  },
+  {
+    line: 4,
+    startTime: '08:30',
+    time: '09:15',
+    durationMinutes: 45,
+    text: 'Projekt A: Review',
+    kind: 'work',
+  },
+  {
+    line: 5,
+    startTime: '09:15',
+    time: '09:35',
+    durationMinutes: 20,
+    text: 'Kaffee **',
+    kind: 'slack',
+  },
 ]
 const sample = logView({ entries: sampleEntries })
 
@@ -217,33 +238,84 @@ describe('MainWindow', () => {
   it('shows the entries with time, duration and text', async () => {
     await setup()
     expect(rows()).toEqual([
-      ['08:30', '', 'arrived'],
-      ['09:15', '0:45', 'Projekt A: Review'],
-      ['09:35', '0:20', 'Kaffee **'],
+      ['0 h 0 min', '(08:30–08:30)', 'arrived'],
+      ['0 h 45 min', '(08:30–09:15)', 'Projekt A: Review'],
+      ['0 h 20 min', '(09:15–09:35)', 'Kaffee **'],
     ])
   })
+
+  it.each(['day', 'week', 'month'] as const)(
+    'shows original intervals in %s search results',
+    async (period) => {
+      const { user } = await setup(
+        logView({
+          entries: [
+            {
+              line: 2,
+              startTime: '23:50',
+              time: '00:15',
+              durationMinutes: 25,
+              text: 'Sketch',
+              kind: 'work',
+            },
+          ],
+        }),
+      )
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), period)
+      await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'Sketch')
+      const cells = within(screen.getByText('Sketch').closest('tr')!).getAllByRole('cell')
+      expect(cells.map((cell) => cell.textContent)).toEqual([
+        '0 h 25 min',
+        '(23:50–00:15)',
+        'Sketch',
+      ])
+    },
+  )
 
   it('shows the footer below', async () => {
     await setup()
     const footer = await screen.findByRole('contentinfo')
-    expect(within(footer).getByText('Work: 2:00 (10:30 this week, 5:15 per day)')).toBeTruthy()
-    expect(within(footer).getByText('Slacking: 0:20 (0:20 this week, 0:10 per day)')).toBeTruthy()
-    expect(within(footer).getByText('Time left: 5:35 (until 17:00)')).toBeTruthy()
-    expect(within(footer).getByText('At office: 2:45 (6:15 left)')).toBeTruthy()
+    expect(
+      within(footer).getByText('Work: 2 h 0 min (10 h 30 min this week, 5 h 15 min per day)'),
+    ).toBeTruthy()
+    expect(
+      within(footer).getByText('Slacking: 0 h 20 min (0 h 20 min this week, 0 h 10 min per day)'),
+    ).toBeTruthy()
+    expect(within(footer).getByText('Time left: 5 h 35 min (until 17:00)')).toBeTruthy()
+    expect(within(footer).getByText('At office: 2 h 45 min (6 h 15 min left)')).toBeTruthy()
     expect(getFooter).toHaveBeenCalledWith('2026-11-26', '')
   })
 
   it('shows the time since the last entry next to the field', async () => {
     await setup()
     const since = await screen.findByLabelText('Time since the last entry')
-    expect(since.textContent).toBe('0:25')
+    expect(since.textContent).toBe('0 h 25 min')
+    const footer = screen.getByRole('contentinfo')
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    const button = screen.getByRole('button', { name: 'Add' })
+    for (const [before, after] of [
+      [footer, since],
+      [since, field],
+      [field, button],
+    ]) {
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
   })
 
   it('shows no time since the last entry without one', async () => {
     vi.mocked(getFooter).mockResolvedValue(footerView({ sinceLastMinutes: null }))
-    await setup()
+    const { user } = await setup(logView({ entries: [] }))
     await screen.findByRole('contentinfo')
     expect(screen.queryByLabelText('Time since the last entry')).toBeNull()
+    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field, 'Begin sketch')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(addEntry).toHaveBeenLastCalledWith('Begin sketch')
+    expect(field.value).toBe('')
+    await user.type(field, 'Review sketch{Enter}')
+    expect(addEntry).toHaveBeenLastCalledWith('Review sketch')
+    expect(field.value).toBe('')
   })
 
   it('passes_the_typed_text_to_the_footer', async () => {
@@ -445,10 +517,44 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
+  it('keeps the selected localized heading between the navigation arrows', async () => {
+    const { user } = await setup(logView({ periodLabel: 'Friday, January 1, 2021 · Week 53' }))
+    const previous = screen.getByRole('button', { name: 'Previous day' })
+    const next = screen.getByRole('button', { name: 'Next day' })
+    const heading = screen.getByRole('heading')
+    expect(
+      previous.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(heading.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ periodLabel: 'Thursday, December 31, 2020 · Week 53', followsToday: false }),
+    )
+    await user.click(previous)
+    expect(heading.textContent).toBe('Thursday, December 31, 2020 · Week 53')
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ periodLabel: 'Donnerstag, 31. Dezember 2020 · KW 53', followsToday: false }),
+    )
+    await act(async () =>
+      window.dispatchEvent(
+        new CustomEvent('preferences-applied', { detail: settingsStatus({ language: 'de' }) }),
+      ),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Donnerstag, 31. Dezember 2020 · KW 53' }),
+    ).toBeTruthy()
+  })
+
   it('shows the new entry from the updated cache', async () => {
     const { user } = await setup()
     const entries: DayEntryView[] = [
-      { line: 6, time: '10:00', durationMinutes: 25, text: 'Mail', kind: 'work' },
+      {
+        line: 6,
+        startTime: '09:35',
+        time: '10:00',
+        durationMinutes: 25,
+        text: 'Mail',
+        kind: 'work',
+      },
     ]
     vi.mocked(addEntry).mockResolvedValue({
       view: dayView({ entries }),
@@ -458,7 +564,7 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(logView({ entries }))
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
-    expect(rows()).toEqual([['10:00', '0:25', 'Mail']])
+    expect(rows()).toEqual([['0 h 25 min', '(09:35–10:00)', 'Mail']])
   })
 
   it('says why the log file cannot be shown', async () => {
@@ -528,7 +634,14 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(
       logView({
         entries: [
-          { line: 1, time: '11:00', durationMinutes: 30, text: 'from outside', kind: 'work' },
+          {
+            line: 1,
+            startTime: '10:30',
+            time: '11:00',
+            durationMinutes: 30,
+            text: 'from outside',
+            kind: 'work',
+          },
         ],
       }),
     )
@@ -536,7 +649,7 @@ describe('MainWindow', () => {
     // Today is followed, also over midnight, so no date is named.
     expect(getLogView).toHaveBeenCalledTimes(3)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
-    expect(rows()).toEqual([['11:00', '0:30', 'from outside']])
+    expect(rows()).toEqual([['0 h 30 min', '(10:30–11:00)', 'from outside']])
 
     vi.mocked(getLogView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
@@ -743,6 +856,7 @@ describe('MainWindow', () => {
   describe('scrolling of the entry list', () => {
     const later: DayEntryView = {
       line: 6,
+      startTime: '09:35',
       time: '10:00',
       durationMinutes: 25,
       text: 'Mail',
@@ -775,6 +889,7 @@ describe('MainWindow', () => {
       const { list } = await scrolled()
       const added: DayEntryView = {
         line: 3,
+        startTime: '08:00',
         time: '08:00',
         durationMinutes: null,
         text: 'early',
@@ -879,12 +994,19 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(
       logView({
         entries: [
-          { line: 2, time: '10:00', durationMinutes: 15, text: 'external B', kind: 'work' },
+          {
+            line: 2,
+            startTime: '09:45',
+            time: '10:00',
+            durationMinutes: 15,
+            text: 'external B',
+            kind: 'work',
+          },
         ],
       }),
     )
     await act(async () => listener())
-    expect(rows()).toEqual([['10:00', '0:15', 'external B']])
+    expect(rows()).toEqual([['0 h 15 min', '(09:45–10:00)', 'external B']])
   })
 
   it('preserves a late durability warning and prevents resubmission while append is pending', async () => {
@@ -951,7 +1073,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
     'Draft',
   )
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ansicht' }).value).toBe('grouped')
-  expect(await screen.findByText(/Arbeit: 2:00/)).toBeTruthy()
+  expect(await screen.findByText(/Arbeit: 2 h 0 min/)).toBeTruthy()
   expect(screen.queryByText(/Verbleibende Arbeitszeit/)).toBeNull()
   expect(getLogView).toHaveBeenLastCalledWith(
     expect.objectContaining({ query: 'Review', detail: null, refresh: true }),

@@ -239,6 +239,8 @@ pub struct DayEntryView {
     pub line: usize,
     /// End of the activity, as `HH:MM`.
     pub time: String,
+    /// Start of the activity, as `HH:MM`.
+    pub start_time: String,
     /// How long the activity took, `None` for the entry starting the day.
     pub duration_minutes: Option<i64>,
     /// The whole text of the entry, tags included.

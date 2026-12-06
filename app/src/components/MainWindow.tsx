@@ -13,7 +13,7 @@ import type { DetailLevelView } from '../bindings/DetailLevelView'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import { onLogChanged, onMenuAction, onWindowFocus, openInEditor, quitApp } from '../api'
-import { formatMinutes } from '../format'
+import { formatDuration } from '../format'
 import { ModalAlertContext } from '../modalAlert'
 import {
   LanguageContext,
@@ -458,21 +458,21 @@ function LogWindow({
       {view && <LogFileNotice view={view} addingDisabled={settings.addingDisabled} />}
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList view={view} period={displayedPeriod} />
-      <div className="entry-line">
-        <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
-        {dayFooter?.sinceLastMinutes != null && (
-          <span className="since-last" role="timer" aria-label={text.timeSinceLastEntry}>
-            {formatMinutes(dayFooter.sinceLastMinutes)}
-          </span>
-        )}
-      </div>
       {dayFooter ? (
         <Footer footer={dayFooter}>
           {view?.searchTotals && <SearchTime totals={view.searchTotals} />}
         </Footer>
       ) : (
-        view && (!isDay || view.searchTotals) && <PeriodFooter view={view} />
+        view && (!isDay || view.searchTotals) && <PeriodFooter view={view} isDay={isDay} />
       )}
+      <div className="entry-line">
+        {dayFooter?.sinceLastMinutes != null && (
+          <span className="since-last" role="timer" aria-label={text.timeSinceLastEntry}>
+            {formatDuration(dayFooter.sinceLastMinutes)}
+          </span>
+        )}
+        <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
+      </div>
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
       {about && (
         <Modal
