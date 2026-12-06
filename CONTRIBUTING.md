@@ -159,6 +159,39 @@ The Tauri crates and the npm packages belonging to them have to be on the same m
 `tauri build` fails otherwise. Dependabot opens separate pull requests for Cargo and npm, so bump
 both sides together in one change.
 
+### Build cache cleanup
+
+After completing a feature, run the cleanup below once after the final build and test checks,
+before handing the work back. This also applies when finishing a Superpowers workflow. This is
+a manual finishing step; no cron job or compiler wrapper is required.
+
+Use [cargo-autoprune](https://github.com/s00d/cargo-autoprune) 0.1.2. If it is missing, install it
+once:
+
+```sh
+mise exec -- cargo install --locked --version 0.1.2 cargo-autoprune
+```
+
+From the repository root:
+
+```sh
+mise exec -- cargo autoprune status
+mise exec -- cargo autoprune --max-size 10G
+mise exec -- cargo autoprune status
+```
+
+The commands use `CARGO_TARGET_DIR` when set (`/var/cache/cargo-target` in the dev container),
+otherwise `./target`. Cleanup covers all projects sharing that directory. The budget is **10 GiB
+per profile directory**, including each cross-compilation profile, not 10 GiB for the whole
+cache. Keep the default 600-second grace period. Add `--dry-run` to the cleanup command to
+preview deletions.
+
+The tool removes superseded artifacts and, when needed, the oldest remaining intermediate
+artifacts to meet the budget. It takes Cargo's locks before deleting. Finish the current task's
+checks first; other sessions sharing the cache may make cleanup wait. Needed artifacts are
+rebuilt on the next build. Final programs and packages are retained, so the complete cache may
+exceed the budget. Report the cleanup result, or why it could not run, in the handoff.
+
 ## TypeScript bindings
 
 The types in `app/src-tauri/src/dto.rs` are exported to `app/src/bindings` by
