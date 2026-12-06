@@ -134,6 +134,23 @@ pub fn read_log(path: &Path) -> io::Result<ParsedLog> {
     Ok(parse_log(&read_bytes(path)?))
 }
 
+/// Says whether the file at `path` looks unrelated to a time log: it has at
+/// least one line that is not blank, but no valid entry. A file with only
+/// comments counts as unrelated; an empty file, one with only blank lines and a
+/// missing one do not. A UTF-8 byte order mark is not content.
+///
+/// # Errors
+///
+/// Fails if the file exists but cannot be read.
+pub fn is_unrelated_log(path: &Path) -> io::Result<bool> {
+    let bytes = read_bytes(path)?;
+    let content = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if content.iter().all(u8::is_ascii_whitespace) {
+        return Ok(false);
+    }
+    Ok(parse_log(&bytes).entries.is_empty())
+}
+
 /// The contents of the log file, none for a missing file.
 fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     match fs::read(path) {
