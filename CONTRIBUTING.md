@@ -5,7 +5,8 @@ users is described in the [README](README.md).
 
 ## Design documents
 
-They are written in German.
+Write design documents and implementation plans in English, regardless of the language used in
+discussion. Use the actual localized UI text when documenting or testing a translation.
 
 - [Design of version 1](docs/superpowers/specs/2026-11-26-rs-timelog-design.md): binding. Section
   12 lists the four stages.

@@ -131,7 +131,7 @@ pub fn build_log_view(
             .adjacent(anchor, Direction::Next)
             .map(|date| date.to_string()),
         period_label: match period {
-            Period::Day => anchor.to_string(),
+            Period::Day => day_heading(anchor, language),
             Period::Week => format!("{} – {}", bounds.first, bounds.last),
             Period::Month => month_label(anchor, language),
         },
@@ -184,42 +184,58 @@ fn day_sections(
     sections
 }
 
+const MONTHS_DE: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+
 fn month_label(date: NaiveDate, language: Language) -> String {
-    const MONTHS_DE: [&str; 12] = [
-        "Januar",
-        "Februar",
-        "März",
-        "April",
-        "Mai",
-        "Juni",
-        "Juli",
-        "August",
-        "September",
-        "Oktober",
-        "November",
-        "Dezember",
-    ];
     match language {
         Language::En => date.format("%B %Y").to_string(),
         Language::De => format!("{} {}", MONTHS_DE[date.month0() as usize], date.year()),
     }
 }
 
+const DAYS_DE: [&str; 7] = [
+    "Montag",
+    "Dienstag",
+    "Mittwoch",
+    "Donnerstag",
+    "Freitag",
+    "Samstag",
+    "Sonntag",
+];
+
 fn day_label(date: NaiveDate, language: Language) -> String {
-    const DAYS_DE: [&str; 7] = [
-        "Montag",
-        "Dienstag",
-        "Mittwoch",
-        "Donnerstag",
-        "Freitag",
-        "Samstag",
-        "Sonntag",
-    ];
     match language {
         Language::En => date.format("%A, %Y-%m-%d").to_string(),
         Language::De => format!(
             "{}, {date}",
             DAYS_DE[date.weekday().num_days_from_monday() as usize]
+        ),
+    }
+}
+
+fn day_heading(date: NaiveDate, language: Language) -> String {
+    let week = date.iso_week().week();
+    match language {
+        Language::En => format!("{} · Week {week}", date.format("%A, %B %-d, %Y")),
+        Language::De => format!(
+            "{}, {}. {} {} · KW {week}",
+            DAYS_DE[date.weekday().num_days_from_monday() as usize],
+            date.day(),
+            MONTHS_DE[date.month0() as usize],
+            date.year(),
         ),
     }
 }
@@ -244,6 +260,7 @@ fn entry_view(entry: TimedEntry) -> DayEntryView {
     DayEntryView {
         line: entry.line,
         time: format_hhmm(entry.end.time()),
+        start_time: format_hhmm(entry.start.time()),
         duration_minutes: (!entry.is_day_start).then(|| entry.duration.num_minutes()),
         text: entry.text,
         kind: entry_kind_view(entry.kind),
@@ -307,6 +324,91 @@ mod tests {
             NaiveTime::from_hms_opt(2, 0, 0).unwrap(),
             source(),
         )
+    }
+
+    #[test]
+    fn day_heading_uses_selected_date_language_and_iso_week() {
+        for (anchor, language, expected, previous, next) in [
+            (
+                d(2026, 6, 3),
+                Language::De,
+                "Mittwoch, 3. Juni 2026 · KW 23",
+                "2026-06-02",
+                "2026-06-04",
+            ),
+            (
+                d(2026, 6, 3),
+                Language::En,
+                "Wednesday, June 3, 2026 · Week 23",
+                "2026-06-02",
+                "2026-06-04",
+            ),
+            (
+                d(2021, 1, 1),
+                Language::En,
+                "Friday, January 1, 2021 · Week 53",
+                "2020-12-31",
+                "2021-01-02",
+            ),
+            (
+                d(2021, 1, 4),
+                Language::De,
+                "Montag, 4. Januar 2021 · KW 1",
+                "2021-01-03",
+                "2021-01-05",
+            ),
+        ] {
+            let view = build_log_view(
+                &parse_log(b""),
+                anchor,
+                d(2026, 12, 5),
+                &Settings::default(),
+                language,
+                &LogViewRequest::default(),
+                source(),
+            );
+            assert_eq!(view.period_label, expected);
+            assert_eq!(view.previous_date.as_deref(), Some(previous));
+            assert_eq!(view.next_date.as_deref(), Some(next));
+            assert!(!view.follows_today);
+        }
+    }
+
+    #[test]
+    fn intervals_survive_search_and_virtual_midnight() {
+        let log = parse_log(b"2026-06-03 23:50: Begin\n2026-06-04 00:15: Sketch\n");
+        let first = view_of("2026-06-03 23:50: Begin\n", d(2026, 6, 3));
+        assert_eq!(first.entries[0].start_time, "23:50");
+        assert_eq!(first.entries[0].time, "23:50");
+        assert_eq!(first.entries[0].duration_minutes, None);
+        for period in [
+            crate::dto::PeriodView::Day,
+            crate::dto::PeriodView::Week,
+            crate::dto::PeriodView::Month,
+        ] {
+            let view = build_log_view(
+                &log,
+                d(2026, 6, 3),
+                d(2026, 6, 4),
+                &Settings::default(),
+                Language::En,
+                &LogViewRequest {
+                    period,
+                    query: "Sketch".into(),
+                    ..Default::default()
+                },
+                source(),
+            );
+            let LogRowsView::Chronological { sections } = view.rows else {
+                panic!("expected intervals")
+            };
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].entries.len(), 1);
+            let entry = &sections[0].entries[0];
+            assert_eq!(entry.start_time, "23:50");
+            assert_eq!(entry.time, "00:15");
+            assert_eq!(entry.duration_minutes, Some(25));
+        }
     }
 
     #[test]

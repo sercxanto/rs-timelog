@@ -261,8 +261,8 @@ def verify_deb():
         file.write("close-to-tray = true\n")
     visible, pid = launch()
     try:
-        restored_geometry = output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[1:5]
-        assert restored_geometry == geometry, (geometry, restored_geometry)
+        wait_for("the saved window size and position after relaunch", lambda:
+                 output("xdotool", "getwindowgeometry", "--shell", visible).splitlines()[1:5] == geometry)
         print(".deb: a fresh launch restored the saved window size and position.", flush=True)
         wait_for("the packaged app's entry field to be rendered and focused", lambda: focused_entry(pid))
         run("xdotool", "key", "Tab")
