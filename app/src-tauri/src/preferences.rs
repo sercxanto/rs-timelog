@@ -289,8 +289,11 @@ fn check_unrelated_log(
     confirm_unrelated: bool,
 ) -> Result<(), PreferenceError> {
     let path = resolve_log_path(settings, env);
-    // The settings file itself is refused more precisely.
-    crate::settings_store::ensure_distinct(&config.settings_path, &path)?;
+    // Saving reports a path it refuses more precisely, such as the settings file
+    // itself or an invalid name, so a path that cannot be compared is left to it.
+    if crate::settings_store::ensure_distinct(&config.settings_path, &path).is_err() {
+        return Ok(());
+    }
     if confirm_unrelated
         || path == config.log_path_in(env)
         || !timelog_file::is_unrelated_log(&path).unwrap_or(false)
@@ -1115,7 +1118,11 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let state = state_with_log(&dir, "a.txt", "");
         let home = dir.path().join("home");
-        let default = home.join(".local/share/gtimelog/timelog.txt");
+        let default = home
+            .join(".local")
+            .join("share")
+            .join("gtimelog")
+            .join("timelog.txt");
         fs::create_dir_all(default.parent().unwrap()).unwrap();
         fs::write(&default, "milk\n").unwrap();
         let env = Env {
@@ -1157,6 +1164,23 @@ mod tests {
         };
 
         check_unrelated_log(&state.lock(), &tilde, &env, false).unwrap();
+    }
+
+    #[test]
+    fn a_path_the_check_cannot_compare_is_left_to_saving() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "a.txt", "");
+        // Below a file: comparing it fails with another error than NotFound.
+        // On Windows, a name with a line break fails the same way.
+        let below_file = Settings {
+            log_file: Some(dir.path().join("a.txt").join("child.txt")),
+            ..Settings::default()
+        };
+
+        let checked =
+            with_system_env(|env| check_unrelated_log(&state.lock(), &below_file, env, false));
+
+        assert!(checked.is_ok(), "{checked:?}");
     }
 
     #[cfg(unix)]
