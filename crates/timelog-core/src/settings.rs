@@ -378,7 +378,7 @@ pub(crate) fn valid_log_order(order: &str) -> Option<&str> {
 }
 
 /// `months`, if it is a possible number of months to keep when archiving.
-pub(crate) fn valid_archive_months(months: u32) -> Option<u32> {
+pub fn valid_archive_months(months: u32) -> Option<u32> {
     ARCHIVE_MONTHS_RANGE.contains(&months).then_some(months)
 }
 

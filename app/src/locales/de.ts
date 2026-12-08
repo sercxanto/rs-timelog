@@ -145,6 +145,9 @@ export const de = {
     systemLanguage: 'Systemsprache',
     unsupportedLanguage: (value: string) =>
       `Die Einstellungsdatei enthält die unbekannte Sprachwahl „${value}“. Bis zur Auswahl einer Sprache erscheint die App auf Englisch.`,
+    archive: 'Alte Einträge archivieren',
+    archiveFolder: 'Archivordner',
+    archiveMonths: 'Zu behaltende Monate',
     closeToTray: 'Beim Schließen des Fensters im Infobereich weiterlaufen',
     macClose: 'Unter macOS bleibt rs-timelog nach dem Schließen des Fensters im Dock verfügbar.',
     autostart: 'rs-timelog bei der Anmeldung starten',
@@ -163,6 +166,8 @@ export const de = {
     save: 'Speichern',
   },
   messages: {
+    appendArchiveInterrupted: ({ path }) =>
+      `Der Eintrag wurde nicht hinzugefügt. Das Archivieren wurde unterbrochen und die Logdatei braucht Aufmerksamkeit. Eine Kopie der Logdatei von vorher liegt unter ${path}.`,
     appendBlocked: ({ path }) =>
       `Der Eintrag wurde nicht hinzugefügt, weil die Einstellungsdatei ${path} die Logdatei nicht eindeutig angibt. Korrigiere die Datei und lade die Einstellungen neu.`,
     appendEmptyText: () => 'Gib einen Text für den Eintrag ein.',
@@ -181,6 +186,24 @@ export const de = {
       `Der Eintrag wurde in ${path} hinzugefügt. Das System konnte nicht bestätigen, dass er dauerhaft gespeichert ist.`,
     appendWrittenNotReread: ({ path }) =>
       `Der Eintrag wurde hinzugefügt, aber ${path} konnte nicht erneut gelesen werden.`,
+    archiveChanged: ({ path }) =>
+      `${path} hat sich während des Archivierens geändert und wurde nicht gekürzt. Versuche es erneut.`,
+    archiveDisabled: () => 'Das Archivieren ist in den Einstellungen ausgeschaltet.',
+    archiveFolderInvalid: ({ value }) =>
+      `Der Archivordner „${value}“ muss ein absoluter Pfad sein oder mit ~/ beginnen und darf keine Steuerzeichen enthalten.`,
+    archiveInterrupted: ({ path }) =>
+      `Das Archivieren wurde unterbrochen und die Logdatei braucht Aufmerksamkeit. Eine Kopie der Logdatei von vorher liegt unter ${path}.`,
+    archiveIo: ({ path }) => `Der Archivordner ${path} konnte nicht verwendet werden.`,
+    archiveOverlap: ({ path, value }) => {
+      const [latest = '', earliest = ''] = (value ?? '').split(' / ')
+      return `Es wurde nichts archiviert. Die Archivdatei ${path} enthält bereits Einträge, die nicht früher liegen als die zu archivierenden (spätester in der Datei: ${latest}, frühester zu archivierender: ${earliest}).`
+    },
+    archiveRefusedInvalid: ({ path, value }) =>
+      `Es wurde nichts archiviert. ${path} enthält zwischen den zu archivierenden Einträgen Zeilen, die keine Einträge sind. Zeilennummern: ${value}. Korrigiere sie in einem Editor und versuche es erneut.`,
+    archiveRefusedUnsorted: ({ path, value }) =>
+      `Es wurde nichts archiviert. Die Einträge in ${path} sind über Monatsgrenzen hinweg nicht sortiert. Zeilennummern: ${value}. Sortiere sie in einem Editor und versuche es erneut.`,
+    archiveRefusedUtf16: ({ path }) =>
+      `Es wurde nichts archiviert. ${path} ist UTF-16-kodiert, das Archivieren funktioniert aber nur mit UTF-8.`,
     firstStartAlreadyCompleted: () => 'Die Ersteinrichtung ist bereits abgeschlossen.',
     firstStartCreateLog: ({ path }) => `Die Logdatei ${path} konnte nicht angelegt werden.`,
     firstStartNotAbsolute: ({ path }) => `Wähle einen absoluten Pfad. „${path}“ ist relativ.`,

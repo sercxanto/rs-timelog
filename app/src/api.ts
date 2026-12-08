@@ -5,6 +5,8 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AboutLinkView } from './bindings/AboutLinkView'
 import type { AddEntryResult } from './bindings/AddEntryResult'
+import type { ArchivePreviewView } from './bindings/ArchivePreviewView'
+import type { ArchiveResultView } from './bindings/ArchiveResultView'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
@@ -87,6 +89,37 @@ export function saveReport(report: ReportView): Promise<boolean> {
 /** Opens the log file in the program the system uses for it. */
 export function openInEditor(): Promise<void> {
   return invoke('open_in_editor')
+}
+
+/**
+ * What archiving old entries would move, and where to: the months that are due,
+ * or else the oldest month that stays. Rejects while archiving is off or the
+ * archive folder cannot be used.
+ */
+export function getArchivePreview(): Promise<ArchivePreviewView> {
+  return invoke('get_archive_preview')
+}
+
+/**
+ * Moves the entries of the months that are due out of the log file into the
+ * archive folder. Rejects with the reason if nothing was moved, or if the log
+ * file was left in a state that needs attention.
+ */
+export function archiveOldEntries(): Promise<ArchiveResultView> {
+  return invoke('archive_old_entries')
+}
+
+/**
+ * Removes the note of an interrupted archiving once the log file has been
+ * dealt with. The backup of the log file stays.
+ */
+export function dismissArchiveInterruption(): Promise<void> {
+  return invoke('dismiss_archive_interruption')
+}
+
+/** Opens the archive folder in the program the system uses for folders. */
+export function openArchiveFolder(): Promise<void> {
+  return invoke('open_archive_folder')
 }
 
 /** The version of the app, as built. */

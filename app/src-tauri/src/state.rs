@@ -130,10 +130,6 @@ pub(crate) fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
 ///
 /// Fails if the configured folder is not valid Unicode, has control characters
 /// or is not absolute.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the archive commands, which follow")
-)]
 pub(crate) fn resolve_archive_dir(
     settings: &Settings,
     log_path: &Path,

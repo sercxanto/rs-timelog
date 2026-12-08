@@ -2,4 +2,8 @@
 import type { DetailLevelView } from "./DetailLevelView";
 import type { ReportStyleView } from "./ReportStyleView";
 
-export type PreferenceValues = { hours: number, officeHours: number, virtualMidnight: string, detailLevel: DetailLevelView, logOrder: string, reportStyle: ReportStyleView, name: string, completion: boolean, logFile: string | null, language: string | null, autostart: boolean, closeToTray: boolean, };
+export type PreferenceValues = { hours: number, officeHours: number, virtualMidnight: string, detailLevel: DetailLevelView, logOrder: string, reportStyle: ReportStyleView, name: string, completion: boolean, logFile: string | null, language: string | null, autostart: boolean, closeToTray: boolean, archive: boolean, 
+/**
+ * The folder for archived months, `None` for the one next to the log file.
+ */
+archiveFolder: string | null, archiveMonths: number, };

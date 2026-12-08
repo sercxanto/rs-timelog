@@ -1,6 +1,7 @@
 //! The desktop app of rs-timelog: the Tauri shell around the domain crates.
 
 mod app_menu;
+mod archive;
 mod autostart;
 pub mod commands;
 mod desktop;
@@ -84,6 +85,10 @@ pub fn run() {
             commands::open_in_editor,
             commands::app_version,
             commands::open_about_link,
+            archive::get_archive_preview,
+            archive::archive_old_entries,
+            archive::dismiss_archive_interruption,
+            archive::open_archive_folder,
             input::get_suggestions,
             input::browse_history,
             input::get_footer,

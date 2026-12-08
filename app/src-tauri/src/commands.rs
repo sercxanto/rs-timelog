@@ -15,7 +15,7 @@ use crate::dto::{
 };
 use crate::state::{AppState, Config, with_system_env};
 use crate::view::{Source, build_day_view, build_log_view};
-use crate::{first_start, gtimelog_env, watch_log_file};
+use crate::{archive, first_start, gtimelog_env, watch_log_file};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
 // window. Each holds the lock on the state while it works on the log file, which
@@ -68,6 +68,12 @@ pub(crate) fn log_view_at(
     let today = virtual_day(now, config.settings.virtual_midnight);
     let anchor = request.date.as_deref().map_or(Ok(today), parse_date)?;
     let path = config.log_path();
+    // First, as finishing an interrupted rewrite changes what is read below.
+    let archive_interrupted = config
+        .settings
+        .archive
+        .then(|| archive::interrupted_backup(state, &config, &path))
+        .flatten();
     if request.refresh {
         let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
         state.store_log(path.clone(), log);
@@ -75,7 +81,7 @@ pub(crate) fn log_view_at(
     let status = log_file_status(&path).map_err(|error| read_error(&path, &error))?;
     state
         .with_log(&path, |cache| {
-            build_log_view(
+            let mut view = build_log_view(
                 &cache.log,
                 anchor,
                 today,
@@ -86,7 +92,12 @@ pub(crate) fn log_view_at(
                     log_path: &path,
                     log_file_status: status,
                 },
-            )
+            );
+            if config.settings.archive {
+                view.archive_due = archive::due(&config, &cache.log, today);
+                view.archive_interrupted = archive_interrupted;
+            }
+            view
         })
         .map_err(|error| read_error(&path, &error))
 }
@@ -182,6 +193,19 @@ pub(crate) fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
+/// The failure to add an entry, or to archive, as the settings file does not
+/// tell which log file to use.
+pub(crate) fn append_blocked(config: &Config) -> CommandError {
+    CommandError::io(
+        format!(
+            "The entry was not added, because the settings file {} does not tell which log \
+             file to use. Fix that file and reload settings.",
+            config.settings_path.display()
+        ),
+        MessageView::new(Code::AppendBlocked).with_path(config.settings_path.display()),
+    )
+}
+
 /// Appends an entry ending at the time `now` gives to the log file and returns
 /// the view of the day it belongs to. What is read then, by `read`, is kept for
 /// the suggestions. Nothing is written if the settings leave open which file
@@ -201,14 +225,7 @@ pub(crate) fn add_entry_at(
     // Asked for only now: waiting for the lock may have taken a while.
     let now = now();
     if config.log_file_unknown {
-        return Err(CommandError::io(
-            format!(
-                "The entry was not added, because the settings file {} does not tell which log \
-             file to use. Fix that file and reload settings.",
-                config.settings_path.display()
-            ),
-            MessageView::new(Code::AppendBlocked).with_path(config.settings_path.display()),
-        ));
+        return Err(append_blocked(&config));
     }
     let path = config.log_path();
     crate::settings_store::ensure_distinct(&config.settings_path, &path).map_err(|error| {
@@ -227,6 +244,12 @@ pub(crate) fn add_entry_at(
         };
         CommandError::io(error.to_string(), localized)
     })?;
+    // Nothing may be appended to a log file that archiving has left in a state
+    // only the user can judge. Only while archiving is on: without it, appending
+    // does exactly what it always did.
+    if config.settings.archive {
+        archive::guard_append(&config, &path)?;
+    }
     let vm = config.settings.virtual_midnight;
     // Whether the entry is in the file, however it ended.
     let not_synced = match append_entry(&path, now, text, vm) {
@@ -671,6 +694,221 @@ mod tests {
         assert_eq!(view.next_date, None);
         let view = view_of(&config, Some("2026-11-24"), now).unwrap();
         assert_eq!(view.next_date.as_deref(), Some("2026-11-25"));
+    }
+
+    /// Settings naming `log_file` with archiving on.
+    fn archiving(log_file: PathBuf) -> Config {
+        crate::archive::test_support::config(log_file, None)
+    }
+
+    /// The first of the two lines of [`LOG`], which an archiving cuts.
+    const FIRST_LINE: &str = "2026-11-26 08:30: arrived\n";
+
+    /// The state of an archiving of [`LOG`] in `directory` that stopped while
+    /// rewriting the log file: backup and marker are there, and the log file
+    /// holds `log`.
+    fn interrupted(directory: &TempDir, log_file: &Path, log: &[u8]) -> PathBuf {
+        let archive = directory.path().join("archive");
+        crate::archive::test_support::leave_interrupted(
+            &archive,
+            log_file,
+            LOG.as_bytes(),
+            0..FIRST_LINE.len(),
+        );
+        fs::write(log_file, log).unwrap();
+        archive
+    }
+
+    #[test]
+    fn log_view_reports_due_months_only_when_archive_is_on() {
+        use crate::dto::{ArchiveDueView, YearMonthView};
+
+        let (_directory, path) = log_file();
+        fs::write(
+            &path,
+            "2026-09-01 08:00: arrived\n2026-09-01 09:00: Mail\n2026-11-30 08:00: arrived\n",
+        )
+        .unwrap();
+        let dec_8 = NaiveDate::from_ymd_opt(2026, 12, 8)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let mut config = config(path.clone());
+        let off = view_of(&config, None, dec_8).unwrap();
+        assert!(!off.archive_enabled);
+        assert_eq!((off.archive_due, off.archive_interrupted), (None, None));
+
+        config.settings.archive = true;
+        let on = view_of(&config, None, dec_8).unwrap();
+        let september = YearMonthView {
+            year: 2026,
+            month: 9,
+        };
+        assert!(on.archive_enabled);
+        assert_eq!(
+            on.archive_due,
+            Some(ArchiveDueView {
+                first: september,
+                last: september,
+                entries: 2
+            })
+        );
+        assert_eq!(on.archive_interrupted, None);
+        let sent = serde_json::to_value(on).unwrap();
+        assert_eq!(sent["archiveEnabled"], true);
+        assert_eq!(sent["archiveDue"]["first"]["month"], 9);
+        assert_eq!(sent["archiveDue"]["entries"], 2);
+
+        // With three months kept, September stays.
+        config.settings.archive_months = 3;
+        assert_eq!(view_of(&config, None, dec_8).unwrap().archive_due, None);
+        // The file is not touched by looking.
+        assert!(fs::read_to_string(&path).unwrap().starts_with("2026-09-01"));
+    }
+
+    #[test]
+    fn append_is_blocked_while_interruption_needs_user() {
+        let (directory, path) = log_file();
+        // The log file was truncated and what was to be written never came.
+        let archive = interrupted(&directory, &path, b"");
+        let state = AppState::new(archiving(path.clone()));
+
+        let error = add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap_err();
+
+        assert_eq!(error.kind, CommandErrorKind::Io);
+        assert_eq!(error.localized.code, Code::AppendArchiveInterrupted);
+        let backup = archive.join(timelog_file::ARCHIVE_BACKUP_NAME);
+        assert_eq!(error.localized.path.as_deref(), backup.to_str());
+        assert!(error.message.contains("not added"), "{}", error.message);
+        // Nothing was appended, and nothing of the evidence was touched.
+        assert_eq!(fs::read(&path).unwrap(), b"");
+        assert!(archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
+        assert_eq!(fs::read(&backup).unwrap(), LOG.as_bytes());
+
+        let view = log_view_at(
+            &state,
+            &LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            at(26, 12, 0),
+        )
+        .unwrap();
+        assert_eq!(view.archive_interrupted.as_deref(), backup.to_str());
+        // Dealing with it, the user can go on.
+        crate::archive::dismiss_interruption(&state).unwrap();
+        add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "2026-11-26 10:00: Review\n"
+        );
+    }
+
+    #[test]
+    fn append_does_not_look_for_an_interruption_while_archiving_is_off() {
+        let (directory, path) = log_file();
+        let archive = interrupted(&directory, &path, b"");
+        let state = AppState::new(config(path.clone()));
+
+        add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "2026-11-26 10:00: Review\n"
+        );
+        assert!(archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
+        assert!(archive.join(timelog_file::ARCHIVE_BACKUP_NAME).exists());
+        let view = view_of(&config(path), None, at(26, 12, 0)).unwrap();
+        assert_eq!(view.archive_interrupted, None);
+    }
+
+    #[test]
+    fn append_finishes_an_interrupted_rewrite_silently() {
+        for (log, rewritten) in [(&LOG[FIRST_LINE.len()..], true), (LOG, false)] {
+            let (directory, path) = log_file();
+            let archive = interrupted(&directory, &path, log.as_bytes());
+
+            let view = add_to(&archiving(path.clone()), "Review", at(26, 10, 0)).unwrap();
+
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{log}2026-11-26 10:00: Review\n"),
+                "rewritten: {rewritten}"
+            );
+            assert_eq!(view.entries.last().unwrap().text, "Review");
+            assert!(!archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
+            assert!(!archive.join(timelog_file::ARCHIVE_BACKUP_NAME).exists());
+        }
+    }
+
+    #[test]
+    fn the_view_finishes_an_interrupted_rewrite_and_reads_the_log_again() {
+        let (directory, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        let request = |refresh| LogViewRequest {
+            refresh,
+            ..Default::default()
+        };
+        let first = log_view_at(&state, &request(true), at(26, 12, 0)).unwrap();
+        assert_eq!(entries(&first).len(), 2);
+
+        // The app stopped after the rewrite; the cache still holds the old log.
+        let archive = interrupted(&directory, &path, &LOG.as_bytes()[FIRST_LINE.len()..]);
+        let view = log_view_at(&state, &request(false), at(26, 12, 0)).unwrap();
+
+        assert_eq!(view.archive_interrupted, None);
+        assert_eq!(entries(&view).len(), 1);
+        assert!(!archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
+        assert!(!archive.join(timelog_file::ARCHIVE_BACKUP_NAME).exists());
+    }
+
+    #[test]
+    fn an_archive_folder_that_cannot_hold_an_interruption_does_not_block_appending() {
+        // Nothing can be recovered from it, and the log is for adding entries.
+        let (directory, path) = log_file();
+        for (folder, prepare) in [
+            (Some(PathBuf::from("relative/folder")), false),
+            (Some(PathBuf::from("/bad\tfolder")), false),
+            // A file stands where the folder should be.
+            (None, true),
+        ] {
+            if prepare {
+                fs::write(directory.path().join("archive"), "not a folder").unwrap();
+            }
+            let mut config = archiving(path.clone());
+            config.settings.archive_folder = folder;
+            add_to(&config, "Review", at(26, 10, 0)).unwrap();
+        }
+        let reviews = fs::read_to_string(&path).unwrap().matches("Review").count();
+        assert_eq!(reviews, 3);
+    }
+
+    #[test]
+    fn an_archive_folder_that_cannot_be_looked_into_blocks_appending() {
+        let (directory, path) = log_file();
+        // A marker that cannot be read, as it is a folder.
+        let marker = directory
+            .path()
+            .join("archive")
+            .join(timelog_file::ARCHIVE_MARKER_NAME);
+        fs::create_dir_all(&marker).unwrap();
+
+        let error = add_to(&archiving(path.clone()), "Review", at(26, 10, 0)).unwrap_err();
+
+        assert_eq!(error.localized.code, Code::ReadLog);
+        assert_eq!(
+            error.localized.path.as_deref(),
+            directory.path().join("archive").to_str()
+        );
+        assert!(error.message.contains("not added"), "{}", error.message);
+        assert_eq!(fs::read_to_string(&path).unwrap(), LOG);
+        // Showing the log goes on.
+        assert_eq!(
+            view_of(&archiving(path), None, at(26, 12, 0))
+                .unwrap()
+                .archive_interrupted,
+            None
+        );
     }
 
     #[test]

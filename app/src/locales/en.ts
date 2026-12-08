@@ -138,6 +138,9 @@ export const en = {
     systemLanguage: 'System language',
     unsupportedLanguage: (value: string) =>
       `This settings file uses the unsupported language “${value}”. English is shown until you select a language.`,
+    archive: 'Archive old entries',
+    archiveFolder: 'Archive folder',
+    archiveMonths: 'Months to keep',
     closeToTray: 'Keep running in the system tray when the window closes',
     macClose: 'On macOS, closing the window keeps rs-timelog available in the Dock.',
     autostart: 'Start rs-timelog when I log in',
@@ -155,6 +158,8 @@ export const en = {
     save: 'Save',
   },
   messages: {
+    appendArchiveInterrupted: ({ path }) =>
+      `The entry was not added. Archiving was interrupted and the log file needs attention. A copy of the log file from before is at ${path}.`,
     appendBlocked: ({ path }) =>
       `The entry was not added because the settings file ${path} does not identify the log file. Fix the file and reload settings.`,
     appendEmptyText: () => 'There is no text to add.',
@@ -173,6 +178,24 @@ export const en = {
       `The entry was added to ${path}, but the system could not confirm that it is safely on disk.`,
     appendWrittenNotReread: ({ path }) =>
       `The entry was added, but ${path} could not be read again.`,
+    archiveChanged: ({ path }) =>
+      `${path} changed while archiving, so it was not shortened. Try again.`,
+    archiveDisabled: () => 'Archiving is turned off in the settings.',
+    archiveFolderInvalid: ({ value }) =>
+      `The archive folder “${value}” must be an absolute path or start with ~/, and must not contain control characters.`,
+    archiveInterrupted: ({ path }) =>
+      `Archiving was interrupted and the log file needs attention. A copy of the log file from before is at ${path}.`,
+    archiveIo: ({ path }) => `The archive folder ${path} could not be used.`,
+    archiveOverlap: ({ path, value }) => {
+      const [latest = '', earliest = ''] = (value ?? '').split(' / ')
+      return `Nothing was archived. The archive file ${path} already holds entries that are not earlier than the ones to archive (latest in the file: ${latest}, earliest to archive: ${earliest}).`
+    },
+    archiveRefusedInvalid: ({ path, value }) =>
+      `Nothing was archived. ${path} has lines that are not entries among the entries to archive. Line numbers: ${value}. Correct them in an editor and try again.`,
+    archiveRefusedUnsorted: ({ path, value }) =>
+      `Nothing was archived. The entries in ${path} are out of order across months. Line numbers: ${value}. Sort them in an editor and try again.`,
+    archiveRefusedUtf16: ({ path }) =>
+      `Nothing was archived. ${path} is encoded as UTF-16, but archiving only works with UTF-8.`,
     firstStartAlreadyCompleted: () => 'The first start has already been completed.',
     firstStartCreateLog: ({ path }) => `Could not create the log file ${path}.`,
     firstStartNotAbsolute: ({ path }) => `Choose an absolute path. “${path}” is relative.`,

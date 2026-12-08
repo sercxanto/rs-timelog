@@ -127,6 +127,86 @@ pub struct LogView {
     pub log_path: String,
     pub log_file_status: LogFileStatusView,
     pub diagnostics: Vec<DiagnosticView>,
+    /// Whether archiving old months is turned on in the settings.
+    pub archive_enabled: bool,
+    /// What archiving would move, if archiving is on and something is due.
+    pub archive_due: Option<ArchiveDueView>,
+    /// The backup of the log file, if archiving is on and an interrupted
+    /// archiving needs the user: nothing is appended until they have dealt with
+    /// it.
+    pub archive_interrupted: Option<String>,
+}
+
+/// A calendar month.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct YearMonthView {
+    pub year: i32,
+    /// 1 to 12.
+    pub month: u32,
+}
+
+impl From<timelog_core::YearMonth> for YearMonthView {
+    fn from(value: timelog_core::YearMonth) -> Self {
+        Self {
+            year: value.year,
+            month: value.month,
+        }
+    }
+}
+
+/// The months and the number of entries that archiving would move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ArchiveDueView {
+    /// The oldest month with entries to archive.
+    pub first: YearMonthView,
+    /// The newest month with entries to archive.
+    pub last: YearMonthView,
+    pub entries: usize,
+}
+
+impl From<timelog_core::ArchiveDue> for ArchiveDueView {
+    fn from(value: timelog_core::ArchiveDue) -> Self {
+        Self {
+            first: value.first.into(),
+            last: value.last.into(),
+            entries: value.entries,
+        }
+    }
+}
+
+/// What the confirmation of archiving shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ArchivePreviewView {
+    /// Entries would move into `folder`.
+    Due { due: ArchiveDueView, folder: String },
+    /// Nothing is old enough; `oldest_kept` is the oldest month that stays in
+    /// the log file.
+    NothingDue {
+        oldest_kept: YearMonthView,
+        folder: String,
+    },
+}
+
+/// What archiving moved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ArchiveResultView {
+    /// How many months went to archive files.
+    pub months: usize,
+    /// How many entries were removed from the log file.
+    pub entries: usize,
+    pub folder: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -401,6 +481,9 @@ pub enum FirstStartChoice {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MessageCode {
+    /// An interrupted archiving needs the user, so nothing is appended. `path`
+    /// is the backup of the log file.
+    AppendArchiveInterrupted,
     AppendBlocked,
     AppendEmptyText,
     AppendLineBreak,
@@ -411,6 +494,33 @@ pub enum MessageCode {
     AppendVerifyLogPath,
     AppendWrittenNotSynced,
     AppendWrittenNotReread,
+    /// Archiving is not turned on in the settings.
+    ArchiveDisabled,
+    /// The archive folder of the settings cannot be used. `value` is the folder
+    /// as configured.
+    ArchiveFolderInvalid,
+    /// Archiving stopped because the log file changed meanwhile. `path` is the
+    /// log file.
+    ArchiveChanged,
+    /// Archiving stopped before changing anything, as an archive file already
+    /// holds entries that are not earlier than the ones to add. `path` is the
+    /// archive file; `value` is the latest time in it and the earliest time to
+    /// add, as `YYYY-MM-DD HH:MM / YYYY-MM-DD HH:MM`.
+    ArchiveOverlap,
+    /// An interrupted rewrite of the log file needs the user. `path` is the
+    /// backup of the log file.
+    ArchiveInterrupted,
+    /// Reading or writing failed. `path` is the archive folder, `detail` says
+    /// what went wrong.
+    ArchiveIo,
+    /// The log file has lines that are not entries among those to archive.
+    /// `path` is the log file; `value` lists the line numbers.
+    ArchiveRefusedInvalid,
+    /// Entries are out of order across the months. `path` is the log file;
+    /// `value` lists the line numbers.
+    ArchiveRefusedUnsorted,
+    /// The log file is UTF-16 text. `path` is the log file.
+    ArchiveRefusedUtf16,
     FirstStartAlreadyCompleted,
     FirstStartCreateLog,
     FirstStartNotAbsolute,
@@ -635,6 +745,10 @@ pub struct PreferenceValues {
     pub language: Option<String>,
     pub autostart: bool,
     pub close_to_tray: bool,
+    pub archive: bool,
+    /// The folder for archived months, `None` for the one next to the log file.
+    pub archive_folder: Option<String>,
+    pub archive_months: u32,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -647,6 +761,9 @@ pub struct Preferences {
     pub values: PreferenceValues,
     pub settings_path: String,
     pub default_log_path: String,
+    /// The archive folder used when `archive_folder` is not set, for the log
+    /// file in the saved settings.
+    pub default_archive_folder: String,
     pub status: SettingsStatusView,
     pub document_error: Option<String>,
     pub document_error_message: Option<MessageView>,
