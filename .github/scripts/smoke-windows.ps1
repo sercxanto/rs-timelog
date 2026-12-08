@@ -159,8 +159,12 @@ function Wait-ForEntryFocus([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'New entry' -Types $entryTypes -Focused
 }
 
-function Click-Button([IntPtr]$Window, [string]$Name) {
-    $button = Wait-ForControl $Window $Name -Types ([System.Windows.Automation.ControlType]::Button)
+function Click-Button(
+    [IntPtr]$Window,
+    [string]$Name,
+    [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Button
+) {
+    $button = Wait-ForControl $Window $Name -Types $Type
     $bounds = $button.Element.Current.BoundingRectangle
     $x = [int]($bounds.Left + $bounds.Width / 2)
     $y = [int]($bounds.Top + $bounds.Height / 2)
@@ -172,7 +176,10 @@ function Click-Button([IntPtr]$Window, [string]$Name) {
 function Assert-CloseToTrayEnabled([IntPtr]$Window) {
     $null = Wait-ForControl $Window 'Synthetic package check'
     Write-Output 'The packaged app displayed the synthetic log from its settings file.'
-    Click-Button $Window 'Settings'
+    # Settings is an entry of the header's menu. Keep the script ASCII-only: Windows PowerShell
+    # reads a file without a byte order mark in the ANSI code page.
+    Click-Button $Window 'Menu'
+    Click-Button $Window "Settings$([char]0x2026)" ([System.Windows.Automation.ControlType]::MenuItem)
     $optionName = 'Keep running in the system tray when the window closes'
     # The dialog scrolls, and only the checked state is needed here.
     $option = Wait-ForControl $Window $optionName -AllowOffscreen `
@@ -185,14 +192,14 @@ function Assert-CloseToTrayEnabled([IntPtr]$Window) {
     if (-not [PackageSmokeWindows]::SendEscapeToAppWindow($Window)) {
         throw 'The packaged app lost foreground focus while its settings dialog was open.'
     }
-    $null = Wait-ForControl $Window 'Settings' -Types ([System.Windows.Automation.ControlType]::Button) -Focused
+    $null = Wait-ForControl $Window 'Menu' -Types ([System.Windows.Automation.ControlType]::Button) -Focused
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($Window)
     $optionCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $optionName)
     if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $optionCondition)) {
         throw 'The settings dialog remained open after Escape.'
     }
-    Write-Output 'Escape dismissed the dialog and returned focus to Settings.'
+    Write-Output 'Escape dismissed the dialog and returned focus to the menu button.'
 }
 
 function Wait-ForWindow([Diagnostics.Process]$App, [string]$PackageType) {
