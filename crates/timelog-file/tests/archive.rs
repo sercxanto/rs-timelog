@@ -88,11 +88,22 @@ impl Setup {
     /// Sets up the state of a run that stopped in step 6: backup and marker as
     /// step 4 leaves them, the log as given.
     fn interrupted(&self, backup: &[u8], cut: std::ops::Range<usize>, log_now: &[u8]) {
+        self.interrupted_as(self.log.to_str().unwrap(), backup, cut, log_now);
+    }
+
+    /// The same, with the marker naming the log as `log_text`.
+    fn interrupted_as(
+        &self,
+        log_text: &str,
+        backup: &[u8],
+        cut: std::ops::Range<usize>,
+        log_now: &[u8],
+    ) {
         fs::create_dir_all(&self.dir).unwrap();
         fs::write(self.backup(), backup).unwrap();
         fs::write(
             self.marker(),
-            marker_text(self.log.to_str().unwrap(), (cut.start, cut.end), backup),
+            marker_text(log_text, (cut.start, cut.end), backup),
         )
         .unwrap();
         fs::write(&self.log, log_now).unwrap();
@@ -674,6 +685,8 @@ fn recovery_with_malformed_marker_needs_the_user() {
         "garbage".to_owned(),
         good.replace("cut-end=", "cut-end=x"),
         good.replace("checksum=", "sum="),
+        // No line names the log: it is not known to be another one's.
+        good.replace("log=", "path="),
         format!("{good}extra=1\n"),
         format!("{good}cut-end=1\n"),
         // The cut ends beyond the backup, or is empty.
@@ -762,18 +775,164 @@ fn archive_log_resolves_a_finished_interruption_first() {
 }
 
 #[test]
-fn archive_log_proceeds_when_the_marker_belongs_to_another_log() {
+fn archive_log_refuses_while_the_marker_belongs_to_another_log() {
     let setup = Setup::new(LOG);
     fs::create_dir_all(&setup.dir).unwrap();
-    fs::write(
-        setup.marker(),
-        marker_text("/somewhere/else/timelog.txt", (0, 5), b"other"),
-    )
-    .unwrap();
+    let marker = marker_text("/somewhere/else/timelog.txt", (0, 5), b"other");
+    fs::write(setup.marker(), &marker).unwrap();
+    fs::write(setup.backup(), b"the backup of the other log").unwrap();
+
+    let error = setup.archive().unwrap_err();
+
+    let ArchiveFileError::Io(io) = &error else {
+        panic!("expected an I/O error, got {error:?}");
+    };
+    assert_eq!(io.kind(), std::io::ErrorKind::Other);
+    let message = error.to_string();
+    assert!(
+        message.contains(setup.marker().to_str().unwrap()),
+        "{message}"
+    );
+    assert!(message.contains("another log file"), "{message}");
+    assert_eq!(fs::read(setup.marker()).unwrap(), marker.as_bytes());
+    assert_eq!(
+        fs::read(setup.backup()).unwrap(),
+        b"the backup of the other log"
+    );
+    assert_eq!(setup.log_bytes(), LOG);
+    assert_eq!(
+        setup.archive_files(),
+        ["archiving-in-progress", "timelog-backup.txt"]
+    );
+}
+
+#[test]
+fn marker_naming_the_log_in_another_spelling_is_ours() {
+    let setup = Setup::new(LOG);
+    let dotted = format!("{}/./timelog.txt", setup.log.parent().unwrap().display());
+    setup.interrupted_as(&dotted, LOG, cut_of_log(), b"");
+
+    assert!(matches!(
+        recover_archiving(&setup.log, &setup.dir).unwrap(),
+        Recovery::NeedsUser { .. }
+    ));
+    assert!(matches!(
+        setup.archive(),
+        Err(ArchiveFileError::Interrupted { .. })
+    ));
+    assert_eq!(setup.log_bytes(), b"");
+    assert!(setup.marker().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn marker_naming_the_log_through_a_symlink_is_ours() {
+    let setup = Setup::new(LOG);
+    let link = setup.log.with_file_name("link.txt");
+    std::os::unix::fs::symlink(&setup.log, &link).unwrap();
+    // The marker says link.txt, the log is given as timelog.txt, and the other
+    // way round.
+    setup.interrupted_as(link.to_str().unwrap(), LOG, cut_of_log(), REMAINDER);
+    assert!(matches!(
+        recover_archiving(&setup.log, &setup.dir).unwrap(),
+        Recovery::Finished
+    ));
+
+    setup.interrupted_as(setup.log.to_str().unwrap(), LOG, cut_of_log(), b"");
+    assert!(matches!(
+        recover_archiving(&link, &setup.dir).unwrap(),
+        Recovery::NeedsUser { .. }
+    ));
+}
+
+#[test]
+fn marker_with_crlf_line_ends_is_read() {
+    let setup = Setup::new(LOG);
+    setup.interrupted(LOG, cut_of_log(), b"");
+    let crlf = fs::read_to_string(setup.marker())
+        .unwrap()
+        .replace('\n', "\r\n");
+    fs::write(setup.marker(), &crlf).unwrap();
+
+    assert!(matches!(
+        recover_archiving(&setup.log, &setup.dir).unwrap(),
+        Recovery::NeedsUser { .. }
+    ));
+
+    fs::write(&setup.log, REMAINDER).unwrap();
+    assert!(matches!(
+        recover_archiving(&setup.log, &setup.dir).unwrap(),
+        Recovery::Finished
+    ));
+    assert!(!setup.marker().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn log_symlinked_to_a_file_archiving_writes_is_refused_without_writing() {
+    let months = [
+        "timelog-backup.txt",
+        "archiving-in-progress",
+        ".timelog-backup.txt.tmp",
+        ".archiving-in-progress.tmp",
+        "2026/timelog_2026-09.txt",
+    ];
+    for target in months {
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("archive");
+        let target = dir.join(target);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, LOG).unwrap();
+        let log = temp.path().join("timelog.txt");
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+
+        let error = archive_log(&log, &dir, cutoff(), VM).unwrap_err();
+
+        // A marker that is not one is for the user to look at, before anything else.
+        let expected = if target.ends_with(ARCHIVE_MARKER_NAME) {
+            matches!(&error, ArchiveFileError::Interrupted { .. })
+        } else {
+            matches!(&error, ArchiveFileError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput)
+        };
+        assert!(expected, "{target:?}: {error:?}");
+        assert_eq!(fs::read(&target).unwrap(), LOG, "{target:?}");
+        assert!(fs::symlink_metadata(&log).unwrap().file_type().is_symlink());
+        assert!(!dir.join("2026/timelog_2026-08.txt").exists(), "{target:?}");
+    }
+}
+
+#[test]
+fn overlap_is_decided_by_time_not_by_position() {
+    let setup = Setup::new(b"2026-09-15 08:00: arrived\n2026-10-01 08:00: x\n");
+    let existing = setup.month_file(2026, 9);
+    fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    // The last line is early, but an earlier line is later than the new entry.
+    let before = b"2026-09-20 08:00: later\n2026-09-01 08:00: earlier\n";
+    fs::write(&existing, before).unwrap();
+
+    assert!(matches!(
+        setup.archive(),
+        Err(ArchiveFileError::Overlap { .. })
+    ));
+    assert_eq!(fs::read(&existing).unwrap(), before);
+    assert_eq!(
+        setup.log_bytes(),
+        b"2026-09-15 08:00: arrived\n2026-10-01 08:00: x\n"
+    );
+}
+
+#[test]
+fn leftover_temporary_files_of_a_crash_do_not_break_archiving() {
+    let setup = Setup::new(LOG);
+    fs::create_dir_all(&setup.dir).unwrap();
+    fs::write(setup.dir.join(".timelog-backup.txt.tmp"), "half a backup").unwrap();
+    fs::write(setup.dir.join(".archiving-in-progress.tmp"), "log=").unwrap();
 
     setup.archive().unwrap().unwrap();
 
     assert_eq!(setup.log_bytes(), REMAINDER);
+    assert!(!setup.backup().exists());
+    assert!(!setup.marker().exists());
 }
 
 #[test]

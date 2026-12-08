@@ -170,20 +170,39 @@ pub fn archive_log(
     cutoff: NaiveDate,
     vm: NaiveTime,
 ) -> Result<Option<Archived>, ArchiveFileError> {
-    archive_log_with(log, dir, cutoff, vm, || ())
+    archive_log_with(log, dir, cutoff, vm, || (), || ())
 }
 
-/// [`archive_log`], calling `before_reread` right before step 5, so tests can
-/// change the log at that moment.
+/// [`archive_log`], calling `before_reread` right before step 5 and
+/// `before_rewrite` between step 5 and the opening of the log for step 6, so
+/// tests can change the log at those moments.
 pub(crate) fn archive_log_with(
     log: &Path,
     dir: &Path,
     cutoff: NaiveDate,
     vm: NaiveTime,
     before_reread: impl FnOnce(),
+    before_rewrite: impl FnOnce(),
 ) -> Result<Option<Archived>, ArchiveFileError> {
     if let Recovery::NeedsUser { backup } = recover_archiving(log, dir)? {
         return Err(ArchiveFileError::Interrupted { backup });
+    }
+    // Recovery removes the marker of a finished or never started rewrite of this
+    // log. One that is still there belongs to another log: its backup is what
+    // the user needs to recover that log, so nothing is touched.
+    let foreign_marker = dir.join(ARCHIVE_MARKER_NAME);
+    match fs::symlink_metadata(&foreign_marker) {
+        Ok(_) => {
+            return Err(io::Error::other(format!(
+                "the archive folder holds the marker {}, which belongs to an unfinished \
+                 archiving of another log file in the same archive folder; \
+                 nothing was changed",
+                foreign_marker.display()
+            ))
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
 
     // Step 1.
@@ -197,6 +216,7 @@ pub(crate) fn archive_log_with(
     if log == backup_path || log == marker_path {
         return Err(invalid_input("the log file is one of the files archiving writes").into());
     }
+    refuse_aliases(log, dir, &plan.months)?;
     let ending = parse_log(&bytes)
         .line_ending
         .unwrap_or_else(platform_line_ending);
@@ -252,6 +272,8 @@ pub(crate) fn archive_log_with(
         }
     }
 
+    before_rewrite();
+
     // Step 6. Open for reading as well, to look at the file once more through
     // the very handle that truncates it.
     let mut file = match OpenOptions::new().read(true).write(true).open(log) {
@@ -289,6 +311,41 @@ pub(crate) fn archive_log_with(
         months: plan.months.len(),
         entries: plan.months.iter().map(|month| month.entries).sum(),
     }))
+}
+
+/// Refuses if the log, reached through links, is one of the files archiving
+/// writes: the backup, the marker, their temporary files or a month file. The
+/// textual comparison of paths cannot see that.
+fn refuse_aliases(log: &Path, dir: &Path, months: &[ArchiveMonth]) -> io::Result<()> {
+    // Without the folder, nothing in it can be the log.
+    let (Ok(canonical_dir), Ok(canonical_log)) = (fs::canonicalize(dir), fs::canonicalize(log))
+    else {
+        return Ok(());
+    };
+    let mut candidates: Vec<PathBuf> = [
+        ARCHIVE_BACKUP_NAME,
+        ARCHIVE_MARKER_NAME,
+        ".timelog-backup.txt.tmp",
+        ".archiving-in-progress.tmp",
+    ]
+    .iter()
+    .flat_map(|name| [dir.join(name), canonical_dir.join(name)])
+    .collect();
+    for month in months {
+        candidates.push(archive_file_path(dir, month.month));
+        candidates.push(archive_file_path(&canonical_dir, month.month));
+    }
+    for candidate in candidates {
+        // A candidate that exists may itself be a link to the log.
+        let same = candidate == canonical_log
+            || fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_log);
+        if same {
+            return Err(invalid_input(
+                "the log file is, through a link, one of the files archiving writes",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Replaces the contents of `file`, which was read to its end, with `data`.
@@ -505,8 +562,10 @@ pub enum Recovery {
 /// it never started. Either way marker and backup are removed. In any other
 /// case, and if the marker is malformed or the backup is missing or does not
 /// match its checksum, nothing is changed and the user has to decide
-/// ([`Recovery::NeedsUser`]). A marker written for another log path (compared
-/// exactly as given) is none of this call's business ([`Recovery::Clean`]).
+/// ([`Recovery::NeedsUser`]). A marker written for another log file (paths
+/// are the same if equal or if they resolve to the same file) is none of this
+/// call's business ([`Recovery::Clean`]); it stays, and [`archive_log`] refuses
+/// to touch the folder while it is there.
 ///
 /// # Errors
 ///
@@ -584,28 +643,41 @@ enum MarkerState {
     Malformed,
 }
 
+/// Whether two spellings of a log path name the same file: equal, or both
+/// resolving to the same path (`./` parts, links, a relative path).
+fn same_path(marked: &str, log: &str) -> bool {
+    marked == log
+        || matches!(
+            (fs::canonicalize(marked), fs::canonicalize(log)),
+            (Ok(marked), Ok(log)) if marked == log
+        )
+}
+
 /// Reads a marker: lines `log=`, `cut-start=`, `cut-end=` and `checksum=`, in
-/// this order, each with a final line break.
+/// this order, each with a final line break (a carriage return before it is
+/// tolerated). One that does not name `log` as its log, in whatever spelling,
+/// is [`MarkerState::Foreign`]; one with no line naming a log is malformed.
 fn read_marker(bytes: &[u8], log: &str) -> MarkerState {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return MarkerState::Malformed;
     };
-    let mut lines: Vec<&str> = text.split('\n').collect();
+    let mut lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
     if lines.last() == Some(&"") {
         lines.pop();
     }
-    if lines
-        .iter()
-        .find_map(|line| line.strip_prefix("log="))
-        .is_some_and(|marked| marked != log)
-    {
-        return MarkerState::Foreign;
-    }
-    let [marked, start, end, checksum] = lines.as_slice() else {
+    let Some(marked) = lines.iter().find_map(|line| line.strip_prefix("log=")) else {
         return MarkerState::Malformed;
     };
-    let (Some(_), Some(start), Some(end), Some(checksum)) = (
-        marked.strip_prefix("log="),
+    if !same_path(marked, log) {
+        return MarkerState::Foreign;
+    }
+    let [_, start, end, checksum] = lines.as_slice() else {
+        return MarkerState::Malformed;
+    };
+    let (Some(start), Some(end), Some(checksum)) = (
         start.strip_prefix("cut-start="),
         end.strip_prefix("cut-end="),
         checksum.strip_prefix("checksum="),
@@ -660,11 +732,18 @@ mod tests {
         fs::write(&log, original).unwrap();
         let cutoff = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
 
-        let result = archive_log_with(&log, &dir, cutoff, DEFAULT_VIRTUAL_MIDNIGHT, || {
-            let mut file = OpenOptions::new().append(true).open(&log).unwrap();
-            file.write_all(b"2026-10-01 09:00: edited meanwhile\n")
-                .unwrap();
-        });
+        let result = archive_log_with(
+            &log,
+            &dir,
+            cutoff,
+            DEFAULT_VIRTUAL_MIDNIGHT,
+            || {
+                let mut file = OpenOptions::new().append(true).open(&log).unwrap();
+                file.write_all(b"2026-10-01 09:00: edited meanwhile\n")
+                    .unwrap();
+            },
+            || (),
+        );
 
         assert!(
             matches!(result, Err(ArchiveFileError::Changed)),
@@ -690,6 +769,40 @@ mod tests {
     }
 
     #[test]
+    fn log_changed_after_the_second_look_is_caught_through_the_handle() {
+        let temp = tempdir().unwrap();
+        let log = temp.path().join("timelog.txt");
+        let dir = temp.path().join("archive");
+        let original: &[u8] = b"2026-09-01 08:00: arrived\n2026-10-01 08:00: arrived\n";
+        fs::write(&log, original).unwrap();
+        let cutoff = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+
+        let result = archive_log_with(
+            &log,
+            &dir,
+            cutoff,
+            DEFAULT_VIRTUAL_MIDNIGHT,
+            || (),
+            || {
+                let mut file = OpenOptions::new().append(true).open(&log).unwrap();
+                file.write_all(b"2026-10-01 09:00: edited at the last moment\n")
+                    .unwrap();
+            },
+        );
+
+        assert!(
+            matches!(result, Err(ArchiveFileError::Changed)),
+            "{result:?}"
+        );
+        assert_eq!(
+            fs::read(&log).unwrap(),
+            [original, b"2026-10-01 09:00: edited at the last moment\n"].concat()
+        );
+        assert!(!dir.join(ARCHIVE_BACKUP_NAME).exists());
+        assert!(!dir.join(ARCHIVE_MARKER_NAME).exists());
+    }
+
+    #[test]
     fn changed_log_is_recognised_again_by_the_next_run() {
         // The months written in the failed run are not added a second time.
         let temp = tempdir().unwrap();
@@ -701,10 +814,17 @@ mod tests {
         )
         .unwrap();
         let cutoff = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
-        let _ = archive_log_with(&log, &dir, cutoff, DEFAULT_VIRTUAL_MIDNIGHT, || {
-            let mut file = OpenOptions::new().append(true).open(&log).unwrap();
-            file.write_all(b"2026-10-02 08:00: more\n").unwrap();
-        });
+        let _ = archive_log_with(
+            &log,
+            &dir,
+            cutoff,
+            DEFAULT_VIRTUAL_MIDNIGHT,
+            || {
+                let mut file = OpenOptions::new().append(true).open(&log).unwrap();
+                file.write_all(b"2026-10-02 08:00: more\n").unwrap();
+            },
+            || (),
+        );
 
         archive_log(&log, &dir, cutoff, DEFAULT_VIRTUAL_MIDNIGHT)
             .unwrap()
@@ -735,9 +855,16 @@ mod tests {
         fs::write(&log, "2026-09-01 08:00: arrived\n").unwrap();
         let cutoff = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
 
-        let result = archive_log_with(&log, &dir, cutoff, DEFAULT_VIRTUAL_MIDNIGHT, || {
-            fs::remove_file(&log).unwrap();
-        });
+        let result = archive_log_with(
+            &log,
+            &dir,
+            cutoff,
+            DEFAULT_VIRTUAL_MIDNIGHT,
+            || {
+                fs::remove_file(&log).unwrap();
+            },
+            || (),
+        );
 
         // A missing log reads as empty, so it differs from what was read.
         assert!(
