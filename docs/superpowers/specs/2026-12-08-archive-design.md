@@ -1,6 +1,6 @@
 # Archiving old months
 
-Status: draft 2026-12-08, for approval. Amends the [version 1 design](2026-11-26-rs-timelog-design.md),
+Status: approved by the user 2026-12-08. Amends the [version 1 design](2026-11-26-rs-timelog-design.md),
 section 6 “Umgang mit der Logdatei”, and the log-file rule “Append only” in
 [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
