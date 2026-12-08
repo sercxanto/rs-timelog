@@ -282,3 +282,168 @@ it('the picker prefers text files', async () => {
     ],
   })
 })
+
+const archiveCheckbox = 'Archive old entries'
+
+it('shows months and folder only while archiving is ticked', async () => {
+  const { user, dialog } = await setup()
+  const tick = dialog.getByRole<HTMLInputElement>('checkbox', { name: archiveCheckbox })
+  expect(tick.checked).toBe(false)
+  expect(dialog.queryByRole('spinbutton', { name: 'Months to keep' })).toBeNull()
+  expect(dialog.queryByText('Default folder: /logs/archive')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Choose folder…' })).toBeNull()
+
+  await user.click(tick)
+  expect(dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Months to keep' }).value).toBe(
+    '2',
+  )
+  expect(dialog.getByText('Default folder: /logs/archive')).toBeTruthy()
+  expect(dialog.getByRole('button', { name: 'Choose folder…' })).toBeTruthy()
+
+  await user.click(tick)
+  expect(dialog.queryByRole('spinbutton', { name: 'Months to keep' })).toBeNull()
+})
+
+it('saves archive, folder and months', async () => {
+  vi.mocked(open).mockResolvedValue('/x/archive')
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog, onClose } = await setup()
+  await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
+  const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })
+  await user.clear(months)
+  await user.type(months, '3')
+  await user.click(dialog.getByRole('button', { name: 'Choose folder…' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    title: 'Choose archive folder',
+    multiple: false,
+    directory: true,
+  })
+  expect(dialog.getByText('/x/archive')).toBeTruthy()
+  expect(dialog.queryByText('Default folder: /logs/archive')).toBeNull()
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
+    1,
+    expect.objectContaining({ archive: true, archiveMonths: 3, archiveFolder: '/x/archive' }),
+  )
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it.each(['0', '100', '', '1.5', '-1'])(
+  'blocks saving with months outside 1 to 99 (%j)',
+  async (value) => {
+    const { user, dialog } = await setup()
+    await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
+    const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })
+    const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+    expect(save.disabled).toBe(false)
+    await user.clear(months)
+    if (value) await user.type(months, value)
+    expect(save.disabled).toBe(true)
+    await user.clear(months)
+    await user.type(months, '99')
+    expect(save.disabled).toBe(false)
+  },
+)
+
+it('ignores invalid months once archiving is unticked and keeps the saved value', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(preferences({ archive: true, archiveMonths: 5 }))
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog } = await setup()
+  await user.clear(dialog.getByRole('spinbutton', { name: 'Months to keep' }))
+  const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+  expect(save.disabled).toBe(true)
+  await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
+  expect(save.disabled).toBe(false)
+  await user.click(save)
+  expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
+    1,
+    expect.objectContaining({ archive: false, archiveMonths: 5 }),
+  )
+})
+
+it('shows the chosen archive folder instead of the default and keeps settings when unticked', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(
+    preferences({ archive: true, archiveFolder: '/a/old', archiveMonths: 5 }),
+  )
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog } = await setup()
+  expect(dialog.getByText('/a/old')).toBeTruthy()
+  expect(dialog.queryByText(/Default folder/)).toBeNull()
+  expect(dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Months to keep' }).value).toBe(
+    '5',
+  )
+  await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
+    1,
+    expect.objectContaining({ archive: false, archiveFolder: '/a/old', archiveMonths: 5 }),
+  )
+})
+
+it('goes back to the default archive folder', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(
+    preferences({ archive: true, archiveFolder: '/a/old' }),
+  )
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Use default folder' }))
+  expect(dialog.getByText('Default folder: /logs/archive')).toBeTruthy()
+  expect(dialog.queryByText('/a/old')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Use default folder' })).toBeNull()
+  expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Choose folder…' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(savePreferences).toHaveBeenCalledWith(1, expect.objectContaining({ archiveFolder: null }))
+})
+
+it('does not offer the way back while the default folder is in use', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(preferences({ archive: true }))
+  const { dialog } = await setup()
+  expect(dialog.queryByRole('button', { name: 'Use default folder' })).toBeNull()
+})
+
+it('changes nothing when the archive folder dialog is cancelled', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(
+    preferences({ archive: true, archiveFolder: '/a/old' }),
+  )
+  vi.mocked(open).mockResolvedValue(null)
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Choose folder…' }))
+  expect(dialog.getByText('/a/old')).toBeTruthy()
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(savePreferences).toHaveBeenCalledWith(
+    1,
+    expect.objectContaining({ archiveFolder: '/a/old' }),
+  )
+})
+
+it('lists the archive fields in the summary of changes on conflict', async () => {
+  vi.mocked(open).mockResolvedValue('/x/archive')
+  vi.mocked(savePreferences).mockRejectedValue({
+    kind: 'conflict',
+    failure: { message: 'conflict' },
+  })
+  const { user, dialog } = await setup()
+  await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
+  const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })
+  await user.clear(months)
+  await user.type(months, '5')
+  await user.click(dialog.getByRole('button', { name: 'Choose folder…' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  const row = (name: string) => within(dialog.getByRole('rowheader', { name }).closest('tr')!)
+  expect(
+    row('Archive old entries')
+      .getAllByRole('cell')
+      .map((c) => c.textContent),
+  ).toEqual(['Off', 'On'])
+  expect(
+    row('Months to keep')
+      .getAllByRole('cell')
+      .map((c) => c.textContent),
+  ).toEqual(['2', '5'])
+  expect(
+    row('Archive folder')
+      .getAllByRole('cell')
+      .map((c) => c.textContent),
+  ).toEqual(['Default folder: /logs/archive', '/x/archive'])
+})

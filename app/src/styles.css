@@ -595,6 +595,26 @@ select {
   margin-top: 0.5rem;
 }
 
+.settings-log button + button {
+  margin-left: 0.5rem;
+}
+
+.settings-archive {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.65rem 0 0 1.55rem;
+}
+
+.settings-archive label {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 16rem;
+}
+
+.settings-archive .settings-path {
+  margin-left: 0;
+}
+
 .settings-actions {
   flex-wrap: wrap;
   justify-content: flex-end;
