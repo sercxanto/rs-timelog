@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   completeFirstStart,
+  getDesktopPlatform,
   getLogView,
   getFooter,
   getStartupState,
@@ -22,6 +23,7 @@ describe('App', () => {
   // What the main window listens to.
   beforeEach(() => {
     vi.mocked(onMenuAction).mockResolvedValue(() => {})
+    vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
     vi.mocked(onLogChanged).mockResolvedValue(() => {})
     vi.mocked(onWindowFocus).mockResolvedValue(() => {})
     vi.mocked(getFooter).mockResolvedValue(footerView())

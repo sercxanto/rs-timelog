@@ -47,21 +47,28 @@ select {
   height: 100vh;
 }
 
+/* One row, however narrow the window is: only the heading gives way and wraps. */
 .log-navigation {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: center;
   gap: 0.5rem;
   padding: 0.5rem;
   border-bottom: 1px solid var(--line);
 }
 
 .log-navigation h1 {
-  min-width: 8em;
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 1.1rem;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.log-navigation .nav-group,
+.log-navigation .menu-button {
+  flex: none;
 }
 
 .log-controls {
@@ -389,13 +396,6 @@ select {
 :focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
-}
-
-.app-menu {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
 }
 
 /* The icon buttons of the header bar. */
