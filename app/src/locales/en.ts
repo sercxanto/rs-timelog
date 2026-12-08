@@ -18,6 +18,10 @@ export const en = {
   openSettings: 'Settings…',
   menu: 'Menu',
   aboutText: 'Record your working time in a plain-text log.',
+  aboutVersion: (version: string) => `Version ${version}`,
+  aboutInspired: 'Inspired by and compatible with',
+  aboutWebsite: 'Website',
+  aboutLicense: 'License: Apache-2.0',
   about: 'About rs-timelog',
   quit: 'Quit rs-timelog',
   quitShortcut: 'Ctrl+Q',
@@ -189,6 +193,7 @@ export const en = {
     openLog: ({ path }) => `Could not open ${path} in the editor.`,
     openLogPathNotUnicode: ({ path }) =>
       `Could not open ${path} because the path contains invalid Unicode.`,
+    openLink: ({ path }) => `Could not open ${path}.`,
     preferenceConflict: () => 'Settings have changed. Reload settings before saving.',
     preferenceInvalidMidnight: () => 'Enter virtual midnight in HH:MM format.',
     autostartStatusRead: () => 'System login startup could not be checked.',

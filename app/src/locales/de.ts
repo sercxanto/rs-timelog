@@ -21,6 +21,10 @@ export const de = {
   openSettings: 'Einstellungen…',
   menu: 'Menü',
   aboutText: 'Erfasse deine Arbeitszeit in einer Textdatei.',
+  aboutVersion: (version: string) => `Version ${version}`,
+  aboutInspired: 'Inspiriert von und kompatibel mit',
+  aboutWebsite: 'Website',
+  aboutLicense: 'Lizenz: Apache-2.0',
   about: 'Über rs-timelog',
   quit: 'rs-timelog beenden',
   quitShortcut: 'Strg+Q',
@@ -200,6 +204,7 @@ export const de = {
     openLog: ({ path }) => `${path} konnte nicht im Editor geöffnet werden.`,
     openLogPathNotUnicode: ({ path }) =>
       `${path} konnte nicht geöffnet werden, weil der Pfad ungültige Unicode-Zeichen enthält.`,
+    openLink: ({ path }) => `${path} konnte nicht geöffnet werden.`,
     preferenceConflict: () => 'Die Einstellungen wurden geändert. Lade sie vor dem Speichern neu.',
     preferenceInvalidMidnight: () => 'Gib die virtuelle Mitternacht im Format HH:MM ein.',
     autostartStatusRead: () => 'Der Systemautostart konnte nicht geprüft werden.',

@@ -4,7 +4,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useId,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -34,6 +33,7 @@ import {
 import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
 import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
+import { AboutDialog } from './AboutDialog'
 import { AppMenu, type AppMenuAction, type AppMenuItem } from './AppMenu'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
@@ -42,7 +42,6 @@ import { Footer, PeriodFooter, SearchTime } from './Footer'
 import { Icon } from './icons'
 import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
-import { Modal } from './Modal'
 import { SettingsDialog } from './SettingsDialog'
 import { SettingsWarning } from './SettingsWarning'
 
@@ -168,7 +167,6 @@ function LogWindow({
     null,
   )
   const [about, setAbout] = useState(false)
-  const aboutHeading = useId()
   // Why the log file and the focus of the window are not listened to, if the
   // listening could not be started.
   const [listenError, setListenError] = useState<string | null>(null)
@@ -527,21 +525,7 @@ function LogWindow({
         <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
       </div>
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
-      {about && (
-        <Modal
-          className="report-dialog"
-          labelledBy={aboutHeading}
-          onDismiss={() => setAbout(false)}
-        >
-          <h2 id={aboutHeading}>{text.about}</h2>
-          <p>{text.aboutText}</p>
-          <div className="report-actions">
-            <button type="button" data-initial-focus onClick={() => setAbout(false)}>
-              {text.close}
-            </button>
-          </div>
-        </Modal>
-      )}
+      {about && <AboutDialog onClose={() => setAbout(false)} />}
       {saved && (
         <p className="settings-saved" role="status">
           {text.preferences.saved}

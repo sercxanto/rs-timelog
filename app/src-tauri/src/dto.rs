@@ -290,6 +290,18 @@ pub enum DiagnosticKindView {
     ByteOrderMark,
 }
 
+/// A link of the About dialog. The interface names one of these instead of a
+/// URL, so it cannot have the system open anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum AboutLinkView {
+    /// The project page of rs-timelog.
+    Project,
+    /// The page of gtimelog, which rs-timelog is inspired by.
+    Gtimelog,
+}
+
 /// The effective language for UI text, including before settings exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -415,6 +427,7 @@ pub enum MessageCode {
     LogPathNotUnicode,
     OpenLog,
     OpenLogPathNotUnicode,
+    OpenLink,
     AutostartStatusRead,
     AutostartChange,
     AutostartTemporaryMac,

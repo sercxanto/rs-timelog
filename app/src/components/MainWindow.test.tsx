@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
+  getAppVersion,
   browseHistory,
   getLogView,
   getDesktopPlatform,
@@ -37,6 +38,7 @@ vi.mock('../api')
 beforeEach(() => {
   vi.mocked(onMenuAction).mockResolvedValue(() => {})
   vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  vi.mocked(getAppVersion).mockResolvedValue('0.1.0-rc.1')
   vi.mocked(getReport).mockResolvedValue({ text: 'Work report\n', suggestedFileName: 'day.txt' })
 })
 
