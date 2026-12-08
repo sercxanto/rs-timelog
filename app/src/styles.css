@@ -398,6 +398,128 @@ select {
   gap: 0.5rem;
 }
 
+/* The icon buttons of the header bar. */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--background);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-button:hover:not(:disabled),
+.icon-button[aria-expanded='true'] {
+  background: var(--highlight);
+}
+
+.icon-button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Linked buttons share their borders; only the outer corners stay round. */
+.nav-group {
+  display: inline-flex;
+}
+
+.nav-group .icon-button {
+  border-radius: 0;
+}
+
+.nav-group .icon-button + .icon-button {
+  margin-left: -1px;
+}
+
+.nav-group .icon-button:first-child {
+  border-radius: 0.3rem 0 0 0.3rem;
+}
+
+.nav-group .icon-button:last-child {
+  border-radius: 0 0.3rem 0.3rem 0;
+}
+
+/* Raised, so that the shared border of the hovered or focused button shows. */
+.nav-group .icon-button:hover:not(:disabled),
+.nav-group .icon-button:focus-visible {
+  position: relative;
+}
+
+.menu-button {
+  position: relative;
+}
+
+/* Opens below the button and ends at its right edge. */
+.app-menu-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  min-width: 14rem;
+  margin-top: 2px;
+  padding: 0.25rem 0;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  background: var(--background);
+  color: var(--text);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+}
+
+.app-menu-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.5rem;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.3rem 0.75rem;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.app-menu-item kbd {
+  color: var(--muted);
+  font: inherit;
+}
+
+.app-menu-item:hover:not([aria-disabled='true']),
+.app-menu-item:focus-visible {
+  background: var(--highlight);
+}
+
+/* The menu item shows its focus by its background. */
+.app-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.app-menu-item[aria-disabled='true'] {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.app-menu-separator {
+  height: 1px;
+  margin: 0.25rem 0;
+  background: var(--line);
+}
+
 .settings-dialog {
   box-sizing: border-box;
   width: min(42rem, calc(100% - 2rem));
