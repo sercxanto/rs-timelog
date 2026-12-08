@@ -169,11 +169,24 @@ def wait_for_paint(pid, window_id, name, roles=()):
     except RuntimeError:
         print(f"Paint diagnostics for {name!r}: {status}", flush=True)
         print(output("xdotool", "getwindowgeometry", "--shell", window_id), flush=True)
-        try:
-            for item in app_nodes(pid):
-                print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
-        except GLib.Error as error:
-            print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+        dump_nodes(pid)
+        raise
+
+
+def dump_nodes(pid):
+    try:
+        for item in app_nodes(pid):
+            print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
+    except GLib.Error as error:
+        print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+
+
+def wait_for_node(pid, name, roles=()):
+    try:
+        return wait_for(f"the {name!r} control", lambda: find_node(pid, name, roles))
+    except RuntimeError:
+        print(f"Accessibility tree while waiting for {name!r}:", flush=True)
+        dump_nodes(pid)
         raise
 
 
@@ -199,9 +212,10 @@ def verify_deb_editor(pid):
         encoding="utf-8",
     )
     run("gio", "mime", "text/plain", desktop_id)
-    menu = wait_for("the menu button", lambda: find_node(pid, "Menu", ("push button",)))
+    # WebKit may expose a button that opens a menu with a role other than "push button".
+    menu = wait_for_node(pid, "Menu")
     assert menu.do_action(0)
-    item = wait_for("the Open in editor menu item", lambda: find_node(pid, "Open in editor", ("menu item",)))
+    item = wait_for_node(pid, "Open in editor")
     assert item.do_action(0)
     wait_for("the host editor to receive the synthetic file", record.is_file)
     args, environment = json.loads(record.read_text(encoding="utf-8"))
