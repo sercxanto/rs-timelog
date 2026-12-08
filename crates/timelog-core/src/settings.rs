@@ -20,6 +20,17 @@ const HOURS_RANGE: RangeInclusive<f64> = 0.0..=24.0;
 /// The values `log_order` may have.
 const LOG_ORDERS: [&str; 4] = ["start-time", "name", "duration", "task-list"];
 
+/// What `archive-months` may be.
+const ARCHIVE_MONTHS_RANGE: RangeInclusive<u32> = 1..=99;
+
+/// How many complete months before the current one stay in the log file, unless
+/// the settings say otherwise.
+pub const DEFAULT_ARCHIVE_MONTHS: u32 = 2;
+
+/// The name of the folder for archived months next to the log file, unless the
+/// settings name another one.
+pub const ARCHIVE_FOLDER_NAME: &str = "archive";
+
 /// The key of the log file in a settings file.
 const LOG_FILE_KEY: &str = "log-file";
 
@@ -83,6 +94,16 @@ pub struct Settings {
     pub autostart: bool,
     /// Whether closing the window leaves the program running in the tray.
     pub close_to_tray: bool,
+    /// Whether old months can be moved out of the log file into the archive.
+    pub archive: bool,
+    /// The folder for archived months, if it is not [`ARCHIVE_FOLDER_NAME`]
+    /// next to the log file.
+    #[serde(deserialize_with = "archive_folder")]
+    pub archive_folder: Option<PathBuf>,
+    /// How many complete months before the current one stay in the log file,
+    /// from 1 to 99.
+    #[serde(deserialize_with = "archive_months")]
+    pub archive_months: u32,
 }
 
 impl Default for Settings {
@@ -100,6 +121,9 @@ impl Default for Settings {
             language: None,
             autostart: false,
             close_to_tray: false,
+            archive: false,
+            archive_folder: None,
+            archive_months: DEFAULT_ARCHIVE_MONTHS,
         }
     }
 }
@@ -353,6 +377,11 @@ pub(crate) fn valid_log_order(order: &str) -> Option<&str> {
     LOG_ORDERS.contains(&order).then_some(order)
 }
 
+/// `months`, if it is a possible number of months to keep when archiving.
+pub(crate) fn valid_archive_months(months: u32) -> Option<u32> {
+    ARCHIVE_MONTHS_RANGE.contains(&months).then_some(months)
+}
+
 fn hours<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     let hours = f64::deserialize(deserializer)?;
     valid_hours(hours).ok_or_else(|| D::Error::custom("expected a number between 0 and 24"))
@@ -367,10 +396,34 @@ fn log_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Er
     Ok(order)
 }
 
+fn archive_months<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    // Read as a signed number, so that a negative one is out of range and not
+    // of the wrong kind.
+    let months = i64::deserialize(deserializer)?;
+    u32::try_from(months)
+        .ok()
+        .and_then(valid_archive_months)
+        .ok_or_else(|| D::Error::custom("expected a whole number between 1 and 99"))
+}
+
 fn log_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
+    path_setting(deserializer, LOG_FILE_KEY)
+}
+
+fn archive_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
+    path_setting(deserializer, "archive-folder")
+}
+
+/// The path of the setting `key`, which must not have control characters.
+fn path_setting<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    key: &str,
+) -> Result<Option<PathBuf>, D::Error> {
     let path = String::deserialize(deserializer)?;
     if path.chars().any(char::is_control) {
-        return Err(D::Error::custom("log-file contains control characters"));
+        return Err(D::Error::custom(format!(
+            "{key} contains control characters"
+        )));
     }
     Ok(Some(path.into()))
 }
@@ -460,6 +513,9 @@ mod tests {
             language: Some("de".to_string()),
             autostart: true,
             close_to_tray: true,
+            archive: true,
+            archive_folder: Some(PathBuf::from("/home/zoë/archive \"old\"")),
+            archive_months: 12,
         }
     }
 
@@ -488,6 +544,9 @@ mod tests {
                 language: None,
                 autostart: false,
                 close_to_tray: false,
+                archive: false,
+                archive_folder: None,
+                archive_months: 2,
             }
         );
     }
@@ -524,6 +583,9 @@ log-file = "/tmp/log.txt"
 language = "de"
 autostart = true
 close-to-tray = true
+archive = true
+archive-folder = "/tmp/archive"
+archive-months = 6
 "#;
         assert_eq!(
             Settings::from_toml(toml).unwrap(),
@@ -540,6 +602,9 @@ close-to-tray = true
                 language: Some("de".to_string()),
                 autostart: true,
                 close_to_tray: true,
+                archive: true,
+                archive_folder: Some(PathBuf::from("/tmp/archive")),
+                archive_months: 6,
             }
         );
     }
@@ -908,6 +973,76 @@ hours = broken"#
     }
 
     #[test]
+    fn archive_settings_default_to_off_two_months_no_folder() {
+        let s = Settings::from_toml("").unwrap();
+        assert_eq!(
+            (s.archive, s.archive_folder, s.archive_months),
+            (false, None, DEFAULT_ARCHIVE_MONTHS)
+        );
+        assert_eq!(DEFAULT_ARCHIVE_MONTHS, 2);
+    }
+
+    #[test]
+    fn archive_settings_are_read() {
+        let s =
+            Settings::from_toml("archive = true\narchive-folder = \"~/a\"\narchive-months = 99")
+                .unwrap();
+        assert_eq!(
+            (s.archive, s.archive_folder, s.archive_months),
+            (true, Some(PathBuf::from("~/a")), 99)
+        );
+    }
+
+    #[test]
+    fn archive_months_accepts_both_limits() {
+        for months in [1, 99] {
+            let s = Settings::from_toml(&format!("archive-months = {months}")).unwrap();
+            assert_eq!(s.archive_months, months);
+        }
+    }
+
+    #[test]
+    fn rejects_archive_months_outside_1_to_99() {
+        for value in ["0", "100", "-1"] {
+            let toml = format!("archive-months = {value}");
+            let message = error(&toml);
+            assert!(message.contains("between 1 and 99"), "{toml}: {message}");
+            // The message shows the offending line.
+            assert!(message.contains(&toml), "{toml}: {message}");
+        }
+        for toml in [
+            "archive-months = 1.5",
+            "archive-months = \"2\"",
+            "archive-months = true",
+        ] {
+            error(toml);
+        }
+    }
+
+    #[test]
+    fn rejects_archive_folder_with_control_characters() {
+        let message = error("archive-folder = \"a\\tb\"");
+        assert!(
+            message.contains("archive-folder contains control characters"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn archive_settings_round_trip_and_unset_folder_is_not_written() {
+        let settings = Settings {
+            archive: true,
+            archive_months: 12,
+            ..Settings::default()
+        };
+        let toml = settings.to_toml().unwrap();
+        assert!(toml.contains("archive = true"), "{toml}");
+        assert!(toml.contains("archive-months = 12"), "{toml}");
+        assert!(!toml.contains("archive-folder"), "{toml}");
+        assert_eq!(Settings::from_toml(&toml).unwrap(), settings);
+    }
+
+    #[test]
     fn round_trips_settings_with_every_field_set() {
         let settings = all_set();
         assert_eq!(
@@ -946,10 +1081,17 @@ hours = broken"#
             "language = \"de\"",
             "autostart = true",
             "close-to-tray = true",
+            "archive = true",
+            "archive-months = 12",
         ] {
             assert!(lines.contains(&line), "{line} missing in:\n{toml}");
         }
         assert!(lines.iter().any(|line| line.starts_with("log-file = ")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("archive-folder = "))
+        );
     }
 
     #[test]
@@ -957,6 +1099,7 @@ hours = broken"#
         let toml = Settings::default().to_toml().unwrap();
         assert!(!toml.contains("log-file"), "{toml}");
         assert!(!toml.contains("language"), "{toml}");
+        assert!(!toml.contains("archive-folder"), "{toml}");
     }
 
     #[test]

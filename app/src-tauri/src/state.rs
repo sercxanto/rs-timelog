@@ -5,9 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use timelog_core::settings::{LogPathError, resolve_override};
 use timelog_core::{
-    Env, GtimelogValues, LOG_FILE_NAME, Language, LogFileEntry, ParsedLog, Settings, expand_tilde,
-    gtimelog_dirs,
+    ARCHIVE_FOLDER_NAME, Env, GtimelogValues, LOG_FILE_NAME, Language, LogFileEntry, ParsedLog,
+    Settings, expand_tilde, gtimelog_dirs,
 };
 use timelog_file::read_log;
 
@@ -116,6 +117,38 @@ pub(crate) fn resolve_log_path(settings: &Settings, env: &Env) -> PathBuf {
         Some(path) if !path.as_os_str().is_empty() => expand_tilde(path, env.home),
         _ => gtimelog_dirs(env).data_dir.join(LOG_FILE_NAME),
     }
+}
+
+/// The folder for archived months: the one `settings` name, or else `archive`
+/// next to `log_path`.
+///
+/// As the settings file is written by hand, an empty `archive-folder` counts as
+/// unset and a leading `~/` stands for the home directory. A relative folder
+/// would depend on the working directory and is refused.
+///
+/// # Errors
+///
+/// Fails if the configured folder is not valid Unicode, has control characters
+/// or is not absolute.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the archive commands, which follow")
+)]
+pub(crate) fn resolve_archive_dir(
+    settings: &Settings,
+    log_path: &Path,
+    env: &Env,
+) -> Result<PathBuf, LogPathError> {
+    let configured = match &settings.archive_folder {
+        Some(folder) => resolve_override(folder, env.home)?,
+        None => None,
+    };
+    Ok(configured.unwrap_or_else(|| {
+        log_path
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(ARCHIVE_FOLDER_NAME)
+    }))
 }
 
 /// The state shared by the commands.
@@ -269,6 +302,50 @@ mod tests {
         // Only a component of its own is the home directory.
         assert_eq!(resolved(Some("~x/t.txt"), &[]), Path::new("~x/t.txt"));
         assert_eq!(resolved(Some("/a/~/t.txt"), &[]), Path::new("/a/~/t.txt"));
+    }
+
+    /// The archive folder for `archive_folder` and the log file `/l/timelog.txt`,
+    /// with the home directory `/h`.
+    fn archive_dir(archive_folder: Option<&str>) -> Result<PathBuf, LogPathError> {
+        let settings = Settings {
+            archive: true,
+            archive_folder: archive_folder.map(PathBuf::from),
+            ..Settings::default()
+        };
+        let env = Env {
+            var: &|_| None,
+            home: Path::new("/h"),
+            is_dir: &|_| false,
+        };
+        resolve_archive_dir(&settings, Path::new("/l/timelog.txt"), &env)
+    }
+
+    #[test]
+    fn archive_dir_defaults_to_archive_next_to_the_log() {
+        // Unset and empty both mean the default.
+        for folder in [None, Some("")] {
+            assert_eq!(archive_dir(folder), Ok(PathBuf::from("/l/archive")));
+        }
+    }
+
+    #[test]
+    fn archive_dir_of_the_settings_is_used_as_it_is_when_absolute() {
+        assert_eq!(archive_dir(Some("/a/b")), Ok(PathBuf::from("/a/b")));
+    }
+
+    #[test]
+    fn archive_dir_expands_tilde_and_rejects_relative() {
+        assert_eq!(archive_dir(Some("~/x")), Ok(PathBuf::from("/h/x")));
+        assert_eq!(archive_dir(Some("x")), Err(LogPathError::NotAbsolute));
+        assert_eq!(archive_dir(Some("~x/y")), Err(LogPathError::NotAbsolute));
+    }
+
+    #[test]
+    fn archive_dir_rejects_control_characters() {
+        assert_eq!(
+            archive_dir(Some("/a\tb")),
+            Err(LogPathError::ControlCharacters)
+        );
     }
 
     #[test]

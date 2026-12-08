@@ -60,7 +60,9 @@ impl From<io::Error> for PreferenceError {
 }
 
 impl PreferenceValues {
-    fn into_settings(self) -> Result<Settings, PreferenceError> {
+    /// The settings these values stand for. The archive settings are not among
+    /// them yet, so they stay as they are in `current`.
+    fn into_settings(self, current: &Settings) -> Result<Settings, PreferenceError> {
         let invalid_midnight = || {
             PreferenceError::Validation(Box::new(PreferenceFailure {
                 message: "virtual-midnight must be HH:MM".into(),
@@ -86,6 +88,9 @@ impl PreferenceValues {
             language: self.language,
             autostart: self.autostart,
             close_to_tray: self.close_to_tray,
+            archive: current.archive,
+            archive_folder: current.archive_folder.clone(),
+            archive_months: current.archive_months,
         })
     }
 }
@@ -213,7 +218,7 @@ fn save_config(
                 .with_path(config.settings_path.display()),
         })));
     };
-    let settings = changes.into_settings()?;
+    let settings = changes.into_settings(&document.settings()?)?;
     document.check_current()?;
     with_system_env(|env| check_unrelated_log(&config, &settings, env, confirm_unrelated))?;
     let requested = apply_saved_autostart || settings.autostart != document.settings()?.autostart;
@@ -455,6 +460,26 @@ mod tests {
                 .unwrap()
                 .contains("autostart = true")
         );
+    }
+
+    #[test]
+    fn saving_other_preferences_keeps_the_archive_settings() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let original = "archive = true\narchive-folder = \"/a/old\"\narchive-months = 5\n";
+        fs::write(&path, original).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        let opened = open(&state);
+        assert!(opened.unknown_keys.is_empty(), "{:?}", opened.unknown_keys);
+        let mut draft = opened.values;
+        draft.name = "Max".into();
+        save_config(&state, opened.revision, draft).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(original), "{saved}");
+        let kept = state.lock().settings.clone();
+        assert!(kept.archive);
+        assert_eq!(kept.archive_folder, Some("/a/old".into()));
+        assert_eq!(kept.archive_months, 5);
     }
 
     #[test]
