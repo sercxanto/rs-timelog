@@ -2,6 +2,7 @@
 
 pub mod activity_view;
 pub mod append;
+pub mod archive;
 pub mod completion;
 pub mod correction;
 pub mod entry;
@@ -20,6 +21,10 @@ pub use activity_view::{
     group_titles,
 };
 pub use append::{AppendError, append_text, platform_line_ending};
+pub use archive::{
+    ArchiveDue, ArchiveMonth, ArchivePlan, ArchiveRefusal, YearMonth, archive_cutoff, archive_due,
+    oldest_kept_month, plan_archive,
+};
 pub use completion::{COMPLETION_LIMIT, Completion, HistoryStep, Suggestion};
 pub use correction::{Corrected, apply_correction, split_correction_prefix};
 pub use entry::{Entry, EntryKind, SplitEntry, classify, split_category, split_entry};
