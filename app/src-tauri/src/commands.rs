@@ -633,6 +633,18 @@ mod tests {
     }
 
     #[test]
+    fn next_date_follows_the_virtual_day() {
+        let (_directory, path) = log_file();
+        let config = config(path);
+        // At 01:00 the virtual day is still the 25th.
+        let now = at(26, 1, 0);
+        let view = view_of(&config, Some("2026-11-25"), now).unwrap();
+        assert_eq!(view.next_date, None);
+        let view = view_of(&config, Some("2026-11-24"), now).unwrap();
+        assert_eq!(view.next_date.as_deref(), Some("2026-11-25"));
+    }
+
+    #[test]
     fn shows_the_day_asked_for() {
         let (_directory, path) = log_file();
         let view = view_of(&config(path), Some("2026-11-26"), at(28, 12, 0)).unwrap();
