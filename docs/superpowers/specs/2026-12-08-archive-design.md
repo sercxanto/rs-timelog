@@ -87,10 +87,12 @@ Three new keys in `settings.toml` and matching fields in the settings dialog:
 - Lines are copied byte for byte, line endings included. (Builder call: a byte order mark at the
   start of `timelog.txt` stays at the start of `timelog.txt` and is not copied to an archive file.)
 - **Archiving is refused** if the file starts with a UTF-16 byte order mark, if the prefix
-  contains an invalid line, or if any entry of an archived month appears after an entry of a kept
-  month (unsorted across the boundary). The app names the lines, so the user can fix them in the
-  editor. Unsorted entries within the kept months, and invalid UTF-8 or a UTF-8 byte order mark,
-  do not block archiving.
+  contains an invalid line, if any entry of an archived month appears after an entry of a kept
+  month (unsorted across the boundary), or if months interleave within the prefix (an entry
+  appears after an entry of a later month). The app names the lines, so the user can fix them in
+  the editor. Unsorted entries within one month (Builder call: they go into that month's file as
+  they are, still unsorted, as the file is never repaired), unsorted entries within the kept
+  months, and invalid UTF-8 or a UTF-8 byte order mark do not block archiving.
 
 ## Archive files
 
@@ -98,8 +100,8 @@ Three new keys in `settings.toml` and matching fields in the settings dialog:
   Missing folders are created.
 - A new file gets the month's lines as they are.
 - An existing file is only appended to, with the same rules as appending to the log (missing final
-  line terminator added first, nothing else changed). Appending is allowed only if its last entry
-  is earlier than the first entry being added. If the file already ends with exactly the lines to
+  line terminator added first, nothing else changed). Appending is allowed only if the latest
+  entry in the file (by time, not by position) is earlier than the earliest entry being added. If the file already ends with exactly the lines to
   be added, they are not added again (a previous attempt got this far). Otherwise archiving stops
   before changing anything and names the file and the overlapping entries.
 - Each archive file is synced to disk after writing.
@@ -122,8 +124,10 @@ Order of steps when the user confirms:
    one `write_all`, sync.
 7. Remove the marker. Re-read the log as after any change; the file watcher will see it as well.
 
-**Recovering an interrupted step 6.** At start, and before every append, if the archive folder of
-the current settings holds a marker for the current log file:
+**Recovering an interrupted step 6.** In the app, at start and before every append, if the
+archive folder of the current settings holds a marker for the current log file (Builder call:
+`rs-timelog-cli` does not check, as it reads no settings and is a comparison tool that is not
+shipped; gtimelog does not check either):
 
 - `timelog.txt` equals the backup without its prefix: archiving finished; remove the marker.
 - `timelog.txt` equals the backup: step 6 never started; remove the marker. (The archive already
