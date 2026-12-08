@@ -105,8 +105,9 @@ the mise bootstrap version, also update the container download and CI pin.
 The README and user guide use real Linux app captures, with invented activities
 from [screenshot-timelog.txt](examples/screenshot-timelog.txt) and explicit English
 [settings](examples/screenshot-settings.toml). The current images were captured on
-2026-12-06 using the app sources at `248cba55123062e8f17e71d1fb6f792174165ad0`;
-the subsequent changes before capture were documentation only.
+2026-12-08 using the app sources at `6a283557c629a6d3dfc3612f2f69617ebd33facd`;
+the subsequent changes before capture were documentation, the capture helper and
+end-to-end tests only.
 
 Use the Linux dev container with its existing E2E tools, `dbus-run-session`,
 `xvfb-run`, `xdotool`, and Python's GTK 3 bindings (`python3-gi`, `gir1.2-gtk-3.0`).

@@ -29,6 +29,7 @@ function lastLine(): string {
 
 const entryField = () => $('[role="combobox"][aria-label="New entry"]')
 const entries = () => $('table[aria-label="Entries"]')
+const menuButton = (label = 'Menu') => $(`button[aria-label="${label}"]`)
 const selection = (label: string) => $(`//label[normalize-space(text())="${label}"]/select`)
 
 /**
@@ -44,6 +45,12 @@ async function waitForAdded(end: string): Promise<void> {
   await expect(entries().$$('tr')).toBeElementsArrayOfSize(entryLines().length)
 }
 const suggestions = () => $('[role="listbox"][aria-label="Suggestions"]')
+
+/** Opens the menu of the header bar and chooses `item`. */
+async function chooseFromMenu(item: string, label = 'Menu'): Promise<void> {
+  await menuButton(label).click()
+  await $(`[role="menuitem"]=${item}`).click()
+}
 
 describe('rs-timelog', () => {
   // Unless the app shows the log file of the sandbox, no test runs, and none adds
@@ -116,8 +123,7 @@ describe('rs-timelog', () => {
     await expect(rows[0].$('.entry-text')).toHaveText('Projekt Alpha: Workshop')
     await expect(rows[0].$('.entry-duration')).toHaveText('0:45')
 
-    const reports = $('button=Reports…')
-    await reports.click()
+    await chooseFromMenu('Reports…')
     const dialog = $('dialog')
     await expect(dialog).toBeDisplayed()
     const preview = dialog.$('textarea[aria-label="Report preview"]')
@@ -125,15 +131,34 @@ describe('rs-timelog', () => {
     await expect(preview).toHaveValue(expect.stringMatching(/^Mail +30 min$/m))
     await dialog.$('button=Close').click()
     await expect($('dialog[open]')).not.toExist()
-    await expect(reports).toBeFocused()
+    await expect(menuButton()).toBeFocused()
 
     await $('button=Clear search').click()
     await selection('View').selectByAttribute('value', 'chronological')
     await selection('Period').selectByAttribute('value', 'day')
-    await $('button=Today').click()
+    await $('button[aria-label="Today"]').click()
     await expect(entryField()).toBeDisplayed()
     await expect(entries()).toHaveText(expect.stringContaining('from outside'))
     await expect(entries().$$('tr')).toBeElementsArrayOfSize(entryLines().length)
+  })
+
+  it('keeps_the_header_on_one_row_in_a_narrow_window', async () => {
+    const original = await browser.getWindowRect()
+    try {
+      await browser.setWindowRect(null, null, 420, original.height)
+      const labels = ['Previous day', 'Today', 'Next day', 'Menu']
+      const rows = new Set<number>()
+      for (const label of labels) {
+        const button = $(`button[aria-label="${label}"]`)
+        await expect(button).toBeDisplayed()
+        rows.add((await button.getLocation()).y)
+      }
+      expect([...rows]).toHaveLength(1)
+      // Today is the current virtual day, so there is nothing to go forward to.
+      await expect($('button[aria-label="Next day"]')).toBeDisabled()
+    } finally {
+      await browser.setWindowRect(null, null, original.width, original.height)
+    }
   })
 
   it('a_second_start_brings_back_the_first_window', async () => {
@@ -149,7 +174,7 @@ describe('rs-timelog', () => {
     const originalA = fs.readFileSync(logFile())
     const originalB = fs.readFileSync(alternate, 'utf8')
 
-    await $('button=Settings').click()
+    await chooseFromMenu('Settings…')
     const dialog = $('dialog[open]')
     await expect(selection('Language')).toHaveValue('en')
     await $('//label[contains(., "Use default log file:")]/input').click()
@@ -160,7 +185,7 @@ describe('rs-timelog', () => {
     await expect(entries()).not.toHaveText(expect.stringContaining('Projekt Alpha'))
     await expect(selection('View')).toHaveValue('grouped')
 
-    await $('button=Reports…').click()
+    await chooseFromMenu('Reports…')
     const english = dialog.$('textarea[aria-label="Report preview"]')
     await expect(english).toHaveValue(expect.stringMatching(/^Daily report/m))
     await expect(english).toHaveValue(expect.stringMatching(/^Total work done: 30 min$/m))
@@ -168,7 +193,7 @@ describe('rs-timelog', () => {
     await expect(english).toHaveValue(expect.stringMatching(/^ {2}team +0:30$/m))
     await dialog.$('button=Close').click()
 
-    await $('button=Settings').click()
+    await chooseFromMenu('Settings…')
     await selection('Language').selectByAttribute('value', 'de')
     await dialog.$('button=Save').click()
     await expect(dialog).not.toExist()
@@ -183,7 +208,7 @@ describe('rs-timelog', () => {
     await expect(germanSuggestions.$('[role="option"]=Project: Review -- team')).toBeDisplayed()
     await expect(germanSuggestions.$('[role="option"]=Projekt Alpha: Review')).not.toExist()
 
-    await $('button=Berichte…').click()
+    await chooseFromMenu('Berichte…', 'Menü')
     const german = dialog.$('textarea[aria-label="Berichtsvorschau"]')
     await expect(german).toHaveValue(expect.stringMatching(/^Tagesbericht/m))
     await expect(german).toHaveValue(expect.stringMatching(/^Project: Review +30 min$/m))

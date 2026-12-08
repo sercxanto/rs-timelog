@@ -66,7 +66,7 @@ these and the required system components.
 2. Check the imported settings and choose **Continue**.
 3. Type an arrival entry; after each activity, add what you finished.
 
-Use **Settings** to choose your language, daily goals, log file and desktop behavior.
+Use **Settings…** in the menu (☰) at the top right to choose your language, daily goals, log file and desktop behavior.
 On Windows and Linux you can keep the app in the system tray; all three platforms
 support starting it at login. See [settings](docs/settings.md) for the details.
 
