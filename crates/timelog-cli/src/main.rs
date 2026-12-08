@@ -1,6 +1,7 @@
 //! `rs-timelog-cli`: prints the totals of a log file, to compare them with
 //! those of gtimelog, and appends entries to it.
 
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -91,11 +92,17 @@ fn cannot_write(error: io::Error) -> Failure {
     }
 }
 
+/// Writes a line to stderr. Unlike `eprintln!` it does not panic if that cannot
+/// be done, and then there is nowhere left to say so.
+fn report(line: impl Display) {
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) | Err(Failure::BrokenPipe) => ExitCode::SUCCESS,
         Err(Failure::Message(message)) => {
-            eprintln!("{message}");
+            report(message);
             ExitCode::FAILURE
         }
     }
@@ -133,7 +140,7 @@ fn print_totals(
     let log = read_log(path).map_err(cannot_read)?;
     for found in &log.diagnostics {
         let kind = kind_name(found.kind);
-        eprintln!("line {}: {kind}: {}", found.line, found.text);
+        report(format_args!("line {}: {kind}: {}", found.line, found.text));
     }
 
     let sum = |window| totals(&timed_entries(&log.entries, window, vm));

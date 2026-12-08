@@ -44,15 +44,19 @@ fn run(command: &str, path: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Runs `totals` on the day of the log file, with `stdout` as its standard output.
-fn totals_into(stdout: impl Into<Stdio>, path: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rs-timelog-cli"))
+/// `totals` on the day of the log file, for tests that choose where its output goes.
+fn totals_command(path: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rs-timelog-cli"));
+    command
         .args(["totals", "--date", "2026-11-26", "--file"])
         .arg(path)
-        .args(args)
-        .stdout(stdout)
-        .output()
-        .unwrap()
+        .args(args);
+    command
+}
+
+/// Runs `totals` with `stdout` as its standard output.
+fn totals_into(stdout: impl Into<Stdio>, path: &Path, args: &[&str]) -> Output {
+    totals_command(path, args).stdout(stdout).output().unwrap()
 }
 
 /// A pipe nobody reads anymore, as when `head` has seen enough.
@@ -228,6 +232,51 @@ fn json_totals_to_a_closed_pipe_exits_quietly() {
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stderr(&output), "line 2: invalid-line: not an entry\n");
+}
+
+// As with `2>&1 | head`, where the diagnostics go into the same pipe.
+#[test]
+fn totals_with_both_outputs_in_a_closed_pipe_exit_quietly() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    for format in [&[][..], &["--json"]] {
+        let pipe = closed_pipe();
+
+        let status = totals_command(&path, format)
+            .stderr(pipe.try_clone().unwrap())
+            .stdout(pipe)
+            .status()
+            .unwrap();
+
+        assert_eq!(status.code(), Some(0), "{format:?}");
+    }
+}
+
+#[test]
+fn diagnostics_nobody_reads_do_not_keep_the_totals_back() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    let output = totals_command(&path, &["--json"])
+        .stderr(closed_pipe())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        json_of(&output)["diagnostics"],
+        json!([{ "line": 2, "kind": "invalid-line" }])
+    );
+}
+
+#[test]
+fn a_failure_nobody_reads_still_fails() {
+    let dir = tempdir().unwrap();
+
+    let status = totals_command(&dir.path().join("missing.txt"), &[])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+
+    assert_eq!(status.code(), Some(1));
 }
 
 // Only Linux has a device that refuses every write.
