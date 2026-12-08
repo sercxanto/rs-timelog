@@ -10,8 +10,8 @@ use timelog_core::{AppendError, ParsedLog, virtual_day};
 use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
 
 use crate::dto::{
-    AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice, LogView,
-    LogViewRequest, MessageCode as Code, MessageView, StartupState,
+    AboutLinkView, AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice,
+    LogView, LogViewRequest, MessageCode as Code, MessageView, StartupState,
 };
 use crate::state::{AppState, Config, with_system_env};
 use crate::view::{Source, build_day_view, build_log_view};
@@ -110,6 +110,35 @@ pub fn open_in_editor(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
         app.opener()
             .open_path(path, None::<&str>)
             .map_err(|error| error.to_string())
+    })
+}
+
+/// The version of the app, as built.
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// The page a link of the About dialog leads to.
+pub(crate) fn about_url(link: AboutLinkView) -> &'static str {
+    match link {
+        AboutLinkView::Project => "https://github.com/sercxanto/rs-timelog",
+        AboutLinkView::Gtimelog => "https://github.com/gtimelog/gtimelog",
+    }
+}
+
+/// Opens a link of the About dialog in the default browser.
+#[tauri::command(async)]
+pub fn open_about_link(app: AppHandle, link: AboutLinkView) -> Result<(), CommandError> {
+    let url = about_url(link);
+    app.opener().open_url(url, None::<&str>).map_err(|error| {
+        let why = error.to_string();
+        CommandError::io(
+            format!("Could not open {url}: {why}"),
+            MessageView::new(Code::OpenLink)
+                .with_path(url)
+                .with_detail(why),
+        )
     })
 }
 
@@ -630,6 +659,30 @@ mod tests {
         assert_eq!(view.anchor_date, "2026-11-26");
         // 08:30 now belongs to the 25th.
         assert_eq!(entries(&view).len(), 1);
+    }
+
+    #[test]
+    fn next_date_follows_the_virtual_day() {
+        let (_directory, path) = log_file();
+        let config = config(path);
+        // At 01:00 the virtual day is still the 25th.
+        let now = at(26, 1, 0);
+        let view = view_of(&config, Some("2026-11-25"), now).unwrap();
+        assert_eq!(view.next_date, None);
+        let view = view_of(&config, Some("2026-11-24"), now).unwrap();
+        assert_eq!(view.next_date.as_deref(), Some("2026-11-25"));
+    }
+
+    #[test]
+    fn about_urls_are_fixed() {
+        assert_eq!(
+            about_url(AboutLinkView::Project),
+            "https://github.com/sercxanto/rs-timelog"
+        );
+        assert_eq!(
+            about_url(AboutLinkView::Gtimelog),
+            "https://github.com/gtimelog/gtimelog"
+        );
     }
 
     #[test]

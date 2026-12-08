@@ -169,11 +169,24 @@ def wait_for_paint(pid, window_id, name, roles=()):
     except RuntimeError:
         print(f"Paint diagnostics for {name!r}: {status}", flush=True)
         print(output("xdotool", "getwindowgeometry", "--shell", window_id), flush=True)
-        try:
-            for item in app_nodes(pid):
-                print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
-        except GLib.Error as error:
-            print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+        dump_nodes(pid)
+        raise
+
+
+def dump_nodes(pid):
+    try:
+        for item in app_nodes(pid):
+            print(f"  {item.get_role_name()}: {item.get_name()!r}", flush=True)
+    except GLib.Error as error:
+        print(f"Could not complete the accessibility tree dump: {error}", flush=True)
+
+
+def wait_for_node(pid, name, roles=()):
+    try:
+        return wait_for(f"the {name!r} control", lambda: find_node(pid, name, roles))
+    except RuntimeError:
+        print(f"Accessibility tree while waiting for {name!r}:", flush=True)
+        dump_nodes(pid)
         raise
 
 
@@ -199,8 +212,11 @@ def verify_deb_editor(pid):
         encoding="utf-8",
     )
     run("gio", "mime", "text/plain", desktop_id)
-    button = wait_for("the Open in editor button", lambda: find_node(pid, "Open in editor", ("push button",)))
-    assert button.do_action(0)
+    # WebKit may expose a button that opens a menu with a role other than "push button".
+    menu = wait_for_node(pid, "Menu")
+    assert menu.do_action(0)
+    item = wait_for_node(pid, "Open in editor")
+    assert item.do_action(0)
     wait_for("the host editor to receive the synthetic file", record.is_file)
     args, environment = json.loads(record.read_text(encoding="utf-8"))
     assert args == [str(log)], args
@@ -243,7 +259,7 @@ def verify_deb():
     visible, pid = launch()
     try:
         verify_compositing(pid, ".deb")
-        wait_for_paint(pid, visible, "Open in editor", ("push button",))
+        wait_for_paint(pid, visible, "Add", ("push button",))
         print(".deb: the configured renderer painted the main WebKit view.", flush=True)
         verify_deb_editor(pid)
         run("xdotool", "windowmove", "--sync", visible, "120", "100")
@@ -373,13 +389,23 @@ def appimage_session(artifact, env=None):
                 return true;
             """, text), text
 
+        def choose(text, menu="Menu"):
+            # The header's menu button opens an HTML menu; its items are buttons too.
+            assert execute("""
+                const button = document.querySelector(`button[aria-label="${arguments[0]}"]`);
+                if (!button) return false;
+                button.click();
+                return true;
+            """, menu), menu
+            click(text)
+
         visible = wait_for("the AppImage main window", lambda: window("^rs-timelog$"))
         pid = int(output("xdotool", "getwindowpid", visible))
         os.kill(pid, 0)
         launch_mode = appimage_launch_mode(pid, artifact)
         app_fd = os.pidfd_open(pid)
         print(f"AppImage start: visible main window via {launch_mode} (PID {pid}).", flush=True)
-        yield execute, click, visible, pid
+        yield execute, click, choose, visible, pid
     finally:
         try:
             if session:
@@ -456,7 +482,7 @@ def verify_appimage(artifact):
     run("xdg-mime", "default", "org.xfce.mousepad.desktop", "text/plain")
     assert output("xdg-mime", "query", "default", "text/plain") == "org.xfce.mousepad.desktop"
 
-    with appimage_session(artifact) as (execute, click, visible, _):
+    with appimage_session(artifact) as (execute, click, choose, visible, _):
         summary = wait_for("the visible first-start import summary", lambda: execute("""
             const main = document.querySelector('.first-start');
             return main?.getBoundingClientRect().height > 0 && main.innerText;
@@ -467,7 +493,7 @@ def verify_appimage(artifact):
         wait_for("the main view to load the synthetic log", lambda: execute(
             "return document.querySelector('table')?.innerText.includes('Synthetic start')"
         ))
-        click("Open in editor")
+        choose("Open in editor")
         editor = wait_for("Mousepad showing the synthetic log", lambda: window("timelog.txt.*Mousepad"))
         assert '"Mousepad"' in output("xprop", "-id", editor, "WM_CLASS")
         editor_pid = int(output("xdotool", "getwindowpid", editor))
@@ -488,7 +514,7 @@ def verify_appimage(artifact):
         ))
         print("AppImage editor: Mousepad opened, saved a synthetic line, and rs-timelog displayed it.",
               flush=True)
-        verify_reports(execute, click)
+        verify_reports(execute, click, choose)
 
 
 def verify_day_rollover(artifact):
@@ -515,12 +541,12 @@ def verify_day_rollover(artifact):
         "TZ": "UTC",
     }
     env.pop("FAKETIME", None)
-    with appimage_session(artifact, env) as (execute, click, visible, pid):
+    with appimage_session(artifact, env) as (execute, click, choose, visible, pid):
         def shown(entry):
             return execute("return document.querySelector('table')?.innerText.includes(arguments[0])", entry)
 
         wait_for("the old virtual day on screen", lambda: shown("Before midnight"))
-        click("Today")
+        execute("document.querySelector('button[aria-label=\"Today\"]').click()")
         assert not shown("After midnight")
         set_clock("12:00:30")
         wait_for("the new virtual day on screen without user interaction", lambda: shown("After midnight"))
@@ -530,9 +556,9 @@ def verify_day_rollover(artifact):
               "in the same visible window and process.", flush=True)
 
 
-def verify_reports(execute, click):
-    def report(language, open_button, copy_button, save_button, close_button, title, heading, totals):
-        click(open_button)
+def verify_reports(execute, click, choose):
+    def report(language, menu, open_button, copy_button, save_button, close_button, title, heading, totals):
+        choose(open_button, menu)
         preview = wait_for("report preview", lambda: execute(
             "return document.querySelector('dialog[open] .report-preview')?.value"
         ))
@@ -565,9 +591,9 @@ def verify_reports(execute, click):
     wait_for("yesterday's sample", lambda: execute(
         "return document.querySelector('table')?.innerText.includes('Project: Review')"
     ))
-    report("en", "Reports…", "Copy", "Save…", "Close", "Save report", "Daily report",
+    report("en", "Menu", "Reports…", "Copy", "Save…", "Close", "Save report", "Daily report",
            ("Total work done: 30 min", "Time spent slacking: 15 min"))
-    click("Settings")
+    choose("Settings…")
     wait_for("the language setting", lambda: execute("""
         const select = document.querySelector('.settings-language select');
         if (!select) return false;
@@ -584,7 +610,7 @@ def verify_reports(execute, click):
     wait_for("yesterday's sample in German", lambda: execute(
         "return document.querySelector('table')?.innerText.includes('Project: Review')"
     ))
-    report("de", "Berichte…", "Kopieren", "Speichern…", "Schließen", "Bericht speichern", "Tagesbericht",
+    report("de", "Menü", "Berichte…", "Kopieren", "Speichern…", "Schließen", "Bericht speichern", "Tagesbericht",
            ("Arbeitszeit insgesamt: 30 min", "Pausenzeit: 15 min"))
     assert log.read_bytes() == before
 

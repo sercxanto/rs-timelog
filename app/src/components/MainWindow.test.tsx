@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
+  getAppVersion,
   browseHistory,
   getLogView,
   getDesktopPlatform,
+  getReport,
   getPreferences,
   savePreferences,
   getFooter,
@@ -14,6 +16,7 @@ import {
   onMenuAction,
   onWindowFocus,
   openInEditor,
+  quitApp,
 } from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
 import type { LogView } from '../bindings/LogView'
@@ -34,6 +37,9 @@ vi.mock('../api')
 
 beforeEach(() => {
   vi.mocked(onMenuAction).mockResolvedValue(() => {})
+  vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
+  vi.mocked(getAppVersion).mockResolvedValue('0.1.0-rc.1')
+  vi.mocked(getReport).mockResolvedValue({ text: 'Work report\n', suggestedFileName: 'day.txt' })
 })
 
 const sampleEntries: DayEntryView[] = [
@@ -95,6 +101,12 @@ async function trigger(listen: typeof onLogChanged) {
   expect(listen).toHaveBeenCalledOnce()
   const [callback] = vi.mocked(listen).mock.calls[0]
   await act(async () => callback())
+}
+
+/** Opens the menu button and chooses the entry `name`, as a user does. */
+async function chooseMenu(user: UserEvent, name: string, menu = 'Menu') {
+  await user.click(screen.getByRole('button', { name: menu }))
+  await user.click(screen.getByRole('menuitem', { name }))
 }
 
 /** The texts of the cells of every row of the entry list. */
@@ -162,8 +174,7 @@ describe('MainWindow', () => {
     ['Home', 'Today'],
   ])('navigates with Alt+%s outside an editable field', async (key, button) => {
     const { user } = await setup()
-    const focus = screen.getByRole('button', { name: 'Reload' })
-    focus.focus()
+    screen.getByRole('button', { name: 'Menu' }).focus()
     const callsBefore = vi.mocked(getLogView).mock.calls.length
     await user.keyboard(`{Alt>}{${key}}{/Alt}`)
     expect(vi.mocked(getLogView).mock.calls.length).toBe(callsBefore + 1)
@@ -517,15 +528,14 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
-  it('keeps the selected localized heading between the navigation arrows', async () => {
+  it('keeps the selected localized heading between the navigation group and the menu', async () => {
     const { user } = await setup(logView({ periodLabel: 'Friday, January 1, 2021 · Week 53' }))
     const previous = screen.getByRole('button', { name: 'Previous day' })
     const next = screen.getByRole('button', { name: 'Next day' })
+    const menu = screen.getByRole('button', { name: 'Menu' })
     const heading = screen.getByRole('heading')
-    expect(
-      previous.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(heading.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(next.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(heading.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     vi.mocked(getLogView).mockResolvedValue(
       logView({ periodLabel: 'Thursday, December 31, 2020 · Week 53', followsToday: false }),
     )
@@ -702,9 +712,9 @@ describe('MainWindow', () => {
     await setup()
     const field = screen.getByRole('combobox', { name: 'New entry' })
     // A button which can take the focus by the keyboard.
-    const reload = screen.getByRole('button', { name: 'Reload' })
-    reload.focus()
-    expect(document.activeElement).toBe(reload)
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    menu.focus()
+    expect(document.activeElement).toBe(menu)
     await trigger(onWindowFocus)
     expect(document.activeElement).toBe(field)
   })
@@ -725,7 +735,7 @@ describe('MainWindow', () => {
 
   it('keeps focus inside an open dialog while showing the window and reloading', async () => {
     const { user } = await setup()
-    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    await chooseMenu(user, 'About rs-timelog')
     const dialog = screen.getByRole('dialog')
     const focused = document.activeElement
     expect(dialog.contains(focused)).toBe(true)
@@ -739,7 +749,7 @@ describe('MainWindow', () => {
 
   it('keeps the native application menu editor action behind a modal', async () => {
     const { user } = await setup()
-    await user.click(screen.getByRole('button', { name: 'About rs-timelog' }))
+    await chooseMenu(user, 'About rs-timelog')
     const [[choose]] = vi.mocked(onMenuAction).mock.calls
     await act(async () => choose('editor'))
     expect(openInEditor).not.toHaveBeenCalled()
@@ -749,7 +759,7 @@ describe('MainWindow', () => {
     vi.mocked(getPreferences).mockResolvedValue(preferences())
     vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
     const { user } = await setup()
-    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await chooseMenu(user, 'Settings…')
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     const cancel = await within(dialog).findByRole('button', { name: 'Cancel' })
     cancel.focus()
@@ -769,10 +779,166 @@ describe('MainWindow', () => {
     const { user } = await setup()
     const field = screen.getByRole('combobox', { name: 'New entry' })
     vi.mocked(openInEditor).mockResolvedValue(undefined)
-    for (const name of ['Previous day', 'Today', 'Reload', 'Open in editor']) {
+    for (const name of ['Previous day', 'Today']) {
       await user.click(screen.getByRole('button', { name }))
       expect(document.activeElement, name).toBe(field)
     }
+    for (const name of ['Reload log', 'Open in editor']) {
+      await chooseMenu(user, name)
+      expect(document.activeElement, name).toBe(field)
+    }
+  })
+
+  it('renders_the_header_as_navigation_group_heading_and_menu', async () => {
+    await setup()
+    const header = screen.getByRole('banner')
+    const names = ['Previous day', 'Today', 'Next day', 'Menu']
+    const [previous, today, next, menu] = names.map((name) =>
+      within(header).getByRole('button', { name }),
+    )
+    const heading = within(header).getByRole('heading')
+    const order = [previous, today, next, heading, menu]
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    }
+    expect(within(header).getAllByRole('button')).toHaveLength(4)
+    expect(screen.queryByRole('button', { name: /Quit/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'About rs-timelog' })).toBeNull()
+    expect(today.textContent).toBe('')
+    expect(today.getAttribute('title')).toBe('Today')
+    expect(previous.closest('.nav-group')).toBe(next.closest('.nav-group'))
+  })
+
+  it('disables_next_without_a_next_date', async () => {
+    await setup(logView({ nextDate: null }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next day' }).disabled).toBe(true)
+    screen.getByRole('button', { name: 'Menu' }).focus()
+    const calls = vi.mocked(getLogView).mock.calls.length
+    const user = userEvent.setup()
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}')
+    expect(vi.mocked(getLogView).mock.calls.length).toBe(calls)
+  })
+
+  it.each([
+    ['Settings…', 'Settings'],
+    ['Reports…', 'Reports'],
+    ['About rs-timelog', 'About rs-timelog'],
+  ])('returns_focus_to_the_menu_button_after_%s', async (item, dialogName) => {
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    const { user } = await setup()
+    await chooseMenu(user, item)
+    await screen.findByRole('dialog', { name: dialogName })
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
+  it('returns_focus_to_the_menu_button_after_closing_a_dialog_with_its_button', async () => {
+    const { user } = await setup()
+    await chooseMenu(user, 'About rs-timelog')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
+  it('opens_the_menu_and_chooses_with_the_keyboard_only', async () => {
+    const { user } = await setup()
+    screen.getByRole('button', { name: 'Menu' }).focus()
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Reload log' }))
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(openInEditor).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+  })
+
+  it('native_menu_actions_use_the_same_handlers', async () => {
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    const { user } = await setup()
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('reports'))
+    expect(await screen.findByRole('dialog', { name: 'Reports' })).toBeTruthy()
+    await user.keyboard('{Escape}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+    await act(async () => choose('about'))
+    expect(screen.getByRole('dialog', { name: 'About rs-timelog' })).toBeTruthy()
+    // Nothing happens behind an open dialog.
+    await act(async () => choose('editor'))
+    await act(async () => choose('settings'))
+    expect(openInEditor).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+    await user.keyboard('{Escape}')
+    await act(async () => choose('reload'))
+    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }))
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+    await act(async () => choose('editor'))
+    expect(openInEditor).toHaveBeenCalledOnce()
+    await act(async () => choose('settings'))
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy()
+  })
+
+  it('closes_an_open_menu_for_a_native_menu_action', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('about'))
+    expect(screen.getByRole('dialog', { name: 'About rs-timelog' })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
+  it('quits_with_ctrl_q_except_on_macos', async () => {
+    vi.mocked(quitApp).mockResolvedValue(undefined)
+    const { user, unmount } = await setup()
+    const field = screen.getByRole('combobox', { name: 'New entry' })
+    await user.type(field, 'half typed')
+    await user.keyboard('{Control>}q{/Control}')
+    expect(quitApp).toHaveBeenCalledOnce()
+    // Neither the other modifiers nor the other keys quit.
+    await user.keyboard('{Control>}{Shift>}q{/Shift}{/Control}')
+    await user.keyboard('{Control>}w{/Control}')
+    expect(quitApp).toHaveBeenCalledOnce()
+    expect((field as HTMLInputElement).value).toBe('half typed')
+    await act(async () => unmount())
+
+    vi.mocked(quitApp).mockClear()
+    vi.mocked(getDesktopPlatform).mockResolvedValue('macos')
+    const { user: macUser } = await setup()
+    await macUser.type(screen.getByRole('combobox', { name: 'New entry' }), 'x')
+    await macUser.keyboard('{Control>}q{/Control}')
+    expect(quitApp).not.toHaveBeenCalled()
+  })
+
+  it('shows_the_menu_in_german', async () => {
+    const { user } = await setup(logView(), settingsStatus({ language: 'de' }))
+    await user.click(screen.getByRole('button', { name: 'Menü' }))
+    const menu = screen.getByRole('menu', { name: 'Menü' })
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.getAttribute('aria-label')),
+    ).toEqual([
+      'Log neu einlesen',
+      'Datei im Editor öffnen',
+      'Berichte…',
+      'Einstellungen…',
+      'Über rs-timelog',
+      'rs-timelog beenden',
+    ])
+    expect(
+      within(menu).getByRole('menuitem', { name: 'rs-timelog beenden' }).textContent,
+    ).toContain('Strg+Q')
+    expect(screen.getByRole('button', { name: 'Heute' }).getAttribute('title')).toBe('Heute')
+  })
+
+  it('hides_the_shortcut_hint_on_macos', async () => {
+    vi.mocked(getDesktopPlatform).mockResolvedValue('macos')
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    expect(screen.getByRole('menuitem', { name: 'Quit rs-timelog' }).textContent).toBe(
+      'Quit rs-timelog',
+    )
   })
 
   it('reads_the_day_again_once_listening_has_started', async () => {
@@ -795,22 +961,21 @@ describe('MainWindow', () => {
     await setup()
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(
-      'Changes of the log file are not noticed by themselves: no event channel. Use Reload.',
+      'Changes of the log file are not noticed by themselves: no event channel. Use “Reload log” in the menu.',
     )
     // The rest keeps working, and the window is read again nevertheless.
     expect(getLogView).toHaveBeenCalledTimes(2)
   })
 
-  it('reads_the_day_shown_again_on_the_reload_button', async () => {
+  it('reads_the_day_shown_again_on_reload_log', async () => {
     const { user } = await setup()
-    const reload = screen.getByRole('button', { name: 'Reload' })
-    await user.click(reload)
+    await chooseMenu(user, 'Reload log')
     expect(getLogView).toHaveBeenCalledTimes(3)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
 
     vi.mocked(getLogView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
-    await user.click(reload)
+    await chooseMenu(user, 'Reload log')
     expect(getLogView).toHaveBeenCalledTimes(5)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-11-25' }))
   })
@@ -819,7 +984,7 @@ describe('MainWindow', () => {
     const { user } = await setup()
     vi.mocked(openInEditor).mockResolvedValue(undefined)
     expect(openInEditor).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Open in editor' }))
+    await chooseMenu(user, 'Open in editor')
     expect(openInEditor).toHaveBeenCalledOnce()
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -828,8 +993,7 @@ describe('MainWindow', () => {
     const { user } = await setup()
     const message = 'Log file does not exist: /logs/timelog.txt'
     vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
-    const open = screen.getByRole('button', { name: 'Open in editor' })
-    await user.click(open)
+    await chooseMenu(user, 'Open in editor')
     expect(screen.getByRole('alert').textContent).toBe(message)
     // The window may get the focus again soon after, which must not hide it.
     // Every reload brings a new view.
@@ -839,16 +1003,16 @@ describe('MainWindow', () => {
     expect(screen.getByRole('alert').textContent).toBe(message)
 
     vi.mocked(openInEditor).mockResolvedValue(undefined)
-    await user.click(open)
+    await chooseMenu(user, 'Open in editor')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('removes_the_editor_error_on_the_reload_button', async () => {
+  it('removes_the_editor_error_on_reload_log', async () => {
     const { user } = await setup()
     vi.mocked(openInEditor).mockRejectedValue({ kind: 'io', message: 'no such file' })
-    await user.click(screen.getByRole('button', { name: 'Open in editor' }))
+    await chooseMenu(user, 'Open in editor')
     expect(screen.getByRole('alert')).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Reload' }))
+    await chooseMenu(user, 'Reload log')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(getLogView).toHaveBeenCalledTimes(3)
   })
@@ -1042,7 +1206,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
   const { user } = await setup()
   await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'Review')
   await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Draft')
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await chooseMenu(user, 'Settings…')
   const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
   await dialog.findByRole('spinbutton', { name: 'Work per day (hours)' })
   await user.selectOptions(dialog.getByRole('combobox', { name: 'Language' }), 'de')
@@ -1067,7 +1231,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
     expect.objectContaining({ language: 'de', detailLevel: 'grouped' }),
   )
   expect(document.documentElement.lang).toBe('de')
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Einstellungen' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menü' }))
   expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Suchen' }).value).toBe('Review')
   expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Neuer Eintrag' }).value).toBe(
     'Draft',

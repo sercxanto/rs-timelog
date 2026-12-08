@@ -128,7 +128,7 @@ pub fn build_log_view(
             .adjacent(anchor, Direction::Previous)
             .map(|date| date.to_string()),
         next_date: period
-            .adjacent(anchor, Direction::Next)
+            .next_until(anchor, today)
             .map(|date| date.to_string()),
         period_label: match period {
             Period::Day => day_heading(anchor, language),
@@ -371,6 +371,31 @@ mod tests {
             assert_eq!(view.previous_date.as_deref(), Some(previous));
             assert_eq!(view.next_date.as_deref(), Some(next));
             assert!(!view.follows_today);
+        }
+    }
+
+    #[test]
+    fn offers_no_next_date_beyond_today() {
+        for period in [
+            crate::dto::PeriodView::Day,
+            crate::dto::PeriodView::Week,
+            crate::dto::PeriodView::Month,
+        ] {
+            let view = build_log_view(
+                &parse_log(b""),
+                d(2026, 12, 9),
+                d(2026, 12, 9),
+                &Settings::default(),
+                Language::En,
+                &LogViewRequest {
+                    period,
+                    ..Default::default()
+                },
+                source(),
+            );
+            assert_eq!(view.next_date, None);
+            assert!(view.previous_date.is_some());
+            assert!(view.follows_today);
         }
     }
 

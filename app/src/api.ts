@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { AboutLinkView } from './bindings/AboutLinkView'
 import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
@@ -86,6 +87,16 @@ export function saveReport(report: ReportView): Promise<boolean> {
 /** Opens the log file in the program the system uses for it. */
 export function openInEditor(): Promise<void> {
   return invoke('open_in_editor')
+}
+
+/** The version of the app, as built. */
+export function getAppVersion(): Promise<string> {
+  return invoke('app_version')
+}
+
+/** Opens a link of the About dialog in the default browser. */
+export function openAboutLink(link: AboutLinkView): Promise<void> {
+  return invoke('open_about_link', { link })
 }
 
 /** Calls `cb` when the log file has changed. Resolves to a function to stop. */

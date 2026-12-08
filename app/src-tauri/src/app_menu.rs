@@ -1,9 +1,13 @@
 //! The application menu, in the chosen app language.
+//!
+//! Only macOS has a native menu bar, because the system expects one. On Linux and
+//! Windows the interface offers the same actions through its menu button, and Tauri
+//! sets no menu on a window unless the app asks for one (its default menu is macOS
+//! only), so those windows have none.
 
-use tauri::{
-    AppHandle, Emitter,
-    menu::{Menu, MenuEvent, MenuItem, Submenu},
-};
+#[cfg(target_os = "macos")]
+use tauri::menu::{Menu, MenuItem, Submenu};
+use tauri::{AppHandle, Emitter, menu::MenuEvent};
 use timelog_core::Language;
 
 use crate::{MAIN_WINDOW_LABEL, desktop};
@@ -14,16 +18,21 @@ const QUIT: &str = "app-quit";
 const SHOW_WINDOW: &str = "app-show-window";
 const ACTIONS: [&str; 5] = ["editor", "reload", "reports", "settings", "about"];
 
+#[cfg(target_os = "macos")]
 pub(crate) fn update(app: &AppHandle, language: Language, ready: bool) {
     if let Err(error) = install(app, language, ready) {
         log::warn!("Could not set the application menu: {error}");
     }
 }
 
+/// There is no native menu bar to update here.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn update(_app: &AppHandle, _language: Language, _ready: bool) {}
+
+#[cfg(target_os = "macos")]
 fn install(app: &AppHandle, language: Language, ready: bool) -> tauri::Result<()> {
-    let (title, titles, quit) = match language {
+    let (titles, quit) = match language {
         Language::En => (
-            "Application",
             [
                 "Open in editor",
                 "Reload log",
@@ -34,7 +43,6 @@ fn install(app: &AppHandle, language: Language, ready: bool) -> tauri::Result<()
             "Quit rs-timelog",
         ),
         Language::De => (
-            "Anwendung",
             [
                 "Datei im Editor öffnen",
                 "Log neu einlesen",
@@ -45,14 +53,9 @@ fn install(app: &AppHandle, language: Language, ready: bool) -> tauri::Result<()
             "rs-timelog beenden",
         ),
     };
-    let title = if cfg!(target_os = "macos") {
-        "rs-timelog"
-    } else {
-        title
-    };
-    let actions = Submenu::new(app, title, true)?;
+    let actions = Submenu::new(app, "rs-timelog", true)?;
     for (action, label) in ACTIONS.into_iter().zip(titles) {
-        let shortcut = (cfg!(target_os = "macos") && action == "settings").then_some("Cmd+,");
+        let shortcut = (action == "settings").then_some("Cmd+,");
         actions.append(&MenuItem::with_id(app, action, label, ready, shortcut)?)?;
     }
     actions.append(&MenuItem::with_id(
@@ -62,11 +65,7 @@ fn install(app: &AppHandle, language: Language, ready: bool) -> tauri::Result<()
         true,
         Some("CmdOrCtrl+Q"),
     )?)?;
-    #[cfg(target_os = "macos")]
-    let menu = mac_menu(app, language, &actions)?;
-    #[cfg(not(target_os = "macos"))]
-    let menu = Menu::with_items(app, &[&actions])?;
-    app.set_menu(menu)?;
+    app.set_menu(mac_menu(app, language, &actions)?)?;
     Ok(())
 }
 

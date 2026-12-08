@@ -4,7 +4,7 @@
 
 ## Settings dialog
 
-Open **Settings** (**Einstellungen** in German). **Save** applies the changes right away.
+Choose **Settings…** (**Einstellungen…** in German) in the menu (☰) at the top right. **Save** applies the changes right away.
 **Cancel** or Escape discards the draft.
 
 | Field                                                  | What it controls                                                                                                                                                                                                                                      |
@@ -82,11 +82,11 @@ not changed.
   also brings the window back. Starting rs-timelog again opens the existing window with focus in
   the entry field.
 - **GNOME.** Without an AppIndicator extension, GNOME may hide the tray icon. Reopen rs-timelog
-  from its desktop launcher to show the existing window, or use **Quit** in the window.
+  from its desktop launcher to show the existing window, or choose **Quit rs-timelog** in the window's menu (Ctrl+Q).
 - **macOS.** The red window button and Cmd+W hide the window. While rs-timelog is active, choose
   **Window → Show Window** (**Fenster → Fenster zeigen**) or press Control+0 to bring it back.
   You can also click the Dock icon or choose **Show window** from the tray menu. Use Cmd+Q or
-  **Quit** to stop the app.
+  **Quit rs-timelog** to stop the app.
 
 Login startup opens the usual window. Keep a portable executable or AppImage in a fixed location.
 On macOS, move rs-timelog to Applications or another permanent folder before registering it.
@@ -105,8 +105,8 @@ The first start creates `settings.toml`. Settings shows the file's location:
 | Windows | `%APPDATA%\io.github.sercxanto.rs-timelog\settings.toml`                                                                                      |
 
 After editing the file by hand, open Settings and choose **Reload settings**. This discards
-unsaved edits in the dialog and reads the current file. **Reload** in the main window reads the
-log file. If you delete the settings file, the next start is a first start again.
+unsaved edits in the dialog and reads the current file. **Reload log** in the main window's menu
+reads the log file. If you delete the settings file, the next start is a first start again.
 
 All keys are optional and belong at the top of the file, without a `[section]` header.
 

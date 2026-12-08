@@ -136,6 +136,9 @@ def capture(application):
 
             screenshot("main-window.png")
             request("POST", f"session/{session}/window/rect", {"width": 1000, "height": 700})
+            execute("document.querySelector('button[aria-label=\"Menu\"]').click()")
+            wait_for(lambda: execute("return !!document.querySelector('[data-menu-action=reports]')"),
+                     "the header menu")
             execute("document.querySelector('[data-menu-action=reports]').click()")
             preview = "document.querySelector('textarea[aria-label=\"Report preview\"]')?.value || ''"
             wait_for(lambda: "Mail" in execute("return " + preview), "the report preview")

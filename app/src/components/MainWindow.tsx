@@ -4,7 +4,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useId,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,7 +12,15 @@ import {
 import type { DetailLevelView } from '../bindings/DetailLevelView'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
-import { onLogChanged, onMenuAction, onWindowFocus, openInEditor, quitApp } from '../api'
+import {
+  getDesktopPlatform,
+  type MenuAction,
+  onLogChanged,
+  onMenuAction,
+  onWindowFocus,
+  openInEditor,
+  quitApp,
+} from '../api'
 import { formatDuration } from '../format'
 import { ModalAlertContext } from '../modalAlert'
 import {
@@ -25,13 +33,15 @@ import {
 import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
 import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
+import { AboutDialog } from './AboutDialog'
+import { AppMenu, type AppMenuAction, type AppMenuItem } from './AppMenu'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
 import { EntryList } from './EntryList'
 import { Footer, PeriodFooter, SearchTime } from './Footer'
+import { Icon } from './icons'
 import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
-import { Modal } from './Modal'
 import { SettingsDialog } from './SettingsDialog'
 import { SettingsWarning } from './SettingsWarning'
 
@@ -58,7 +68,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState(false)
-  const settingsButton = useRef<HTMLButtonElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const returningFocus = useRef(false)
   const language = applied.settings.language
   useDocumentLanguage(language)
@@ -66,7 +76,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   useLayoutEffect(() => {
     if (!editing && returningFocus.current) {
       returningFocus.current = false
-      settingsButton.current?.focus()
+      menuButton.current?.focus()
     }
   }, [editing])
 
@@ -97,7 +107,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
           initialQuery={query}
           focusEntryOnMount={applied.generation === 0}
           onQuery={setQuery}
-          settingsButton={settingsButton}
+          menuButton={menuButton}
           onSettings={() => {
             setSaved(false)
             setEditing(true)
@@ -128,7 +138,7 @@ function LogWindow({
   initialQuery,
   focusEntryOnMount,
   onQuery,
-  settingsButton,
+  menuButton,
   onSettings,
   saved,
 }: {
@@ -141,7 +151,7 @@ function LogWindow({
   initialQuery: string
   focusEntryOnMount: boolean
   onQuery: (query: string) => void
-  settingsButton: RefObject<HTMLButtonElement | null>
+  menuButton: RefObject<HTMLButtonElement | null>
   onSettings: () => void
   saved: boolean
 }) {
@@ -157,12 +167,12 @@ function LogWindow({
     null,
   )
   const [about, setAbout] = useState(false)
-  const aboutHeading = useId()
   // Why the log file and the focus of the window are not listened to, if the
   // listening could not be started.
   const [listenError, setListenError] = useState<string | null>(null)
   const input = useRef<EntryInputHandle>(null)
-  const menu = useRef<HTMLElement>(null)
+  // Where Ctrl+Q is ours to handle: unknown until the platform has answered.
+  const [platform, setPlatform] = useState<string | null>(null)
   // Asked for again whenever the view is a new one, as the log may have changed.
   const isDay = displayedPeriod === 'day'
   const footer = useFooter(
@@ -272,21 +282,62 @@ function LogWindow({
     [language, setActionError],
   )
 
+  /** Reads the log again at the request of the user. */
+  function reloadAfresh() {
+    setActionError(null)
+    void reload()
+  }
+
+  /**
+   * What choosing an entry of the menu does, whether in the menu button or in the
+   * native menu bar of macOS. The dialogs hand the focus back to the menu button.
+   */
+  function chooseAction(action: AppMenuAction) {
+    switch (action) {
+      case 'reload':
+        reloadAfresh()
+        input.current?.focus()
+        break
+      case 'editor':
+        void runMenuAction(openInEditor)
+        input.current?.focus()
+        break
+      case 'reports':
+        if (!view || !displayedPeriod) break
+        menuButton.current?.focus()
+        setReport({
+          period: displayedPeriod,
+          anchorDate: view.anchorDate,
+          reportStyle: view.reportStyle,
+        })
+        break
+      case 'settings':
+        menuButton.current?.focus()
+        onSettings()
+        break
+      case 'about':
+        menuButton.current?.focus()
+        setAbout(true)
+        break
+      case 'quit':
+        void runMenuAction(quitApp)
+        break
+    }
+  }
+  // Listening stays the same while the view, which the actions use, changes.
+  const onNativeAction = useEffectEvent((action: Exclude<MenuAction, 'show' | 'tray-editor'>) => {
+    if (document.querySelector('dialog[open]')) return
+    // The native menu can be used while the menu of the menu button is open.
+    const button = menuButton.current
+    if (button?.getAttribute('aria-expanded') === 'true') button.click()
+    chooseAction(action)
+  })
+
   useEffect(() => {
     const stop = onMenuAction((action) => {
-      if (action === 'show') {
-        refreshOnReturn()
-        return
-      }
-      if (action === 'tray-editor') {
-        void runMenuAction(openInEditor, true)
-        return
-      }
-      if (document.querySelector('dialog[open]')) return
-      const buttons = menu.current?.querySelectorAll<HTMLButtonElement>('[data-menu-action]')
-      Array.from(buttons ?? [])
-        .find((button) => button.dataset.menuAction === action)
-        ?.click()
+      if (action === 'show') refreshOnReturn()
+      else if (action === 'tray-editor') void runMenuAction(openInEditor, true)
+      else onNativeAction(action)
     })
     return () => {
       void stop.then(
@@ -296,11 +347,57 @@ function LogWindow({
     }
   }, [refreshOnReturn, runMenuAction])
 
-  /** Reads the log again at the request of the user. */
-  function reloadAfresh() {
-    setActionError(null)
-    void reload()
-  }
+  useEffect(() => {
+    let ended = false
+    getDesktopPlatform().then(
+      (name) => {
+        if (!ended) setPlatform(name)
+      },
+      () => {
+        // Unknown, so not macOS, where the native menu bar keeps its own Quit.
+        if (!ended) setPlatform('unknown')
+      },
+    )
+    return () => {
+      ended = true
+    }
+  }, [])
+
+  // The native menu bar, which had the accelerator, is only left on macOS.
+  const quitsWithCtrlQ = platform !== null && platform !== 'macos'
+  useEffect(() => {
+    if (!quitsWithCtrlQ) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        !event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        event.key.toLowerCase() !== 'q'
+      )
+        return
+      event.preventDefault()
+      void runMenuAction(quitApp)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [quitsWithCtrlQ, runMenuAction])
+
+  const menuItems: AppMenuItem[] = [
+    { action: 'reload', label: text.reloadLog },
+    { action: 'editor', label: text.openEditor },
+    { action: 'reports', label: text.openReports, disabled: !view || !displayedPeriod },
+    { action: 'settings', label: text.openSettings },
+    { action: 'about', label: text.about, separatorBefore: true },
+    {
+      action: 'quit',
+      label: text.quit,
+      // On macOS, the native menu bar has its own Quit with Cmd+Q.
+      shortcut: platform === 'macos' ? undefined : text.quitShortcut,
+      separatorBefore: true,
+    },
+  ]
 
   function search(next: string) {
     onQuery(next)
@@ -310,96 +407,50 @@ function LogWindow({
   return (
     <div className="main-window">
       <header className="log-navigation">
-        <button
-          type="button"
-          onMouseDown={keepFocus}
-          aria-label={text.previous(period)}
-          aria-keyshortcuts="Alt+ArrowLeft"
-          disabled={!previous}
-          onClick={() => navigate('previous')}
-        >
-          ◀
-        </button>
+        <div className="nav-group">
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            aria-label={text.previous(period)}
+            title={text.previous(period)}
+            aria-keyshortcuts="Alt+ArrowLeft"
+            disabled={!previous}
+            onClick={() => navigate('previous')}
+          >
+            <Icon name="previous" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            aria-label={text.today}
+            title={text.today}
+            aria-keyshortcuts="Alt+Home"
+            onClick={() => navigate('today')}
+          >
+            <Icon name="today" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            aria-label={text.next(period)}
+            title={text.next(period)}
+            aria-keyshortcuts="Alt+ArrowRight"
+            disabled={!next}
+            onClick={() => navigate('next')}
+          >
+            <Icon name="next" />
+          </button>
+        </div>
         <h1>{view?.periodLabel}</h1>
-        <button
-          type="button"
-          onMouseDown={keepFocus}
-          aria-label={text.next(period)}
-          aria-keyshortcuts="Alt+ArrowRight"
-          disabled={!next}
-          onClick={() => navigate('next')}
-        >
-          ▶
-        </button>
-        <button
-          type="button"
-          onMouseDown={keepFocus}
-          aria-keyshortcuts="Alt+Home"
-          onClick={() => navigate('today')}
-        >
-          {text.today}
-        </button>
-        <nav className="app-menu" aria-label={text.menu} ref={menu}>
-          <button
-            type="button"
-            onMouseDown={keepFocus}
-            onClick={reloadAfresh}
-            data-menu-action="reload"
-          >
-            {text.reload}
-          </button>
-          <button
-            type="button"
-            onMouseDown={keepFocus}
-            onClick={() => void runMenuAction(openInEditor)}
-            data-menu-action="editor"
-          >
-            {text.openEditor}
-          </button>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            data-menu-action="reports"
-            disabled={!view || !displayedPeriod}
-            onClick={(event) => {
-              if (!view || !displayedPeriod) return
-              event.currentTarget.focus()
-              setReport({
-                period: displayedPeriod,
-                anchorDate: view.anchorDate,
-                reportStyle: view.reportStyle,
-              })
-            }}
-          >
-            {text.openReports}
-          </button>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            data-menu-action="settings"
-            ref={settingsButton}
-            onClick={(event) => {
-              event.currentTarget.focus()
-              onSettings()
-            }}
-          >
-            {text.settings}
-          </button>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            data-menu-action="about"
-            onClick={(event) => {
-              event.currentTarget.focus()
-              setAbout(true)
-            }}
-          >
-            {text.about}
-          </button>
-          <button type="button" onClick={() => void runMenuAction(quitApp)}>
-            {text.quit}
-          </button>
-        </nav>
+        <AppMenu
+          label={text.menu}
+          items={menuItems}
+          onChoose={chooseAction}
+          buttonRef={menuButton}
+        />
       </header>
       <div className="log-controls">
         <label>
@@ -474,21 +525,7 @@ function LogWindow({
         <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
       </div>
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
-      {about && (
-        <Modal
-          className="report-dialog"
-          labelledBy={aboutHeading}
-          onDismiss={() => setAbout(false)}
-        >
-          <h2 id={aboutHeading}>{text.about}</h2>
-          <p>{text.aboutText}</p>
-          <div className="report-actions">
-            <button type="button" data-initial-focus onClick={() => setAbout(false)}>
-              {text.close}
-            </button>
-          </div>
-        </Modal>
-      )}
+      {about && <AboutDialog onClose={() => setAbout(false)} />}
       {saved && (
         <p className="settings-saved" role="status">
           {text.preferences.saved}

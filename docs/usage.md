@@ -10,7 +10,7 @@ use gtimelog, select its file to keep your history. Use the two programs one at 
 
 The dialog also shows any settings imported from gtimelog. **Continue** saves your
 selection; closing the dialog leaves it unsaved and does not change an existing log.
-You can change the log file and preferences later in **Settings**.
+You can change the log file and preferences later with **Settings…** in the [menu](#the-header-bar).
 
 For nonstandard paths, environment variables and the import rules, see
 [log file location](settings.md#log-file-location) and
@@ -21,8 +21,9 @@ apps opened through Finder or the Dock do not receive those variables.
 ## Your log file
 
 rs-timelog changes the file only by appending to its end. Correct existing entries
-with **Open in editor**; editing inside rs-timelog is not available. The file is read
-again when it changes, when the window gets focus, and on **Reload**, subject to the
+with **Open in editor** (in the [menu](#the-header-bar)); editing inside rs-timelog is not
+available. The file is read again when it changes, when the window gets focus, and on
+**Reload log** in the menu, subject to the
 [file-watching limitations](#known-limitations).
 
 Invalid lines, out-of-order entries, invalid UTF-8 and a byte order mark are reported
@@ -82,10 +83,31 @@ list off; Page Up and Page Down still work.
 
 ## Reviewing entries
 
-Use **Period** to select a day, week (Monday to Sunday) or calendar month. Use the arrow buttons
-to move by one period and **Today** to return to the period containing the current virtual day.
-A view following today advances automatically at virtual midnight. You can also use Alt+Left,
-Alt+Right and Alt+Home when focus is outside an editable field.
+### The header bar
+
+The top row works like gtimelog's header bar: a linked group of three icon buttons on the left,
+the heading of the period in the middle and a menu button (☰) on the right. In a narrow window
+only the heading wraps; the buttons stay on one row.
+
+- **Previous** (‹) and **Next** (›) move by one period. **Today** (the house icon) returns to the
+  period containing the current virtual day. Each button has a tooltip, and you can also use
+  Alt+Left, Alt+Home and Alt+Right when focus is outside an editable field.
+- **Next** is disabled, and Alt+Right does nothing, when the next period would start after
+  today. In a week or month view whose next period has already begun, **Next** goes to today
+  instead of a later date, so the view never shows the future.
+- The menu button opens a menu with **Reload log**, **Open in editor**, **Reports…**,
+  **Settings…**, **About rs-timelog** and **Quit rs-timelog** (Ctrl+Q). Open it with a click, or
+  with Enter, Space or ↓ on the focused button; move with ↑, ↓, Home and End, choose with Enter,
+  and close it with Esc or a click outside. **About rs-timelog** shows the version, the project
+  and gtimelog websites and the licence. The tray menu is unchanged.
+- On Linux and Windows there is no separate menu bar; the menu button holds every action. On
+  macOS the system menu bar stays as well, and the menu button is shown there too.
+
+A view following today advances automatically at virtual midnight.
+
+### Period, view and search
+
+Use **Period** to select a day, week (Monday to Sunday) or calendar month.
 
 Use **View** to list entries in time order, group them by activity title, or summarize work by
 category. Chronological rows show the duration (`0 h 35 min`), the start and end times
@@ -129,7 +151,7 @@ It is updated every 5 seconds and whenever you change the text. `hours = 0` hide
 
 Report preview in the Linux app, using the same sample day as the README.
 
-Open **Reports…** to preview the period being viewed, or choose another period or a custom date
+Choose **Reports…** in the menu to preview the period being viewed, or choose another period or a custom date
 range. Both dates of a custom range are included, using your virtual midnight. Reports cover the
 whole selected period, regardless of the search in the main window.
 
@@ -167,7 +189,7 @@ rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
 
 - Changes to the log file are not noticed by themselves if the file is a symbolic link to a file in
   another folder, or if its folder was missing at start or removed while rs-timelog was running.
-  Reading on focus and **Reload** still work; a restart restores watching a folder that is back.
+  Reading on focus and **Reload log** still work; a restart restores watching a folder that is back.
 - What to do after an error when adding an entry depends on what the message says:
   - Nothing was written: you can try again. The text comes back into the field if it is empty.
     If you have typed something else by then, the message names the text that was not added.

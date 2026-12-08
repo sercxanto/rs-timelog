@@ -142,6 +142,14 @@ impl Period {
         }?;
         (1..=9999).contains(&date.year()).then_some(date)
     }
+
+    /// The anchor one period ahead, or `None` if that period starts after
+    /// `today` or lies outside the supported years. Never later than `today`,
+    /// so a week or month that has begun is not left for the future.
+    pub fn next_until(self, anchor: NaiveDate, today: NaiveDate) -> Option<NaiveDate> {
+        let next = self.adjacent(anchor, Direction::Next)?;
+        (self.bounds(next).first <= today).then(|| next.min(today))
+    }
 }
 
 /// A half-open time span `[start, end)`.
@@ -379,6 +387,30 @@ mod tests {
         let window = range.window(hm(2, 0)).unwrap();
         assert!(window.contains(dt(2026, 1, 5, 1, 59)));
         assert!(!window.contains(dt(2026, 1, 5, 2, 0)));
+    }
+
+    #[test]
+    fn next_until_stops_at_today() {
+        let today = d(2026, 12, 9); // Wednesday
+        assert_eq!(Period::Day.next_until(d(2026, 12, 8), today), Some(today));
+        assert_eq!(Period::Day.next_until(today, today), None);
+        assert_eq!(Period::Day.next_until(d(2026, 12, 10), today), None);
+        // The next week has begun, but a week ahead lies in the future.
+        assert_eq!(Period::Week.next_until(d(2026, 12, 4), today), Some(today));
+        assert_eq!(
+            Period::Week.next_until(d(2026, 11, 30), today),
+            Some(d(2026, 12, 7))
+        );
+        assert_eq!(Period::Week.next_until(today, today), None);
+        assert_eq!(
+            Period::Month.next_until(d(2026, 11, 20), today),
+            Some(d(2026, 12, 1))
+        );
+        assert_eq!(Period::Month.next_until(d(2026, 12, 1), today), None);
+        assert_eq!(
+            Period::Day.next_until(d(9999, 12, 31), d(9999, 12, 31)),
+            None
+        );
     }
 
     #[test]
