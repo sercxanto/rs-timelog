@@ -35,6 +35,7 @@ UI text when documenting or testing a translation.
   reference; the download is never committed or shipped.
 - The user interface only displays. Totals, durations, dates and everything else it shows are
   computed in Rust. It does no date arithmetic; formatting minutes as `H:MM` is fine.
+- Log messages may name paths and errors, never the text of log entries.
 - Code, identifiers, comments and new documentation are in English. Commit messages are in English
   too and follow [Conventional Commits](https://www.conventionalcommits.org/).
 
