@@ -6,7 +6,7 @@ use crate::dto::{
     PreferenceFailure, PreferenceValues, Preferences,
 };
 use crate::settings_store::SettingsDocument;
-use crate::state::{AppState, Config, resolve_log_path, with_system_env};
+use crate::state::{AppState, Config, resolve_archive_dir, resolve_log_path, with_system_env};
 use chrono::NaiveTime;
 use std::{io, sync::PoisonError};
 use tauri::{AppHandle, State};
@@ -33,6 +33,12 @@ impl From<&Settings> for PreferenceValues {
             language: s.language.clone(),
             autostart: s.autostart,
             close_to_tray: s.close_to_tray,
+            archive: s.archive,
+            archive_folder: s
+                .archive_folder
+                .as_ref()
+                .map(|folder| folder.display().to_string()),
+            archive_months: s.archive_months,
         }
     }
 }
@@ -60,6 +66,10 @@ impl From<io::Error> for PreferenceError {
 }
 
 impl PreferenceValues {
+    /// The settings these values stand for.
+    ///
+    /// An empty archive folder means none, as in the settings file. Whether the
+    /// folder can be used is not looked at: archiving says so when it runs.
     fn into_settings(self) -> Result<Settings, PreferenceError> {
         let invalid_midnight = || {
             PreferenceError::Validation(Box::new(PreferenceFailure {
@@ -72,6 +82,14 @@ impl PreferenceValues {
             .map_err(|_| invalid_midnight())?;
         if self.virtual_midnight != midnight.format("%H:%M").to_string() {
             return Err(invalid_midnight());
+        }
+        if timelog_core::settings::valid_archive_months(self.archive_months).is_none() {
+            return Err(PreferenceError::Validation(Box::new(PreferenceFailure {
+                message: "archive-months must be a whole number between 1 and 99".into(),
+                localized: MessageView::new(Code::PreferenceValidation)
+                    .with_field("archive-months")
+                    .with_value(self.archive_months.to_string()),
+            })));
         }
         Ok(Settings {
             hours: self.hours,
@@ -86,6 +104,12 @@ impl PreferenceValues {
             language: self.language,
             autostart: self.autostart,
             close_to_tray: self.close_to_tray,
+            archive: self.archive,
+            archive_folder: self
+                .archive_folder
+                .filter(|folder| !folder.is_empty())
+                .map(Into::into),
+            archive_months: self.archive_months,
         })
     }
 }
@@ -119,6 +143,7 @@ fn inspect(
             })
     });
     with_system_env(|env| Preferences {
+        default_archive_folder: default_archive_folder(&values, env),
         revision: session.revision,
         autostart_status: autostart_status(backend),
         unsupported_language: values
@@ -137,6 +162,19 @@ fn inspect(
         document_error: failure.as_ref().map(|issue| issue.message.clone()),
         document_error_message: failure.map(|issue| issue.localized),
     })
+}
+
+/// The archive folder used without a choice of one, for the log file named by
+/// `values`, which are the saved settings.
+fn default_archive_folder(values: &PreferenceValues, env: &Env) -> String {
+    let saved = Settings {
+        log_file: values.log_file.as_ref().map(Into::into),
+        ..Settings::default()
+    };
+    let log_path = resolve_log_path(&saved, env);
+    // Settings without a folder always resolve.
+    resolve_archive_dir(&Settings::default(), &log_path, env)
+        .map_or_else(|_| String::new(), |folder| folder.display().to_string())
 }
 
 fn autostart_status(backend: Option<&dyn Backend>) -> AutostartStatus {
@@ -454,6 +492,154 @@ mod tests {
             fs::read_to_string(path)
                 .unwrap()
                 .contains("autostart = true")
+        );
+    }
+
+    #[test]
+    fn saving_other_preferences_keeps_the_archive_settings() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let original = "archive = true\narchive-folder = \"/a/old\"\narchive-months = 5\n";
+        fs::write(&path, original).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        let opened = open(&state);
+        assert!(opened.unknown_keys.is_empty(), "{:?}", opened.unknown_keys);
+        // The dialog is given them, and sends them back unchanged.
+        assert!(opened.values.archive);
+        assert_eq!(opened.values.archive_folder.as_deref(), Some("/a/old"));
+        assert_eq!(opened.values.archive_months, 5);
+        let mut draft = opened.values;
+        draft.name = "Max".into();
+        save_config(&state, opened.revision, draft).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(original), "{saved}");
+        let kept = state.lock().settings.clone();
+        assert!(kept.archive);
+        assert_eq!(kept.archive_folder, Some("/a/old".into()));
+        assert_eq!(kept.archive_months, 5);
+    }
+
+    #[test]
+    fn archive_preferences_round_trip() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let log = dir.path().join("logs/timelog.txt");
+        fs::write(&path, config_for(&log)).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        let opened = open(&state);
+        // Off, two months, no folder: the folder to be used is shown.
+        assert!(!opened.values.archive);
+        assert_eq!(opened.values.archive_months, 2);
+        assert_eq!(opened.values.archive_folder, None);
+        assert_eq!(
+            opened.default_archive_folder,
+            dir.path()
+                .join("logs")
+                .join("archive")
+                .display()
+                .to_string()
+        );
+
+        let mut draft = opened.values;
+        draft.archive = true;
+        draft.archive_months = 7;
+        draft.archive_folder = Some("~/old-months".into());
+        let saved = save_config(&state, opened.revision, draft).unwrap();
+
+        assert!(saved.values.archive);
+        assert_eq!(saved.values.archive_months, 7);
+        assert_eq!(saved.values.archive_folder.as_deref(), Some("~/old-months"));
+        let kept = state.lock().settings.clone();
+        assert!(kept.archive);
+        assert_eq!(kept.archive_months, 7);
+        assert_eq!(kept.archive_folder, Some("~/old-months".into()));
+        let file = fs::read_to_string(&path).unwrap();
+        assert!(file.contains("archive = true"), "{file}");
+        assert!(file.contains("archive-months = 7"), "{file}");
+        assert!(file.contains("archive-folder = \"~/old-months\""), "{file}");
+        assert!(saved.unknown_keys.is_empty(), "{:?}", saved.unknown_keys);
+        // What the dialog gets when it opens again is what it saved.
+        let reopened = open(&state);
+        assert_eq!(
+            reopened.values.archive_folder.as_deref(),
+            Some("~/old-months")
+        );
+        assert_eq!(reopened.values.archive_months, 7);
+
+        // An empty folder is none: the default one is used again.
+        let mut draft = reopened.values;
+        draft.archive_folder = Some(String::new());
+        let saved = save_config(&state, reopened.revision, draft).unwrap();
+        assert_eq!(saved.values.archive_folder, None);
+        assert_eq!(state.lock().settings.archive_folder, None);
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("archive-folder")
+        );
+    }
+
+    #[test]
+    fn archive_months_outside_1_to_99_are_not_saved() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let original = config_for(&dir.path().join("timelog.txt"));
+        fs::write(&path, &original).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        for months in [0, 100, u32::MAX] {
+            let opened = open(&state);
+            let mut draft = opened.values;
+            draft.archive_months = months;
+            let error = save_config(&state, opened.revision, draft).unwrap_err();
+            let json = serde_json::to_value(error).unwrap();
+            assert_eq!(json["kind"], "validation", "{months}");
+            assert_eq!(json["failure"]["localized"]["code"], "preferenceValidation");
+            assert_eq!(json["failure"]["localized"]["field"], "archive-months");
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        }
+        for months in [1, 99] {
+            let opened = open(&state);
+            let mut draft = opened.values;
+            draft.archive_months = months;
+            save_config(&state, opened.revision, draft).unwrap();
+            assert_eq!(state.lock().settings.archive_months, months);
+        }
+    }
+
+    #[test]
+    fn saving_does_not_look_at_the_archive_folder() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, config_for(&dir.path().join("timelog.txt"))).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        // Relative and not there: archiving reports it when it runs.
+        let opened = open(&state);
+        let mut draft = opened.values;
+        draft.archive = true;
+        draft.archive_folder = Some("relative/folder".into());
+        save_config(&state, opened.revision, draft).unwrap();
+        assert_eq!(
+            state.lock().settings.archive_folder,
+            Some("relative/folder".into())
+        );
+        assert!(!dir.path().join("relative").exists());
+    }
+
+    #[test]
+    fn the_default_archive_folder_is_the_one_of_the_saved_log_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let log = dir.path().join("data").join("gtimelog").join("timelog.txt");
+        fs::write(&path, config_for(&log)).unwrap();
+        let state = AppState::new(Config::load(path));
+        assert_eq!(
+            open(&state).default_archive_folder,
+            dir.path()
+                .join("data")
+                .join("gtimelog")
+                .join("archive")
+                .display()
+                .to_string()
         );
     }
 

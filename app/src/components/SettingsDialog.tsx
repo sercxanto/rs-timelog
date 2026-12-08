@@ -4,16 +4,27 @@ import type { PreferenceError } from '../bindings/PreferenceError'
 import type { Preferences } from '../bindings/Preferences'
 import type { PreferenceValues } from '../bindings/PreferenceValues'
 import { type Catalog, localizedError, localizeMessage, useLanguage, useTexts } from '../i18n'
-import { chooseLogFile, unrelatedLogPath } from '../logFileDialog'
+import { chooseArchiveFolder, chooseLogFile, unrelatedLogPath } from '../logFileDialog'
 import { Modal } from './Modal'
 
-type Draft = Omit<PreferenceValues, 'hours' | 'officeHours'> & {
+type Draft = Omit<PreferenceValues, 'hours' | 'officeHours' | 'archiveMonths'> & {
   hours: string
   officeHours: string
+  archiveMonths: string
 }
 
 function draftFrom(values: PreferenceValues): Draft {
-  return { ...values, hours: String(values.hours), officeHours: String(values.officeHours) }
+  return {
+    ...values,
+    hours: String(values.hours),
+    officeHours: String(values.officeHours),
+    archiveMonths: String(values.archiveMonths),
+  }
+}
+
+/** Whether the text is a whole number from 1 to 99, as the settings file requires. */
+function validMonths(value: string) {
+  return /^\d{1,2}$/.test(value) && value !== '0' && !value.startsWith('00')
 }
 
 function languageOptions(text: Catalog) {
@@ -27,6 +38,8 @@ function changesBetween(original: Preferences, draft: Draft, text: Catalog) {
   function display(field: keyof Draft, value: Draft[keyof Draft]) {
     if (typeof value === 'boolean') return value ? labels.enabled : labels.disabled
     if (field === 'logFile') return value ?? labels.defaultPath(original.defaultLogPath)
+    if (field === 'archiveFolder')
+      return value ?? labels.defaultArchiveFolder(original.defaultArchiveFolder)
     if (field === 'language') {
       if (value === 'en' || value === 'de') return languageOptions(text)[value]
       return value === null ? labels.systemLanguage : value || labels.unset
@@ -58,6 +71,7 @@ export function SettingsDialog({
   const heading = useId()
   const goalHint = useId()
   const logChoices = useId()
+  const monthsHint = useId()
   const [original, setOriginal] = useState<Preferences | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [platform, setPlatform] = useState<string | null>(null)
@@ -70,6 +84,7 @@ export function SettingsDialog({
   const opening = useRef<Promise<[Preferences, string]> | null>(null)
   const hoursField = useRef<HTMLInputElement>(null)
   const choosePath = useRef<HTMLButtonElement>(null)
+  const chooseFolder = useRef<HTMLButtonElement>(null)
   const reloadButton = useRef<HTMLButtonElement>(null)
 
   function setLoaded(values: Preferences) {
@@ -156,6 +171,14 @@ export function SettingsDialog({
     requestAnimationFrame(() => choosePath.current?.focus())
   }
 
+  async function pickArchiveFolder() {
+    await run('picker', async () => {
+      const path = await chooseArchiveFolder(text)
+      if (path !== null) update('archiveFolder', path)
+    })
+    requestAnimationFrame(() => chooseFolder.current?.focus())
+  }
+
   function reload() {
     return run('reload', async () => {
       setLoaded(await reloadPreferences())
@@ -165,7 +188,13 @@ export function SettingsDialog({
   }
 
   const damaged = original && (original.documentErrorMessage || original.documentError !== null)
-  const blocked = !original || !draft || damaged || problem?.conflict || (custom && !draft.logFile)
+  const blocked =
+    !original ||
+    !draft ||
+    damaged ||
+    problem?.conflict ||
+    (custom && !draft.logFile) ||
+    (draft.archive && !validMonths(draft.archiveMonths))
 
   const failure = problem?.failure as PreferenceError | undefined
   const autostartFailure = failure?.kind === 'autostart' ? failure.failure : null
@@ -190,6 +219,10 @@ export function SettingsDialog({
         ...draft,
         hours: Number(draft.hours),
         officeHours: Number(draft.officeHours),
+        // Hidden while archiving is off: an invalid leftover keeps the saved value.
+        archiveMonths: validMonths(draft.archiveMonths)
+          ? Number(draft.archiveMonths)
+          : original.values.archiveMonths,
       }
       const apply = reconcile && applySavedAutostart ? true : undefined
       if (confirmUnrelated) await savePreferences(original.revision, values, apply, true)
@@ -374,6 +407,56 @@ export function SettingsDialog({
                 {labels.choosePath}
               </button>
             </fieldset>
+            <label className="settings-choice">
+              <input
+                type="checkbox"
+                checked={draft.archive}
+                onChange={(event) => update('archive', event.target.checked)}
+              />
+              {labels.archive}
+            </label>
+            {draft.archive && (
+              <div className="settings-archive">
+                <label>
+                  {labels.archiveMonths}
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    step="1"
+                    required
+                    value={draft.archiveMonths}
+                    aria-describedby={monthsHint}
+                    aria-invalid={!validMonths(draft.archiveMonths)}
+                    onChange={(event) => update('archiveMonths', event.target.value)}
+                  />
+                </label>
+                <p className="settings-hint" id={monthsHint}>
+                  {labels.archiveMonthsHint}
+                </p>
+                <fieldset className="settings-log">
+                  <legend>{labels.archiveFolder}</legend>
+                  <p className="settings-path">
+                    {draft.archiveFolder ??
+                      labels.defaultArchiveFolder(original.defaultArchiveFolder)}
+                  </p>
+                  <button type="button" ref={chooseFolder} onClick={() => void pickArchiveFolder()}>
+                    {labels.chooseArchiveFolder}
+                  </button>
+                  {draft.archiveFolder !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        update('archiveFolder', null)
+                        chooseFolder.current?.focus()
+                      }}
+                    >
+                      {labels.useDefaultArchiveFolder}
+                    </button>
+                  )}
+                </fieldset>
+              </div>
+            )}
             <label className="settings-language">
               {labels.language}
               <select

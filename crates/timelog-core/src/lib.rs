@@ -2,6 +2,7 @@
 
 pub mod activity_view;
 pub mod append;
+pub mod archive;
 pub mod completion;
 pub mod correction;
 pub mod entry;
@@ -20,6 +21,10 @@ pub use activity_view::{
     group_titles,
 };
 pub use append::{AppendError, append_text, platform_line_ending};
+pub use archive::{
+    ArchiveDue, ArchiveMonth, ArchivePlan, ArchiveRefusal, YearMonth, archive_cutoff, archive_due,
+    oldest_kept_month, plan_archive,
+};
 pub use completion::{COMPLETION_LIMIT, Completion, HistoryStep, Suggestion};
 pub use correction::{Corrected, apply_correction, split_correction_prefix};
 pub use entry::{Entry, EntryKind, SplitEntry, classify, split_category, split_entry};
@@ -33,7 +38,8 @@ pub use paths::{
 };
 pub use report::{Report, ReportError, ReportRange, render_report};
 pub use settings::{
-    DetailLevel, LogFileEntry, ReportStyle, Settings, SettingsError, salvage_log_file,
+    ARCHIVE_FOLDER_NAME, DEFAULT_ARCHIVE_MONTHS, DetailLevel, LogFileEntry, ReportStyle, Settings,
+    SettingsError, salvage_log_file,
 };
 pub use time::{
     DEFAULT_VIRTUAL_MIDNIGHT, DateRange, Direction, Period, Window, format_hhmm, format_timestamp,

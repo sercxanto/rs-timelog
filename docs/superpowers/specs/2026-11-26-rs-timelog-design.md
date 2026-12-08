@@ -110,6 +110,7 @@ Ziel ist, dass gtimelog die Datei immer weiter lesen kann und nie etwas unbemerk
   - Eine neue, leere Datei bekommt das Zeilenende des Systems, also CRLF unter Windows und sonst LF. Das entspricht dem, was gtimelog auf dem jeweiligen System schreiben würde. **(Builder-Entscheidung)**
   - Geschrieben wird immer UTF-8 ohne BOM.
   - Schlägt das Schreiben fehl, bleibt der Text im Eingabefeld, und die App zeigt einen Fehler.
+- **Ausnahme: Archivieren.** Auf Wunsch des Auftraggebers darf die App die Logdatei an genau einer Stelle kürzen, nämlich beim Archivieren alter Monate. Dabei ersetzt sie den Inhalt der Datei an Ort und Stelle, nach einer Sicherungskopie und mit einer Markierung für den Fall eines Abbruchs. Alles andere ändert die Datei weiterhin nur durch Anhängen. Der Ablauf steht im [Entwurf zum Archivieren](2026-12-08-archive-design.md).
 - **Neu einlesen** passiert bei jeder Änderung durch die Dateiüberwachung, beim Fokussieren des Fensters und vor dem Anhängen.
 - **Dateiüberwachung:** Überwacht wird der **Ordner**, nicht nur die Datei, denn Editoren und Sync-Programme ersetzen Dateien oft per Umbenennen. Änderungen werden kurz entprellt. **(Builder-Entscheidung)**
 - **Editor:** Die App öffnet die Datei mit dem Standardprogramm des Systems und wartet nicht darauf. Änderungen erkennt die Dateiüberwachung.

@@ -4,4 +4,9 @@ import type { MessageView } from "./MessageView";
 import type { PreferenceValues } from "./PreferenceValues";
 import type { SettingsStatusView } from "./SettingsStatusView";
 
-export type Preferences = { autostartStatus: AutostartStatus, unsupportedLanguage: string | null, revision: number, values: PreferenceValues, settingsPath: string, defaultLogPath: string, status: SettingsStatusView, documentError: string | null, documentErrorMessage: MessageView | null, unknownKeys: Array<string>, missing: boolean, };
+export type Preferences = { autostartStatus: AutostartStatus, unsupportedLanguage: string | null, revision: number, values: PreferenceValues, settingsPath: string, defaultLogPath: string, 
+/**
+ * The archive folder used when `archive_folder` is not set, for the log
+ * file in the saved settings.
+ */
+defaultArchiveFolder: string, status: SettingsStatusView, documentError: string | null, documentErrorMessage: MessageView | null, unknownKeys: Array<string>, missing: boolean, };

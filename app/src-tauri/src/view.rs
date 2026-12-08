@@ -144,6 +144,10 @@ pub fn build_log_view(
         log_path: source.log_path.display().to_string(),
         log_file_status: file_status_view(source.log_file_status),
         diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
+        archive_enabled: settings.archive,
+        // Both need the archive folder, which the caller looks at.
+        archive_due: None,
+        archive_interrupted: None,
     }
 }
 

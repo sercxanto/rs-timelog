@@ -323,7 +323,8 @@ impl SettingsDocument {
         Ok(parse_doc(&file.content)?
             .iter()
             .filter(|(key, _)| {
-                !defaults.contains_key(key) && !matches!(*key, "log-file" | "language")
+                !defaults.contains_key(key)
+                    && !matches!(*key, "log-file" | "language" | "archive-folder")
             })
             .map(|(key, _)| match key {
                 "gtk-completion" => format!("{key} (rs-timelog: completion)"),

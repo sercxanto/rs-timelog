@@ -1,9 +1,40 @@
 import type { MessageCode } from '../bindings/MessageCode'
 import type { MessageView } from '../bindings/MessageView'
 import type { PeriodView } from '../bindings/PeriodView'
+import type { YearMonthView } from '../bindings/YearMonthView'
 import type { en } from './en'
 
 const decimal = new Intl.NumberFormat('de')
+const months = [
+  'Januar',
+  'Februar',
+  'März',
+  'April',
+  'Mai',
+  'Juni',
+  'Juli',
+  'August',
+  'September',
+  'Oktober',
+  'November',
+  'Dezember',
+]
+
+function monthName({ year, month }: YearMonthView) {
+  return `${months[month - 1]} ${year}`
+}
+
+function isOneMonth(first: YearMonthView, last: YearMonthView) {
+  return first.year === last.year && first.month === last.month
+}
+
+function monthRange(first: YearMonthView, last: YearMonthView) {
+  return isOneMonth(first, last) ? monthName(first) : `${monthName(first)} bis ${monthName(last)}`
+}
+
+function entryCount(entries: number) {
+  return `${decimal.format(entries)} ${entries === 1 ? 'Eintrag' : 'Einträge'}`
+}
 
 export const de = {
   period: 'Zeitraum',
@@ -20,6 +51,30 @@ export const de = {
   settings: 'Einstellungen',
   openSettings: 'Einstellungen…',
   menu: 'Menü',
+  archiveOldEntries: 'Alte Einträge archivieren…',
+  archiveDialog: {
+    title: 'Alte Einträge archivieren',
+    due: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `${monthRange(first, last)} ${isOneMonth(first, last) ? 'kann' : 'können'} archiviert werden (${entryCount(entries)}).`,
+    archive: 'Archivieren…',
+    later: 'Später',
+    loading: 'Wird geladen…',
+    willMove: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `Einträge aus ${monthRange(first, last)} (${entryCount(entries)}) werden aus der Logdatei in den Archivordner verschoben.`,
+    nothingDue: (oldestKept: YearMonthView) =>
+      `Nichts zu archivieren. Der älteste Monat, der in der Logdatei bleibt, ist ${monthName(oldestKept)}.`,
+    folder: (path: string) => `Archivordner: ${path}`,
+    closeElsewhere:
+      'Schließe timelog.txt zuerst im Editor und in gtimelog, damit sie die gekürzte Datei nicht überschreiben.',
+    backupStays: 'Eine Sicherungskopie der Logdatei bleibt im Archivordner, bis du sie löschst.',
+    run: 'Archivieren',
+    cancel: 'Abbrechen',
+    done: (entries: number, folder: string) => `${entryCount(entries)} nach ${folder} verschoben.`,
+    interrupted: (path: string) =>
+      `Das Archivieren wurde unterbrochen. Eine Sicherungskopie der Logdatei von vorher liegt unter ${path}. Sie bleibt dort, bis du sie löschst. Prüfe die Logdatei und blende diesen Hinweis dann aus.`,
+    openFolder: 'Archivordner öffnen',
+    dismiss: 'Ausblenden',
+  },
   aboutText: 'Erfasse deine Arbeitszeit in einer Textdatei.',
   aboutVersion: (version: string) => `Version ${version}`,
   aboutInspired: 'Inspiriert von und kompatibel mit',
@@ -53,6 +108,7 @@ export const de = {
   welcome: 'Willkommen bei rs-timelog',
   logFile: 'Logdatei',
   chooseLogFile: 'Logdatei auswählen',
+  chooseArchiveFolder: 'Archivordner auswählen',
   textFiles: 'Textdateien',
   allFiles: 'Alle Dateien',
   useAnyway: 'Trotzdem verwenden',
@@ -145,6 +201,14 @@ export const de = {
     systemLanguage: 'Systemsprache',
     unsupportedLanguage: (value: string) =>
       `Die Einstellungsdatei enthält die unbekannte Sprachwahl „${value}“. Bis zur Auswahl einer Sprache erscheint die App auf Englisch.`,
+    archive: 'Alte Einträge archivieren',
+    archiveFolder: 'Archivordner',
+    archiveMonths: 'Zu behaltende Monate',
+    archiveMonthsHint:
+      'Eine ganze Zahl von 1 bis 99: die vollständigen Monate vor dem aktuellen, die in der Logdatei bleiben.',
+    defaultArchiveFolder: (path: string) => `Standardordner: ${path}`,
+    chooseArchiveFolder: 'Ordner auswählen…',
+    useDefaultArchiveFolder: 'Standardordner verwenden',
     closeToTray: 'Beim Schließen des Fensters im Infobereich weiterlaufen',
     macClose: 'Unter macOS bleibt rs-timelog nach dem Schließen des Fensters im Dock verfügbar.',
     autostart: 'rs-timelog bei der Anmeldung starten',
@@ -163,6 +227,8 @@ export const de = {
     save: 'Speichern',
   },
   messages: {
+    appendArchiveInterrupted: ({ path }) =>
+      `Der Eintrag wurde nicht hinzugefügt. Das Archivieren wurde unterbrochen und die Logdatei braucht Aufmerksamkeit. Eine Kopie der Logdatei von vorher liegt unter ${path}.`,
     appendBlocked: ({ path }) =>
       `Der Eintrag wurde nicht hinzugefügt, weil die Einstellungsdatei ${path} die Logdatei nicht eindeutig angibt. Korrigiere die Datei und lade die Einstellungen neu.`,
     appendEmptyText: () => 'Gib einen Text für den Eintrag ein.',
@@ -181,6 +247,24 @@ export const de = {
       `Der Eintrag wurde in ${path} hinzugefügt. Das System konnte nicht bestätigen, dass er dauerhaft gespeichert ist.`,
     appendWrittenNotReread: ({ path }) =>
       `Der Eintrag wurde hinzugefügt, aber ${path} konnte nicht erneut gelesen werden.`,
+    archiveChanged: ({ path }) =>
+      `${path} hat sich während des Archivierens geändert und wurde nicht gekürzt. Versuche es erneut.`,
+    archiveDisabled: () => 'Das Archivieren ist in den Einstellungen ausgeschaltet.',
+    archiveFolderInvalid: ({ value }) =>
+      `Der Archivordner „${value}“ muss ein absoluter Pfad sein oder mit ~/ beginnen und darf keine Steuerzeichen enthalten.`,
+    archiveInterrupted: ({ path }) =>
+      `Das Archivieren wurde unterbrochen und die Logdatei braucht Aufmerksamkeit. Eine Kopie der Logdatei von vorher liegt unter ${path}.`,
+    archiveIo: ({ path }) => `Der Archivordner ${path} konnte nicht verwendet werden.`,
+    archiveOverlap: ({ path, value }) => {
+      const [latest = '', earliest = ''] = (value ?? '').split(' / ')
+      return `Es wurde nichts archiviert. Die Archivdatei ${path} enthält bereits Einträge, die nicht früher liegen als die zu archivierenden (spätester in der Datei: ${latest}, frühester zu archivierender: ${earliest}).`
+    },
+    archiveRefusedInvalid: ({ path, value }) =>
+      `Es wurde nichts archiviert. ${path} enthält zwischen den zu archivierenden Einträgen Zeilen, die keine Einträge sind. Zeilennummern: ${value}. Korrigiere sie in einem Editor und versuche es erneut.`,
+    archiveRefusedUnsorted: ({ path, value }) =>
+      `Es wurde nichts archiviert. Die Einträge in ${path} sind über Monatsgrenzen hinweg nicht sortiert. Zeilennummern: ${value}. Sortiere sie in einem Editor und versuche es erneut.`,
+    archiveRefusedUtf16: ({ path }) =>
+      `Es wurde nichts archiviert. ${path} ist UTF-16-kodiert, das Archivieren funktioniert aber nur mit UTF-8.`,
     firstStartAlreadyCompleted: () => 'Die Ersteinrichtung ist bereits abgeschlossen.',
     firstStartCreateLog: ({ path }) => `Die Logdatei ${path} konnte nicht angelegt werden.`,
     firstStartNotAbsolute: ({ path }) => `Wähle einen absoluten Pfad. „${path}“ ist relativ.`,

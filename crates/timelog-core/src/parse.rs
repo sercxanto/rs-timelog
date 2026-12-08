@@ -8,7 +8,7 @@ use crate::entry::Entry;
 use crate::time::parse_timestamp;
 
 /// The UTF-8 byte order mark.
-const BOM: &[u8] = b"\xEF\xBB\xBF";
+pub(crate) const BOM: &[u8] = b"\xEF\xBB\xBF";
 
 /// The line terminator written to a log file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ pub fn parse_log(bytes: &[u8]) -> ParsedLog {
 
 /// Splits off the first line at `\r\n`, `\n` or a lone `\r`. Returns the line,
 /// the style of its terminator if it has one, and the remaining bytes.
-fn split_line(bytes: &[u8]) -> (&[u8], Option<LineEnding>, &[u8]) {
+pub(crate) fn split_line(bytes: &[u8]) -> (&[u8], Option<LineEnding>, &[u8]) {
     let Some(end) = bytes.iter().position(|b| b"\r\n".contains(b)) else {
         return (bytes, None, &[]);
     };

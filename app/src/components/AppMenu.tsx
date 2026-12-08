@@ -10,7 +10,8 @@ import {
 } from 'react'
 import { Icon } from './icons'
 
-export type AppMenuAction = 'reload' | 'editor' | 'reports' | 'settings' | 'about' | 'quit'
+export type AppMenuAction =
+  'reload' | 'editor' | 'reports' | 'archive' | 'settings' | 'about' | 'quit'
 
 export type AppMenuItem = {
   action: AppMenuAction

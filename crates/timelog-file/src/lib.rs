@@ -1,8 +1,16 @@
 //! Access to the log file on disk.
 //!
-//! This is the only code of rs-timelog that touches the user's log file. It
-//! never truncates, rewrites or replaces an existing file: the file only ever
-//! grows by appending at its end.
+//! This is the only code of rs-timelog that touches the user's log file. The
+//! file only ever grows by appending at its end, with one exception: archiving
+//! old months shortens it in place, safely and recoverably, as described in
+//! the [`archive`] module.
+
+mod archive;
+
+pub use archive::{
+    ARCHIVE_BACKUP_NAME, ARCHIVE_MARKER_NAME, ArchiveFileError, Archived, Recovery,
+    archive_file_path, archive_log, dismiss_interrupted_archiving, recover_archiving,
+};
 
 use std::error::Error;
 use std::fmt;

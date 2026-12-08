@@ -13,11 +13,13 @@ import type { DetailLevelView } from '../bindings/DetailLevelView'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import {
+  dismissArchiveInterruption,
   getDesktopPlatform,
   type MenuAction,
   onLogChanged,
   onMenuAction,
   onWindowFocus,
+  openArchiveFolder,
   openInEditor,
   quitApp,
 } from '../api'
@@ -34,6 +36,8 @@ import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
 import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { AboutDialog } from './AboutDialog'
+import { ArchiveBar } from './ArchiveBar'
+import { ArchiveDialog } from './ArchiveDialog'
 import { AppMenu, type AppMenuAction, type AppMenuItem } from './AppMenu'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
@@ -55,6 +59,9 @@ function keepFocus(event: MouseEvent) {
 
 type ActionError = { message: string; fromTray: boolean }
 
+/** What the status line below the entries reports about the last dialog. */
+type Notice = { kind: 'saved' } | { kind: 'archived'; entries: number; folder: string }
+
 /**
  * The selected period of the log, with the field for new entries.
  * `settings` is what the app found out about its settings at the start.
@@ -67,7 +74,9 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [actionError, setActionError] = useState<ActionError | null>(null)
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  // The due notice stays away once the user chose "Later", until the app is started again.
+  const [archiveLater, setArchiveLater] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
   const returningFocus = useRef(false)
   const language = applied.settings.language
@@ -109,16 +118,19 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
           onQuery={setQuery}
           menuButton={menuButton}
           onSettings={() => {
-            setSaved(false)
+            setNotice(null)
             setEditing(true)
           }}
-          saved={saved}
+          notice={notice}
+          setNotice={setNotice}
+          archiveLater={archiveLater}
+          onArchiveLater={() => setArchiveLater(true)}
         />
         {editing && (
           <SettingsDialog
             onClose={finishEditing}
             onSaved={() => {
-              setSaved(true)
+              setNotice({ kind: 'saved' })
               finishEditing()
             }}
           />
@@ -140,7 +152,10 @@ function LogWindow({
   onQuery,
   menuButton,
   onSettings,
-  saved,
+  notice,
+  setNotice,
+  archiveLater,
+  onArchiveLater,
 }: {
   settings: SettingsStatusView
   draft: EntryDraft
@@ -153,7 +168,10 @@ function LogWindow({
   onQuery: (query: string) => void
   menuButton: RefObject<HTMLButtonElement | null>
   onSettings: () => void
-  saved: boolean
+  notice: Notice | null
+  setNotice: (notice: Notice | null) => void
+  archiveLater: boolean
+  onArchiveLater: () => void
 }) {
   const { language } = settings
   const text = catalogFor(language)
@@ -167,6 +185,7 @@ function LogWindow({
     null,
   )
   const [about, setAbout] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   // Why the log file and the focus of the window are not listened to, if the
   // listening could not be started.
   const [listenError, setListenError] = useState<string | null>(null)
@@ -288,6 +307,30 @@ function LogWindow({
     void reload()
   }
 
+  function openArchiveDialog() {
+    setNotice(null)
+    setArchiving(true)
+  }
+
+  /** The bar has no menu button to hand the focus back to: the entry field gets it. */
+  function archiveFromBar() {
+    input.current?.focus()
+    openArchiveDialog()
+  }
+
+  function archiveLaterFromBar() {
+    onArchiveLater()
+    input.current?.focus()
+  }
+
+  function dismissInterruption() {
+    void runMenuAction(async () => {
+      await dismissArchiveInterruption()
+      input.current?.focus()
+      await reload()
+    })
+  }
+
   /**
    * What choosing an entry of the menu does, whether in the menu button or in the
    * native menu bar of macOS. The dialogs hand the focus back to the menu button.
@@ -310,6 +353,10 @@ function LogWindow({
           anchorDate: view.anchorDate,
           reportStyle: view.reportStyle,
         })
+        break
+      case 'archive':
+        menuButton.current?.focus()
+        openArchiveDialog()
         break
       case 'settings':
         menuButton.current?.focus()
@@ -388,6 +435,9 @@ function LogWindow({
     { action: 'reload', label: text.reloadLog },
     { action: 'editor', label: text.openEditor },
     { action: 'reports', label: text.openReports, disabled: !view || !displayedPeriod },
+    ...(view?.archiveEnabled
+      ? [{ action: 'archive' as const, label: text.archiveOldEntries }]
+      : []),
     { action: 'settings', label: text.openSettings },
     { action: 'about', label: text.about, separatorBefore: true },
     {
@@ -507,6 +557,26 @@ function LogWindow({
       )}
       <SettingsWarning status={settings} />
       {view && <LogFileNotice view={view} addingDisabled={settings.addingDisabled} />}
+      {view?.archiveInterrupted != null && (
+        <div role="alert" className="banner banner-error archive-interrupted">
+          <p>{text.archiveDialog.interrupted(view.archiveInterrupted)}</p>
+          <div className="archive-bar-actions">
+            <button type="button" onClick={() => void runMenuAction(openArchiveFolder)}>
+              {text.archiveDialog.openFolder}
+            </button>
+            <button type="button" onClick={dismissInterruption}>
+              {text.archiveDialog.dismiss}
+            </button>
+          </div>
+        </div>
+      )}
+      {view?.archiveDue && !archiveLater && (
+        <ArchiveBar
+          due={view.archiveDue}
+          onArchive={archiveFromBar}
+          onLater={archiveLaterFromBar}
+        />
+      )}
       {view && <DiagnosticsBanner diagnostics={view.diagnostics} logPath={view.logPath} />}
       <EntryList view={view} period={displayedPeriod} />
       {dayFooter ? (
@@ -526,9 +596,22 @@ function LogWindow({
       </div>
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
-      {saved && (
+      {archiving && (
+        <ArchiveDialog
+          onClose={() => setArchiving(false)}
+          onArchived={({ entries, folder }) => {
+            setNotice({ kind: 'archived', entries, folder })
+            setArchiving(false)
+            reloadAfresh()
+          }}
+          onFailed={() => void reload()}
+        />
+      )}
+      {notice && (
         <p className="settings-saved" role="status">
-          {text.preferences.saved}
+          {notice.kind === 'saved'
+            ? text.preferences.saved
+            : text.archiveDialog.done(notice.entries, notice.folder)}
         </p>
       )}
     </div>

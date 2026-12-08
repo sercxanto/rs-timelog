@@ -1,4 +1,4 @@
-/** Choosing a log file in a file dialog, and the refusal of an unrelated one. */
+/** Choosing a log file or an archive folder in a file dialog, and the refusal of an unrelated log file. */
 
 import { open } from '@tauri-apps/plugin-dialog'
 import { getDesktopPlatform } from './api'
@@ -26,6 +26,11 @@ export async function chooseLogFile(text: Catalog): Promise<string | null> {
     directory: false,
     ...(filters && { filters }),
   })
+}
+
+/** Lets the user pick the archive folder; null if they cancel. */
+export async function chooseArchiveFolder(text: Catalog): Promise<string | null> {
+  return open({ title: text.chooseArchiveFolder, multiple: false, directory: true })
 }
 
 /**

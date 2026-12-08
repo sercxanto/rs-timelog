@@ -20,9 +20,10 @@ apps opened through Finder or the Dock do not receive those variables.
 
 ## Your log file
 
-rs-timelog changes the file only by appending to its end. Correct existing entries
-with **Open in editor** (in the [menu](#the-header-bar)); editing inside rs-timelog is not
-available. The file is read again when it changes, when the window gets focus, and on
+rs-timelog changes the file only by appending to its end, with one exception: if you turn it on,
+[archiving](#archiving-old-entries) shortens the file by moving old months out of it. Correct
+existing entries with **Open in editor** (in the [menu](#the-header-bar)); editing inside
+rs-timelog is not available. The file is read again when it changes, when the window gets focus, and on
 **Reload log** in the menu, subject to the
 [file-watching limitations](#known-limitations).
 
@@ -96,6 +97,7 @@ only the heading wraps; the buttons stay on one row.
   today. In a week or month view whose next period has already begun, **Next** goes to today
   instead of a later date, so the view never shows the future.
 - The menu button opens a menu with **Reload log**, **Open in editor**, **Reports…**,
+  **Archive old entries…** (only while [archiving](#archiving-old-entries) is turned on),
   **Settings…**, **About rs-timelog** and **Quit rs-timelog** (Ctrl+Q). Open it with a click, or
   with Enter, Space or ↓ on the focused button; move with ↑, ↓, Home and End, choose with Enter,
   and close it with Esc or a click outside. **About rs-timelog** shows the version, the project
@@ -160,6 +162,107 @@ categories and summarizes the categories by duration. **Copy** and **Save…** u
 Saving creates a UTF-8 text file at a new path. Choose a fresh filename if the one you want is
 already in use. The selected interface language also controls the report headings and duration
 labels. Activity titles, categories, tags and your name are kept as entered.
+
+## Archiving old entries
+
+If your log grows over the years, rs-timelog can move old months out of `timelog.txt` into one
+file per month, so that the file stays short in your editor. Archiving is off by default; with it
+off, rs-timelog behaves as described elsewhere in this guide. Turn it on with **Archive old
+entries** in [Settings](settings.md#settings-dialog). It never archives without your
+confirmation.
+
+Archived entries are no longer part of the views, reports, footer totals or suggestions in
+rs-timelog, which does not read archive files and cannot move entries back. They stay in the
+archive files, which are ordinary gtimelog log files.
+
+### What moves where
+
+- **Which months.** Entries belong to the month of their virtual day, so an entry at 01:30 on
+  1 November belongs to October if the virtual midnight is 02:00. A day is never split. The
+  current month and the **Months to keep** complete months before it (2 by default) stay in
+  `timelog.txt`; everything earlier is archived. On 8 December 2026 with the default, October and
+  November stay, and September 2026 and every earlier month are archived.
+- **Which lines.** The lines to archive are the start of the file up to the line of the last
+  entry of an archived month. Comments and blank lines in that part go with it, those after it
+  stay. Lines are copied unchanged, line endings included. A byte order mark stays at the start
+  of `timelog.txt`.
+- **Where.** Each month goes to `<archive folder>/<YYYY>/timelog_<YYYY>-<MM>.txt`, for example
+  `archive/2026/timelog_2026-09.txt`. The archive folder is the folder `archive` next to the log
+  file unless you chose another one in the settings. Missing folders are created when you first
+  archive. If a month's file already exists, the entries are appended to it, but only if its
+  latest entry is earlier than the earliest entry being added. If it already ends with exactly
+  these lines, for example from an earlier attempt that did not finish, they are not added again.
+
+### The notice, the menu item and the confirmation
+
+When at least one complete month is due, a bar above the list says, for example, “September 2026
+can be archived (412 entries).” or “January 2017 to September 2026 can be archived (34,120
+entries).” It offers **Archive…** and
+**Later**. **Later** hides the bar until you start rs-timelog again. The bar counts the valid
+entries that are due; whether archiving would be refused (see below) only shows when you run it.
+
+You can also choose **Archive old entries…** (**Alte Einträge archivieren…** in German) in the
+[menu](#the-header-bar), above **Settings…**. The menu item and the bar open the same dialog. It
+names the months and the number of entries, the archive folder, and tells you to close
+`timelog.txt` in your editor and in gtimelog first, so that they do not overwrite the shortened
+file. **Archive** starts archiving, **Cancel** closes the dialog. If nothing is due, the dialog says
+so and names the oldest month that stays in the log file; **Archive** is then disabled. After a
+success, a status message at the bottom of the window says how many entries moved and where to.
+
+### What happens while archiving
+
+1. The log file is read, and a full copy of it is written to `timelog-backup.txt` in the archive
+   folder.
+2. The month files are checked and written.
+3. A marker file `archiving-in-progress` is written to the archive folder. It records the path of
+   the log file, which part is to be removed and a checksum.
+4. The log file is read once more. If it differs in any way from the first reading, for example
+   because an editor saved it meanwhile, it is not shortened: rs-timelog removes the marker and the
+   backup and says that the file changed. The month files already hold the entries; trying again
+   recognises them and does not add them twice.
+5. The log file is rewritten in place, so links, permissions and programs that have it open keep
+   working.
+6. The marker and the backup are removed.
+
+The backup is temporary. It exists only while archiving runs, or after an interruption that needs
+your attention (see below). A backup left from such an interruption is replaced by the next
+archiving.
+
+### When archiving refuses
+
+Archiving stops before it changes anything, and says why, if
+
+- the log file is UTF-16 text (it starts with a UTF-16 byte order mark), or an archive file it
+  would append to is;
+- lines among those to archive are not entries (comments and blank lines are fine). The message
+  names the line numbers. Correct them in the editor and try again;
+- entries are out of order across months: an entry of an archived month stands after an entry of a
+  kept month, or an entry stands after an entry of a later month. The message names the line
+  numbers. Sort them in the editor and try again. Entries out of order within one month do not
+  block archiving; they go to that month's file as they are, still unsorted;
+- an existing archive file already holds an entry that is not earlier than the earliest one to add.
+  The message names the file and the two times;
+- the archive folder cannot be used: it is neither absolute nor starting with `~/`, a file
+  cannot be written there, or it holds the marker of an unfinished archiving of another log file
+  in the same folder. Use a separate archive folder for each log file;
+- the log file changed while archiving (see step 4). It is then not shortened.
+
+### After an interruption
+
+If rs-timelog or the computer stops while the log file is being rewritten, the marker and the
+backup stay. While archiving is on, rs-timelog looks for them when it shows the log and before it
+adds an entry, in the archive folder of the current settings. If the log file is complete either
+way, that is, shortened or still as before, it removes marker and backup and you notice nothing.
+
+Otherwise a red notice says that archiving was interrupted and where the backup of the log file is,
+adding entries is refused until you have dealt with it, and archiving does not run. To resolve it:
+
+1. Choose **Open archive folder** and check `timelog.txt` against `timelog-backup.txt`, the copy
+   from before. The month files in the archive folder already hold the archived entries, so
+   `timelog.txt` should hold the rest of the backup. If it is damaged or lacks entries, restore
+   them from the backup.
+2. When the log file is as you want it, choose **Dismiss**. This removes the marker. The backup
+   stays until you delete it, or until the next archiving replaces it.
 
 ## Differences from gtimelog
 
