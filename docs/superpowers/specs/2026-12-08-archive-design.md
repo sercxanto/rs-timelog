@@ -111,30 +111,35 @@ Three new keys in `settings.toml` and matching fields in the settings dialog:
 Order of steps when the user confirms:
 
 1. Read `timelog.txt` and compute the months, the prefix and the checks above.
-2. Write a full copy of what was read to `<archive folder>/timelog-backup.txt`, replacing an
-   earlier backup, and sync it. (The backup file is the app's own file; replacing it via a
-   temporary file is fine.)
-3. Check and write all archive files as above. If a check fails, nothing has been written yet.
+2. Write a full copy of what was read to `<archive folder>/timelog-backup.txt` and sync it. The
+   backup is temporary: it exists only while archiving runs, or after an interruption that needs
+   the user (see below). A backup left from such an interruption is replaced. (The backup file is
+   the app's own file; writing it via a temporary file is fine.)
+3. Check and write all archive files as above. If a check fails, no archive file has been written
+   yet; delete the backup and stop.
 4. Write a marker `<archive folder>/archiving-in-progress` that records the log file's path, the
    length of the prefix and a checksum of the bytes read in step 1. Sync it.
-5. Read `timelog.txt` again. If it differs from step 1 at all, remove the marker, stop and report
-   that the file changed. The archive files then already hold the months; the next attempt
+5. Read `timelog.txt` again. If it differs from step 1 at all, remove the marker and the backup,
+   stop and report that the file changed. The archive files then already hold the months; the next attempt
    recognises them (see “Archive files”).
 6. Open `timelog.txt` for writing without replacing it, truncate it, write the remaining bytes in
    one `write_all`, sync.
-7. Remove the marker. Re-read the log as after any change; the file watcher will see it as well.
+7. Remove the marker, then delete the backup. Re-read the log as after any change; the file
+   watcher will see it as well.
 
 **Recovering an interrupted step 6.** In the app, at start and before every append, if the
 archive folder of the current settings holds a marker for the current log file (Builder call:
 `rs-timelog-cli` does not check, as it reads no settings and is a comparison tool that is not
 shipped; gtimelog does not check either):
 
-- `timelog.txt` equals the backup without its prefix: archiving finished; remove the marker.
-- `timelog.txt` equals the backup: step 6 never started; remove the marker. (The archive already
-  holds the months; the next archiving recognises them.)
+- `timelog.txt` equals the backup without its prefix: archiving finished; remove the marker and
+  the backup.
+- `timelog.txt` equals the backup: step 6 never started; remove the marker and the backup. (The
+  archive already holds the months; the next archiving recognises them.)
 - anything else: do not append and do not archive. Show a message that archiving was interrupted,
   with the backup's path and an action to open the archive folder. The user fixes the file and
-  dismisses the message, which removes the marker.
+  dismisses the message, which removes the marker. The backup stays; the message says so, and the
+  user deletes it when no longer needed (or the next archiving replaces it).
 
 ## The interface
 
