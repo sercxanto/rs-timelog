@@ -41,6 +41,7 @@ The header bar arrangement follows gtimelog (variant 1 of the reviewed mockups):
   ```
 
   The labels are those of the current native menu, in both languages.
+
 - The second row (period, view, search) and everything below are unchanged.
 
 ## Menu
