@@ -1,6 +1,6 @@
 # Header bar, menu button and About dialog
 
-Status: draft, awaiting approval. This amends the [version 1 design](2026-11-26-rs-timelog-design.md),
+Approved on December 8, 2026. This amends the [version 1 design](2026-11-26-rs-timelog-design.md),
 section 7 (“Menü”), as described under “Menu”.
 
 ## Why
