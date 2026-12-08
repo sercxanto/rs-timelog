@@ -68,6 +68,7 @@ release may be deleted, its tag stays.
 restore and save no caches, so the packages are built from scratch. A running tag run is never
 cancelled; a newer run of the same tag waits for it, and GitHub keeps only the newest waiting
 run. A new push to a pull request cancels its older run. Every job has a time limit, sized for a
-build without caches. The tag-only publication path still needs its first
-end-to-end verification; see [open points](open-points.md). Do not push a tag as part of
-ordinary development.
+build without caches. The tag-only publication path has run end to end for `v0.1.0-rc.1`
+([evidence](history/acceptance.md#release-010-rc1-2026-12-06)); install checks of released files
+are still among the [open points](open-points.md). Do not push a tag as part of ordinary
+development.

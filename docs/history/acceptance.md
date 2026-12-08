@@ -97,3 +97,20 @@ user confirms it with **Use anyway**; Rust unit tests cover the file check, both
 commands, the unchanged-path, default-path and `~` cases, and Vitest covers both dialogs.
 This is automated evidence from the dev container only: no native dialog was opened, and
 the file filters remain unverified on every system (tracked in OP-011).
+
+## Release 0.1.0-rc.1 2026-12-06
+
+Evidence from GitHub, collected on 2026-12-08.
+
+- Tag `v0.1.0-rc.1` (`fa3244f7ed83667b2696d824f52da81e8702670d`): every job of
+  [CI run 47692799629](https://github.com/sercxanto/rs-timelog/actions/runs/47692799629)
+  passed, including the Windows, macOS and Linux package smoke tests and the release job.
+  Its log shows no restored cache.
+- The [prerelease](https://github.com/sercxanto/rs-timelog/releases/tag/v0.1.0-rc.1) holds
+  `rs-timelog_0.1.0-rc.1_amd64.deb`, `rs-timelog_0.1.0-rc.1_amd64.AppImage`,
+  `rs-timelog_0.1.0-rc.1_x64-setup.exe`, `rs-timelog_0.1.0-rc.1_x64-portable.exe`,
+  `rs-timelog_0.1.0-rc.1_universal.dmg` and `rs-timelog_0.1.0-rc.1_universal.app.zip`.
+- The downloaded `.deb` has version `0.1.0~rc.1` and names the publisher, Georg Lutz, as
+  maintainer.
+
+No downloaded release file was installed for this record; that is still OP-010.
