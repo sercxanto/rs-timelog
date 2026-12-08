@@ -1,9 +1,12 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addEntry,
+  archiveOldEntries,
+  dismissArchiveInterruption,
   getAppVersion,
+  getArchivePreview,
   browseHistory,
   getLogView,
   getDesktopPlatform,
@@ -15,6 +18,7 @@ import {
   onLogChanged,
   onMenuAction,
   onWindowFocus,
+  openArchiveFolder,
   openInEditor,
   quitApp,
 } from '../api'
@@ -1193,6 +1197,223 @@ describe('MainWindow', () => {
     )
     expect(field().value).toBe('second')
     expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()
+  })
+})
+
+describe('MainWindow archiving', () => {
+  const oneMonth = {
+    first: { year: 2026, month: 9 },
+    last: { year: 2026, month: 9 },
+    entries: 412,
+  }
+  const severalMonths = {
+    first: { year: 2017, month: 1 },
+    last: { year: 2026, month: 9 },
+    entries: 34120,
+  }
+
+  beforeEach(() => {
+    vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+    vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+    vi.mocked(getSuggestions).mockResolvedValue([])
+    vi.mocked(getFooter).mockResolvedValue(footerView())
+  })
+
+  const bar = () => screen.getByRole('status')
+
+  it('shows the due bar with one month or a range', async () => {
+    const { unmount } = await setup(logView({ archiveEnabled: true, archiveDue: oneMonth }))
+    expect(bar().textContent).toContain('September 2026 can be archived (412 entries).')
+    expect(within(bar()).getByRole('button', { name: 'Archive…' })).toBeTruthy()
+    await act(async () => unmount())
+
+    await setup(logView({ archiveEnabled: true, archiveDue: severalMonths }))
+    expect(bar().textContent).toContain(
+      'January 2017 to September 2026 can be archived (34,120 entries).',
+    )
+  })
+
+  it('hides the bar with Later until the next start, also over reloads', async () => {
+    const view = logView({ archiveEnabled: true, archiveDue: severalMonths })
+    const { user, unmount } = await setup(view)
+    await user.click(within(bar()).getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('status')).toBeNull()
+    // The entry field gets the focus back from the button that went.
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+    // A new view with the months still due does not bring it back.
+    const [[choose]] = vi.mocked(onMenuAction).mock.calls
+    await act(async () => choose('reload'))
+    await act(async () => trigger(onLogChanged))
+    // Nor do changed settings, which show the window afresh.
+    act(() =>
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
+    )
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Archive…' })).toBeNull()
+    await act(async () => unmount())
+
+    // A start of the app shows it again.
+    await setup(view)
+    expect(bar().textContent).toContain('can be archived')
+  })
+
+  it('speaks of a single entry in the singular', async () => {
+    await setup(logView({ archiveEnabled: true, archiveDue: { ...oneMonth, entries: 1 } }))
+    expect(bar().textContent).toContain('September 2026 can be archived (1 entry).')
+  })
+
+  it('shows no bar without due months', async () => {
+    await setup(logView({ archiveEnabled: true, archiveDue: null }))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Archive…' })).toBeNull()
+  })
+
+  it('shows the bar above the diagnostics', async () => {
+    await setup(
+      logView({
+        archiveEnabled: true,
+        archiveDue: oneMonth,
+        diagnostics: [{ line: 3, kind: 'invalidLine', text: 'x' }],
+      }),
+    )
+    const details = document.querySelector('details.diagnostics')
+    expect(details).not.toBeNull()
+    expect(
+      bar().compareDocumentPosition(details as Element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('shows the bar in German', async () => {
+    await setup(
+      logView({ archiveEnabled: true, archiveDue: severalMonths }),
+      settingsStatus({ language: 'de' }),
+    )
+    expect(bar().textContent).toContain(
+      'Januar 2017 bis September 2026 können archiviert werden (34.120 Einträge).',
+    )
+    expect(within(bar()).getByRole('button', { name: 'Archivieren…' })).toBeTruthy()
+    expect(within(bar()).getByRole('button', { name: 'Später' })).toBeTruthy()
+  })
+
+  it('offers the menu item only while archiving is on', async () => {
+    const { user, unmount } = await setup(logView({ archiveEnabled: false }))
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    expect(screen.queryByRole('menuitem', { name: 'Archive old entries…' })).toBeNull()
+    await act(async () => unmount())
+
+    const second = await setup(logView({ archiveEnabled: true }))
+    await second.user.click(screen.getByRole('button', { name: 'Menu' }))
+    const labels = screen.getAllByRole('menuitem').map((item) => item.getAttribute('aria-label'))
+    expect(labels.indexOf('Archive old entries…')).toBeGreaterThan(-1)
+    expect(labels.indexOf('Archive old entries…')).toBe(labels.indexOf('Settings…') - 1)
+  })
+
+  it('shows the menu item in German', async () => {
+    const { user } = await setup(
+      logView({ archiveEnabled: true }),
+      settingsStatus({ language: 'de' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Menü' }))
+    expect(screen.getByRole('menuitem', { name: 'Alte Einträge archivieren…' })).toBeTruthy()
+  })
+
+  it('archives from the bar, shows the result and reads the log again', async () => {
+    vi.mocked(getArchivePreview).mockResolvedValue({
+      kind: 'due',
+      due: oneMonth,
+      folder: '/logs/archive',
+    })
+    vi.mocked(archiveOldEntries).mockResolvedValue({
+      months: 1,
+      entries: 412,
+      folder: '/logs/archive',
+    })
+    const { user } = await setup(logView({ archiveEnabled: true, archiveDue: oneMonth }))
+    await user.click(within(bar()).getByRole('button', { name: 'Archive…' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Archive old entries' }))
+    await dialog.findByText(/September 2026 \(412 entries\)/)
+    vi.mocked(getLogView).mockClear()
+    vi.mocked(getLogView).mockResolvedValue(logView({ archiveEnabled: true, archiveDue: null }))
+    await user.click(dialog.getByRole('button', { name: 'Archive' }))
+    expect(archiveOldEntries).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(getLogView).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }))
+    const status = await screen.findByText('412 entries moved to /logs/archive.')
+    expect(status.className).toBe('settings-saved')
+    expect(status.getAttribute('role')).toBe('status')
+    // The bar is gone with the due months, and the focus is somewhere useful.
+    expect(screen.queryByRole('button', { name: 'Archive…' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+  })
+
+  it('opens the same dialog from the menu and Cancel closes it without archiving', async () => {
+    vi.mocked(getArchivePreview).mockResolvedValue({
+      kind: 'nothingDue',
+      oldestKept: { year: 2026, month: 10 },
+      folder: '/logs/archive',
+    })
+    const { user } = await setup(logView({ archiveEnabled: true }))
+    await chooseMenu(user, 'Archive old entries…')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Archive old entries' }))
+    await dialog.findByText(/Nothing is due/)
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(archiveOldEntries).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
+  it('shows the interruption notice with the backup path and dismisses it', async () => {
+    vi.mocked(dismissArchiveInterruption).mockResolvedValue(undefined)
+    vi.mocked(openArchiveFolder).mockResolvedValue(undefined)
+    const { user } = await setup(
+      logView({ archiveEnabled: true, archiveInterrupted: '/logs/archive/timelog-backup.txt' }),
+    )
+    const notice = screen.getByText(/Archiving was interrupted/).closest('.banner-error')
+    expect(notice).not.toBeNull()
+    expect(notice?.textContent).toContain('/logs/archive/timelog-backup.txt')
+    expect(notice?.textContent).toMatch(/stays there until you delete it/)
+    const inside = within(notice as HTMLElement)
+
+    await user.click(inside.getByRole('button', { name: 'Open archive folder' }))
+    expect(openArchiveFolder).toHaveBeenCalledOnce()
+    expect(dismissArchiveInterruption).not.toHaveBeenCalled()
+
+    vi.mocked(getLogView).mockClear()
+    vi.mocked(getLogView).mockResolvedValue(logView({ archiveEnabled: true }))
+    await user.click(inside.getByRole('button', { name: 'Dismiss' }))
+    expect(dismissArchiveInterruption).toHaveBeenCalledOnce()
+    expect(getLogView).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }))
+    await waitFor(() => expect(screen.queryByText(/Archiving was interrupted/)).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+  })
+
+  it('shows failures of the notice actions in the error area and keeps the notice', async () => {
+    vi.mocked(openArchiveFolder).mockRejectedValue({ kind: 'io', message: 'no file manager' })
+    vi.mocked(dismissArchiveInterruption).mockRejectedValue({
+      kind: 'io',
+      message: 'cannot remove the note',
+    })
+    const { user } = await setup(
+      logView({ archiveEnabled: true, archiveInterrupted: '/logs/archive/timelog-backup.txt' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Open archive folder' }))
+    expect((await screen.findByText('no file manager')).getAttribute('role')).toBe('alert')
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(await screen.findByText('cannot remove the note')).toBeTruthy()
+    expect(screen.queryByText('no file manager')).toBeNull()
+    expect(screen.getByText(/Archiving was interrupted/)).toBeTruthy()
+  })
+
+  it('shows the interruption notice in German', async () => {
+    await setup(
+      logView({ archiveInterrupted: '/logs/archive/timelog-backup.txt' }),
+      settingsStatus({ language: 'de' }),
+    )
+    const notice = screen.getByText(/Das Archivieren wurde unterbrochen/).closest('.banner-error')
+    expect(notice?.textContent).toContain('/logs/archive/timelog-backup.txt')
+    const inside = within(notice as HTMLElement)
+    expect(inside.getByRole('button', { name: 'Archivordner öffnen' })).toBeTruthy()
+    expect(inside.getByRole('button', { name: 'Ausblenden' })).toBeTruthy()
   })
 })
 

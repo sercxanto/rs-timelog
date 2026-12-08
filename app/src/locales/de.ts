@@ -1,9 +1,40 @@
 import type { MessageCode } from '../bindings/MessageCode'
 import type { MessageView } from '../bindings/MessageView'
 import type { PeriodView } from '../bindings/PeriodView'
+import type { YearMonthView } from '../bindings/YearMonthView'
 import type { en } from './en'
 
 const decimal = new Intl.NumberFormat('de')
+const months = [
+  'Januar',
+  'Februar',
+  'März',
+  'April',
+  'Mai',
+  'Juni',
+  'Juli',
+  'August',
+  'September',
+  'Oktober',
+  'November',
+  'Dezember',
+]
+
+function monthName({ year, month }: YearMonthView) {
+  return `${months[month - 1]} ${year}`
+}
+
+function isOneMonth(first: YearMonthView, last: YearMonthView) {
+  return first.year === last.year && first.month === last.month
+}
+
+function monthRange(first: YearMonthView, last: YearMonthView) {
+  return isOneMonth(first, last) ? monthName(first) : `${monthName(first)} bis ${monthName(last)}`
+}
+
+function entryCount(entries: number) {
+  return `${decimal.format(entries)} ${entries === 1 ? 'Eintrag' : 'Einträge'}`
+}
 
 export const de = {
   period: 'Zeitraum',
@@ -20,6 +51,30 @@ export const de = {
   settings: 'Einstellungen',
   openSettings: 'Einstellungen…',
   menu: 'Menü',
+  archiveOldEntries: 'Alte Einträge archivieren…',
+  archiveDialog: {
+    title: 'Alte Einträge archivieren',
+    due: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `${monthRange(first, last)} ${isOneMonth(first, last) ? 'kann' : 'können'} archiviert werden (${entryCount(entries)}).`,
+    archive: 'Archivieren…',
+    later: 'Später',
+    loading: 'Wird geladen…',
+    willMove: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `Einträge aus ${monthRange(first, last)} (${entryCount(entries)}) werden aus der Logdatei in den Archivordner verschoben.`,
+    nothingDue: (oldestKept: YearMonthView) =>
+      `Nichts zu archivieren. Der älteste Monat, der in der Logdatei bleibt, ist ${monthName(oldestKept)}.`,
+    folder: (path: string) => `Archivordner: ${path}`,
+    closeElsewhere:
+      'Schließe timelog.txt zuerst im Editor und in gtimelog, damit sie die gekürzte Datei nicht überschreiben.',
+    backupStays: 'Eine Sicherungskopie der Logdatei bleibt im Archivordner, bis du sie löschst.',
+    run: 'Archivieren',
+    cancel: 'Abbrechen',
+    done: (entries: number, folder: string) => `${entryCount(entries)} nach ${folder} verschoben.`,
+    interrupted: (path: string) =>
+      `Das Archivieren wurde unterbrochen. Eine Sicherungskopie der Logdatei von vorher liegt unter ${path}. Sie bleibt dort, bis du sie löschst. Prüfe die Logdatei und blende diesen Hinweis dann aus.`,
+    openFolder: 'Archivordner öffnen',
+    dismiss: 'Ausblenden',
+  },
   aboutText: 'Erfasse deine Arbeitszeit in einer Textdatei.',
   aboutVersion: (version: string) => `Version ${version}`,
   aboutInspired: 'Inspiriert von und kompatibel mit',

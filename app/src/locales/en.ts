@@ -1,6 +1,38 @@
 import type { MessageCode } from '../bindings/MessageCode'
 import type { MessageView } from '../bindings/MessageView'
 import type { PeriodView } from '../bindings/PeriodView'
+import type { YearMonthView } from '../bindings/YearMonthView'
+
+const decimal = new Intl.NumberFormat('en')
+const months = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
+function monthName({ year, month }: YearMonthView) {
+  return `${months[month - 1]} ${year}`
+}
+
+function monthRange(first: YearMonthView, last: YearMonthView) {
+  const one = monthName(first)
+  return first.year === last.year && first.month === last.month
+    ? one
+    : `${one} to ${monthName(last)}`
+}
+
+function entryCount(entries: number) {
+  return `${decimal.format(entries)} ${entries === 1 ? 'entry' : 'entries'}`
+}
 
 export const en = {
   period: 'Period',
@@ -17,6 +49,30 @@ export const en = {
   settings: 'Settings',
   openSettings: 'Settings…',
   menu: 'Menu',
+  archiveOldEntries: 'Archive old entries…',
+  archiveDialog: {
+    title: 'Archive old entries',
+    due: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `${monthRange(first, last)} can be archived (${entryCount(entries)}).`,
+    archive: 'Archive…',
+    later: 'Later',
+    loading: 'Loading…',
+    willMove: (first: YearMonthView, last: YearMonthView, entries: number) =>
+      `Entries from ${monthRange(first, last)} (${entryCount(entries)}) will be moved out of the log file into the archive folder.`,
+    nothingDue: (oldestKept: YearMonthView) =>
+      `Nothing is due for archiving. The oldest month that stays in the log file is ${monthName(oldestKept)}.`,
+    folder: (path: string) => `Archive folder: ${path}`,
+    closeElsewhere:
+      'Close timelog.txt in your editor and in gtimelog first, so that they do not overwrite the shortened file.',
+    backupStays: 'A backup of the log file stays in the archive folder until you delete it.',
+    run: 'Archive',
+    cancel: 'Cancel',
+    done: (entries: number, folder: string) => `${entryCount(entries)} moved to ${folder}.`,
+    interrupted: (path: string) =>
+      `Archiving was interrupted. A backup of the log file from before is at ${path}. It stays there until you delete it. Check the log file, then dismiss this notice.`,
+    openFolder: 'Open archive folder',
+    dismiss: 'Dismiss',
+  },
   aboutText: 'Record your working time in a plain-text log.',
   aboutVersion: (version: string) => `Version ${version}`,
   aboutInspired: 'Inspired by and compatible with',
