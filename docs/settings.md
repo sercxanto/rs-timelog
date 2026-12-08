@@ -16,9 +16,16 @@ Choose **Settings…** (**Einstellungen…** in German) in the menu (☰) at the
 | Report style and name                                  | Start with a plain or categorized report, and optionally include your name in report headings.                                                                                                                                                        |
 | Show suggestions while typing                          | Controls the suggestions list. Page Up and Page Down still browse entries.                                                                                                                                                                            |
 | Log file                                               | Use the default log from the first-start rules or pick an existing log file. Changing the path changes the entries, suggestions and totals to match that file. Switching to a file with content but no entries asks for **Use anyway** before saving. |
+| Archive old entries                                    | Off by default. When ticked, shows **Months to keep** and the archive folder. See [Archiving old entries](usage.md#archiving-old-entries).                                                                                                            |
 | Language                                               | English, German, or the system language. English is used for other system languages. Reports follow the same choice.                                                                                                                                  |
 | Keep running in the system tray when the window closes | Available on Windows and Linux. See [Desktop controls](#desktop-controls).                                                                                                                                                                            |
 | Start rs-timelog when I log in                         | Registers the current app for your account. The dialog also shows the system's registration status.                                                                                                                                                   |
+
+**Archive old entries** shows, when ticked, **Months to keep** (a whole number from 1 to 99, default 2)
+and the archive folder. The folder is the default, `archive` next to the log file, until you choose
+another one with **Choose folder…**; **Use default folder** goes back. The folder is created when
+you first archive, not when you save. An unusable folder does not block saving; archiving then says
+what is wrong. Turning the option off hides the notice bar and the menu item.
 
 ## Log file location
 
@@ -124,6 +131,9 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | `language`         | unset             | system language if omitted, or select `"en"` or `"de"`                                           |
 | `autostart`        | `false`           | saved login-startup choice, `true` or `false`. Use the dialog to update the system registration. |
 | `close-to-tray`    | `false`           | keep running when closed on Windows and Linux, `true` or `false`                                 |
+| `archive`          | `false`           | offer to move old months out of the log file, `true` or `false`                                  |
+| `archive-folder`   | unset             | absolute path or a path starting with `~/`; the folder `archive` next to the log file if omitted |
+| `archive-months`   | `2`               | complete months before the current one that stay in the log file, a whole number from 1 to 99    |
 
 Example:
 
@@ -144,6 +154,10 @@ log-file = 'C:\Users\you\timelog\timelog.txt'
 - If the log file does not exist, the window says so, and the first entry creates it. If its folder
   does not exist either, the window says so and adding entries fails: rs-timelog does not create
   the folder. (Only the [first start](#log-file-location) creates folders, along with a new log file.)
+- An empty `archive-folder` means the default folder. One that is neither absolute nor starting
+  with `~/` does not make the settings file invalid, but archiving then refuses to run and says why.
+  A value of `archive-months` outside 1 to 99 does make it invalid (see
+  [Invalid settings file](#invalid-settings-file)).
 - Settings lists unknown keys and preserves them when saving. Use the spelling in the table for
   keys rs-timelog understands. For example, use `virtual-midnight` and `completion` for the
   corresponding gtimelog settings.

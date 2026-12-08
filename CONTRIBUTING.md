@@ -11,9 +11,11 @@ UI text when documenting or testing a translation.
 - The [version 1 design](docs/superpowers/specs/2026-11-26-rs-timelog-design.md) is binding.
   The [briefing](rs-timelog-briefing.md), especially “Fakten zu gtimelog”, is part of it;
   the design wins where they differ. Behave like gtimelog 0.12 unless a design specifies otherwise.
-- Approved amendments cover the [chronological view](docs/superpowers/specs/2026-12-05-chronological-view-design.md)
-  and [documentation structure](docs/superpowers/specs/2026-12-06-documentation-design.md).
-  The latter replaces the original requirement to keep contributor procedures in one file.
+- Approved amendments cover the [chronological view](docs/superpowers/specs/2026-12-05-chronological-view-design.md),
+  [documentation structure](docs/superpowers/specs/2026-12-06-documentation-design.md) and
+  [archiving old months](docs/superpowers/specs/2026-12-08-archive-design.md).
+  The documentation amendment replaces the original requirement to keep contributor procedures
+  in one file. The archive design allows the one exception to “Append only” below.
 - Read the applicable design and plan before changing their area. Historical plans cover
   [stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md),
   [stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md),
@@ -42,7 +44,10 @@ gtimelog must always be able to read the file, and nothing may be lost unnoticed
 breaks one of these rules is a bug.
 
 - **Append only.** The file is changed by writing at its end, and in no other way: no truncating,
-  rewriting or replacing, not even to repair something.
+  rewriting or replacing, not even to repair something. The one exception is archiving, which may
+  rewrite the log in place, in the steps of the
+  [archive design](docs/superpowers/specs/2026-12-08-archive-design.md). All other code still never
+  truncates or rewrites the log.
 - **Read it afresh** directly before every append, because other programs change it too. What gets
   appended is computed from that state.
 - **Never guess the file.** If an unusable settings file may name a log file that cannot be told
@@ -70,7 +75,7 @@ appending.
 | Path                  | Content                                                                                                                                                                                                                                                              |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/timelog-core` | Domain logic: parsing and diagnostics, virtual midnight, durations and totals, the text to append, gtimelog's paths, the settings format, the import of gtimelog's settings. No Tauri and no I/O; the current time, the environment and file contents are passed in. |
-| `crates/timelog-file` | Reads the log file, appends to it and creates it.                                                                                                                                                                                                                    |
+| `crates/timelog-file` | Reads the log file, appends to it, creates it and archives old months out of it.                                                                                                                                                                                     |
 | `crates/timelog-cli`  | `rs-timelog-cli`: prints totals and appends entries. Used to compare with gtimelog.                                                                                                                                                                                  |
 | `app/src-tauri`       | The Tauri shell, crate `rs-timelog`: commands, the data sent to the interface, settings file, first start, `gsettings` calls, file watching, opening the editor.                                                                                                     |
 | `app/src`             | The user interface, React and TypeScript, built with Vite.                                                                                                                                                                                                           |
