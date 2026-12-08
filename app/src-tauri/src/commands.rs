@@ -704,6 +704,11 @@ mod tests {
     /// The first of the two lines of [`LOG`], which an archiving cuts.
     const FIRST_LINE: &str = "2026-11-26 08:30: arrived\n";
 
+    /// The line ending a log without one gets: CRLF on Windows, LF elsewhere.
+    fn platform_eol() -> &'static str {
+        timelog_core::platform_line_ending().as_str()
+    }
+
     /// The state of an archiving of [`LOG`] in `directory` that stopped while
     /// rewriting the log file: backup and marker are there, and the log file
     /// holds `log`.
@@ -800,7 +805,7 @@ mod tests {
         add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "2026-11-26 10:00: Review\n"
+            format!("2026-11-26 10:00: Review{}", platform_eol())
         );
     }
 
@@ -814,7 +819,7 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "2026-11-26 10:00: Review\n"
+            format!("2026-11-26 10:00: Review{}", platform_eol())
         );
         assert!(archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
         assert!(archive.join(timelog_file::ARCHIVE_BACKUP_NAME).exists());

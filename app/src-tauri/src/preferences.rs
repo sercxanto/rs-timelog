@@ -533,7 +533,11 @@ mod tests {
         assert_eq!(opened.values.archive_folder, None);
         assert_eq!(
             opened.default_archive_folder,
-            dir.path().join("logs/archive").display().to_string()
+            dir.path()
+                .join("logs")
+                .join("archive")
+                .display()
+                .to_string()
         );
 
         let mut draft = opened.values;
@@ -625,11 +629,17 @@ mod tests {
     fn the_default_archive_folder_is_the_one_of_the_saved_log_file() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("settings.toml");
-        fs::write(&path, "log-file = \"/data/gtimelog/timelog.txt\"\n").unwrap();
+        let log = dir.path().join("data").join("gtimelog").join("timelog.txt");
+        fs::write(&path, config_for(&log)).unwrap();
         let state = AppState::new(Config::load(path));
         assert_eq!(
             open(&state).default_archive_folder,
-            "/data/gtimelog/archive"
+            dir.path()
+                .join("data")
+                .join("gtimelog")
+                .join("archive")
+                .display()
+                .to_string()
         );
     }
 

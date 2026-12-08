@@ -300,38 +300,46 @@ mod tests {
         assert_eq!(resolved(Some("/a/~/t.txt"), &[]), Path::new("/a/~/t.txt"));
     }
 
-    /// The archive folder for `archive_folder` and the log file `/l/timelog.txt`,
-    /// with the home directory `/h`.
+    /// An absolute path on every platform: `/name` on Unix, `C:\name` on Windows.
+    fn root(name: &str) -> PathBuf {
+        let base = if cfg!(windows) { "C:\\" } else { "/" };
+        Path::new(base).join(name)
+    }
+
+    /// The archive folder for `archive_folder` and the log file `<root>/l/timelog.txt`,
+    /// with the home directory `<root>/h`.
     fn archive_dir(archive_folder: Option<&str>) -> Result<PathBuf, LogPathError> {
         let settings = Settings {
             archive: true,
             archive_folder: archive_folder.map(PathBuf::from),
             ..Settings::default()
         };
+        let home = root("h");
         let env = Env {
             var: &|_| None,
-            home: Path::new("/h"),
+            home: &home,
             is_dir: &|_| false,
         };
-        resolve_archive_dir(&settings, Path::new("/l/timelog.txt"), &env)
+        resolve_archive_dir(&settings, &root("l").join("timelog.txt"), &env)
     }
 
     #[test]
     fn archive_dir_defaults_to_archive_next_to_the_log() {
         // Unset and empty both mean the default.
         for folder in [None, Some("")] {
-            assert_eq!(archive_dir(folder), Ok(PathBuf::from("/l/archive")));
+            assert_eq!(archive_dir(folder), Ok(root("l").join("archive")));
         }
     }
 
     #[test]
     fn archive_dir_of_the_settings_is_used_as_it_is_when_absolute() {
-        assert_eq!(archive_dir(Some("/a/b")), Ok(PathBuf::from("/a/b")));
+        let folder = root("a").join("b");
+        assert_eq!(archive_dir(folder.to_str()), Ok(folder));
     }
 
     #[test]
     fn archive_dir_expands_tilde_and_rejects_relative() {
-        assert_eq!(archive_dir(Some("~/x")), Ok(PathBuf::from("/h/x")));
+        assert_eq!(archive_dir(Some("~/x")), Ok(root("h").join("x")));
         assert_eq!(archive_dir(Some("x")), Err(LogPathError::NotAbsolute));
         assert_eq!(archive_dir(Some("~x/y")), Err(LogPathError::NotAbsolute));
     }

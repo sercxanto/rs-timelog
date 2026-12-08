@@ -673,7 +673,7 @@ mod tests {
         let archive = directory.path().join("archive");
 
         // An existing month file that is not older than what is to be added.
-        let existing = archive.join("2026/timelog_2026-09.txt");
+        let existing = archive.join("2026").join("timelog_2026-09.txt");
         fs::create_dir_all(existing.parent().unwrap()).unwrap();
         fs::write(&existing, "2026-09-20 10:00: late\n").unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
