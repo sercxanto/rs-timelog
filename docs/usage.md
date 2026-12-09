@@ -27,9 +27,14 @@ rs-timelog is not available. The file is read again when it changes, when the wi
 **Reload log** in the menu, subject to the
 [file-watching limitations](#known-limitations).
 
-Invalid lines, out-of-order entries, invalid UTF-8 and a byte order mark are reported
-with line numbers. Blank lines and comments starting with `#` are allowed. A file
+Invalid lines, out-of-order entries, invalid UTF-8, NUL characters and a byte order mark are
+reported with line numbers. Blank lines and comments starting with `#` are allowed. A file
 starting with a UTF-16 byte order mark cannot be appended to; save it as UTF-8 first.
+
+Other encodings are not guessed. A file in another encoding, such as Windows-1252, shows invalid
+UTF-8, and one in UTF-16 without a byte order mark shows NUL characters. The warning then says that
+the file is not entirely UTF-8. rs-timelog still adds new entries, in UTF-8, so save the file as
+UTF-8 in your editor to keep it from mixing two encodings.
 
 ## Adding entries
 
@@ -98,14 +103,38 @@ only the heading wraps; the buttons stay on one row.
   instead of a later date, so the view never shows the future.
 - The menu button opens a menu with **Reload log**, **Open in editor**, **Reports…**,
   **Archive old entries…** (only while [archiving](#archiving-old-entries) is turned on),
-  **Settings…**, **About rs-timelog** and **Quit rs-timelog** (Ctrl+Q). Open it with a click, or
-  with Enter, Space or ↓ on the focused button; move with ↑, ↓, Home and End, choose with Enter,
+  **Settings…**, **Keyboard shortcuts**, **About rs-timelog** and **Quit rs-timelog** (Ctrl+Q).
+  Open it with a click, F10, or with Enter, Space or ↓ on the focused button; move with ↑, ↓, Home
+  and End, choose with Enter,
   and close it with Esc or a click outside. **About rs-timelog** shows the version, the project
   and gtimelog websites and the licence. The tray menu is unchanged.
 - On Linux and Windows there is no separate menu bar; the menu button holds every action. On
   macOS the system menu bar stays as well, and the menu button is shown there too.
 
 A view following today advances automatically at virtual midnight.
+
+### Keyboard shortcuts
+
+The shortcuts are those of gtimelog. On macOS, Command takes the place of Alt and Ctrl, because
+Option with a digit types a character there. They also work while you type in the entry field,
+but not while a dialog is open. **Keyboard shortcuts** in the menu lists them.
+
+| Action                              | Linux and Windows   | macOS      |
+| ----------------------------------- | ------------------- | ---------- |
+| Chronological, grouped, by category | Alt+1, Alt+2, Alt+3 | ⌘1, ⌘2, ⌘3 |
+| Day, week, month                    | Alt+4, Alt+5, Alt+6 | ⌘4, ⌘5, ⌘6 |
+| Search                              | Ctrl+F              | ⌘F         |
+| Go to the entry field               | Ctrl+L              | ⌘L         |
+| Open in editor                      | Ctrl+E              | ⌘E         |
+| Reports                             | Ctrl+D              | ⌘D         |
+| Settings                            | Ctrl+P              | ⌘,         |
+| Open the menu                       | F10                 | —          |
+| Keyboard shortcuts                  | Ctrl+?              | ⌘?         |
+| Quit                                | Ctrl+Q              | ⌘Q         |
+
+Previous period, next period and today are Alt+Left, Alt+Right and Alt+Home (⌥ on macOS),
+outside text fields only. gtimelog's shortcuts for sorting, the task list, editing the last entry
+and sending reports have no counterpart, as rs-timelog does not have these functions.
 
 ### Period, view and search
 
@@ -279,6 +308,9 @@ rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
   Rust counts as white space. gtimelog takes any digit of Unicode, and Python's white space.
 - **Time since the last entry:** if the last entry of today lies in the future, the time since it
   is 0, not negative.
+- **Keyboard shortcuts:** on macOS, Command takes the place of Alt and Ctrl. Ctrl+F goes to the
+  search field, which is always shown, instead of showing or hiding a search bar, and Ctrl+D opens
+  the Reports dialog instead of a report mode.
 
 - **Unusual log syntax:** timestamp fields accept ASCII digits, not Unicode digits
   or numeric underscores. Tag whitespace also excludes Python's U+001C–U+001F control

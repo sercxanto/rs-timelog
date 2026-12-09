@@ -35,6 +35,7 @@ import {
 import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
 import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
+import { type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
 import { AboutDialog } from './AboutDialog'
 import { ArchiveBar } from './ArchiveBar'
 import { ArchiveDialog } from './ArchiveDialog'
@@ -48,6 +49,7 @@ import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
 import { SettingsDialog } from './SettingsDialog'
 import { SettingsWarning } from './SettingsWarning'
+import { ShortcutsDialog } from './ShortcutsDialog'
 
 /**
  * Keeps a click on a button from moving the focus away from the entry field.
@@ -79,6 +81,9 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   const [archiveLater, setArchiveLater] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
   const returningFocus = useRef(false)
+  // Settings opened from the menu hand the focus back to the menu button, those
+  // opened by a shortcut to where it was.
+  const settingsFromMenu = useRef(true)
   const language = applied.settings.language
   useDocumentLanguage(language)
 
@@ -90,7 +95,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
   }, [editing])
 
   function finishEditing() {
-    returningFocus.current = true
+    returningFocus.current = settingsFromMenu.current
     setEditing(false)
   }
   useEffect(() => {
@@ -117,7 +122,8 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
           focusEntryOnMount={applied.generation === 0}
           onQuery={setQuery}
           menuButton={menuButton}
-          onSettings={() => {
+          onSettings={(fromMenu) => {
+            settingsFromMenu.current = fromMenu
             setNotice(null)
             setEditing(true)
           }}
@@ -167,7 +173,7 @@ function LogWindow({
   focusEntryOnMount: boolean
   onQuery: (query: string) => void
   menuButton: RefObject<HTMLButtonElement | null>
-  onSettings: () => void
+  onSettings: (fromMenu: boolean) => void
   notice: Notice | null
   setNotice: (notice: Notice | null) => void
   archiveLater: boolean
@@ -185,6 +191,8 @@ function LogWindow({
     null,
   )
   const [about, setAbout] = useState(false)
+  const [shortcuts, setShortcuts] = useState(false)
+  const searchField = useRef<HTMLInputElement>(null)
   const [archiving, setArchiving] = useState(false)
   // Why the log file and the focus of the window are not listened to, if the
   // listening could not be started.
@@ -333,9 +341,13 @@ function LogWindow({
 
   /**
    * What choosing an entry of the menu does, whether in the menu button or in the
-   * native menu bar of macOS. The dialogs hand the focus back to the menu button.
+   * native menu bar of macOS. The dialogs hand the focus back to the menu button,
+   * or with `fromMenu` false, as for a shortcut, to where it was.
    */
-  function chooseAction(action: AppMenuAction) {
+  function chooseAction(action: AppMenuAction, fromMenu = true) {
+    const toMenu = () => {
+      if (fromMenu) menuButton.current?.focus()
+    }
     switch (action) {
       case 'reload':
         reloadAfresh()
@@ -347,7 +359,7 @@ function LogWindow({
         break
       case 'reports':
         if (!view || !displayedPeriod) break
-        menuButton.current?.focus()
+        toMenu()
         setReport({
           period: displayedPeriod,
           anchorDate: view.anchorDate,
@@ -355,15 +367,19 @@ function LogWindow({
         })
         break
       case 'archive':
-        menuButton.current?.focus()
+        toMenu()
         openArchiveDialog()
         break
       case 'settings':
-        menuButton.current?.focus()
-        onSettings()
+        toMenu()
+        onSettings(fromMenu)
+        break
+      case 'shortcuts':
+        toMenu()
+        setShortcuts(true)
         break
       case 'about':
-        menuButton.current?.focus()
+        toMenu()
         setAbout(true)
         break
       case 'quit':
@@ -431,15 +447,76 @@ function LogWindow({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [quitsWithCtrlQ, runMenuAction])
 
+  const mac = platform === 'macos'
+  // Uses the view and the state of the menu as they are at the press.
+  const runShortcut = useEffectEvent((action: ShortcutAction) => {
+    const button = menuButton.current
+    if (action === 'menu') {
+      // Opens the menu, or closes it again, as F10 does in gtimelog.
+      button?.focus()
+      button?.click()
+      return
+    }
+    if (button?.getAttribute('aria-expanded') === 'true') button.click()
+    switch (action) {
+      case 'chronological':
+      case 'grouped':
+      case 'summary':
+        void select({ detail: action })
+        break
+      case 'day':
+      case 'week':
+      case 'month':
+        void select({ period: action })
+        break
+      case 'search':
+        searchField.current?.focus()
+        searchField.current?.select()
+        break
+      case 'entry':
+        input.current?.focus()
+        break
+      default:
+        chooseAction(action, false)
+    }
+  })
+
+  // Shortcuts work in the entry field too, where the focus nearly always is.
+  // Which keys they are depends on the platform, so they wait for it.
+  useEffect(() => {
+    if (platform === null) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector('dialog[open]')) return
+      const action = shortcutFor(event, platform === 'macos')
+      if (!action) return
+      event.preventDefault()
+      runShortcut(action)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [platform])
+  const keys = (action: ShortcutAction) => shortcutLabel(action, mac, text.ctrlKey) ?? undefined
+
   const menuItems: AppMenuItem[] = [
     { action: 'reload', label: text.reloadLog },
-    { action: 'editor', label: text.openEditor },
-    { action: 'reports', label: text.openReports, disabled: !view || !displayedPeriod },
+    { action: 'editor', label: text.openEditor, shortcut: keys('editor') },
+    {
+      action: 'reports',
+      label: text.openReports,
+      disabled: !view || !displayedPeriod,
+      shortcut: keys('reports'),
+    },
     ...(view?.archiveEnabled
       ? [{ action: 'archive' as const, label: text.archiveOldEntries }]
       : []),
-    { action: 'settings', label: text.openSettings },
-    { action: 'about', label: text.about, separatorBefore: true },
+    { action: 'settings', label: text.openSettings, shortcut: keys('settings') },
+    {
+      action: 'shortcuts',
+      label: text.keyboardShortcuts,
+      shortcut: keys('shortcuts'),
+      separatorBefore: true,
+    },
+    { action: 'about', label: text.about },
     {
       action: 'quit',
       label: text.quit,
@@ -527,7 +604,12 @@ function LogWindow({
         </label>
         <label className="log-search">
           {text.search}
-          <input type="search" value={query} onChange={(event) => search(event.target.value)} />
+          <input
+            type="search"
+            ref={searchField}
+            value={query}
+            onChange={(event) => search(event.target.value)}
+          />
         </label>
         <button type="button" disabled={!query} onClick={() => search('')}>
           {text.clearSearch}
@@ -596,6 +678,7 @@ function LogWindow({
       </div>
       {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
+      {shortcuts && <ShortcutsDialog mac={mac} onClose={() => setShortcuts(false)} />}
       {archiving && (
         <ArchiveDialog
           onClose={() => setArchiving(false)}

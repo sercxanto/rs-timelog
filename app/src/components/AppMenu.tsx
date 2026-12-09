@@ -11,7 +11,7 @@ import {
 import { Icon } from './icons'
 
 export type AppMenuAction =
-  'reload' | 'editor' | 'reports' | 'archive' | 'settings' | 'about' | 'quit'
+  'reload' | 'editor' | 'reports' | 'archive' | 'settings' | 'shortcuts' | 'about' | 'quit'
 
 export type AppMenuItem = {
   action: AppMenuAction

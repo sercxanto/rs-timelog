@@ -177,6 +177,31 @@ fn append_refuses_a_utf16_file_and_leaves_it_as_it_is() {
 }
 
 #[test]
+fn append_does_not_refuse_a_file_without_an_encoding_marker() {
+    // Without a byte order mark the encoding is not guessed: a file that is not
+    // UTF-8 is only reported when read, and entries are added in UTF-8.
+    let latin1 = b"2026-11-26 08:30: caf\xE9\n".to_vec();
+    let utf16_without_mark: Vec<u8> = "2026-11-25 17:00: a\r\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for original in [latin1, utf16_without_mark] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("t.txt");
+        fs::write(&path, &original).unwrap();
+
+        append(&path, dt(26, 9, 0), "b").unwrap();
+
+        let written = fs::read(&path).unwrap();
+        assert!(written.starts_with(&original), "{written:02X?}");
+        assert!(
+            written.ends_with(b"2026-11-26 09:00: b\n"),
+            "{written:02X?}"
+        );
+    }
+}
+
+#[test]
 fn append_passes_virtual_midnight_on() {
     // 01:30 on the 26th belongs to the 25th with a virtual midnight of 02:00,
     // but not with one of 01:00.

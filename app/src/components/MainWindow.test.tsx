@@ -405,7 +405,7 @@ describe('MainWindow', () => {
         ],
       }),
     )
-    const summary = screen.getByText('2 lines need attention')
+    const summary = screen.getByText('2 lines need attention · the file is not entirely UTF-8')
     const details = summary.closest('details')!
     expect(details.open).toBe(false)
     await user.click(summary)
@@ -419,6 +419,33 @@ describe('MainWindow', () => {
       'Line 7 (not an entry): no timestamp here',
     ])
     expect(within(details).getByText(/\/logs\/timelog\.txt/)).toBeTruthy()
+  })
+
+  it('warns_about_the_encoding_without_blocking_entries', async () => {
+    const { user } = await setup(
+      logView({
+        diagnostics: [
+          { line: 2, kind: 'invalidUtf8', text: 'caf\uFFFD' },
+          { line: 5, kind: 'nulCharacter', text: 'a\u0000b' },
+        ],
+      }),
+    )
+    const summary = screen.getByText('2 lines need attention · the file is not entirely UTF-8')
+    await user.click(summary)
+    const details = summary.closest('details')!
+    expect(
+      within(details).getByText(/still adds new entries, in UTF-8. Save the file as UTF-8/),
+    ).toBeTruthy()
+    expect(within(details).getAllByRole('listitem')[1].textContent).toBe(
+      'Line 5 (NUL character, maybe UTF-16 without a byte order mark): a\u0000b',
+    )
+    expect(screen.getByRole('combobox', { name: 'New entry' })).toHaveProperty('disabled', false)
+  })
+
+  it('does_not_speak_of_the_encoding_for_other_findings', async () => {
+    await setup(logView({ diagnostics: [{ line: 1, kind: 'byteOrderMark', text: 'x' }] }))
+    expect(screen.getByText('1 line needs attention')).toBeTruthy()
+    expect(screen.queryByText(/UTF-8/)).toBeNull()
   })
 
   it('speaks of a single line in the singular', async () => {
@@ -927,6 +954,7 @@ describe('MainWindow', () => {
       'Datei im Editor öffnen',
       'Berichte…',
       'Einstellungen…',
+      'Tastenkürzel',
       'Über rs-timelog',
       'rs-timelog beenden',
     ])
@@ -1476,4 +1504,154 @@ it('opens Settings from the native application menu', async () => {
   const [[choose]] = vi.mocked(onMenuAction).mock.calls
   await act(async () => choose('settings'))
   expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy()
+})
+
+describe('MainWindow shortcuts', () => {
+  beforeEach(() => {
+    vi.mocked(onLogChanged).mockResolvedValue(stopLogChanged)
+    vi.mocked(onWindowFocus).mockResolvedValue(stopWindowFocus)
+    vi.mocked(getSuggestions).mockResolvedValue([])
+    vi.mocked(getFooter).mockResolvedValue(footerView())
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    vi.mocked(openInEditor).mockResolvedValue(undefined)
+  })
+
+  const entryField = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+
+  it.each([
+    ['1', { detail: 'chronological' }],
+    ['2', { detail: 'grouped' }],
+    ['3', { detail: 'summary' }],
+    ['4', { period: 'day' }],
+    ['5', { period: 'week' }],
+    ['6', { period: 'month' }],
+  ])('alt_%s_chooses_the_view_from_the_entry_field', async (digit, request) => {
+    const { user } = await setup()
+    await user.type(entryField(), 'half typed')
+    await user.keyboard(`{Alt>}${digit}{/Alt}`)
+    await waitFor(() =>
+      expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining(request)),
+    )
+    expect(entryField().value).toBe('half typed')
+    expect(document.activeElement).toBe(entryField())
+  })
+
+  it('ctrl_f_goes_to_the_search_and_ctrl_l_back_to_the_entry_field', async () => {
+    const { user } = await setup()
+    const search = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search' })
+    await user.type(search, 'Review')
+    entryField().focus()
+    await user.keyboard('{Control>}f{/Control}')
+    expect(document.activeElement).toBe(search)
+    expect([search.selectionStart, search.selectionEnd]).toEqual([0, 6])
+    await user.keyboard('{Control>}l{/Control}')
+    expect(document.activeElement).toBe(entryField())
+  })
+
+  it('ctrl_e_opens_the_editor', async () => {
+    const { user } = await setup()
+    await user.keyboard('{Control>}e{/Control}')
+    expect(openInEditor).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(entryField())
+  })
+
+  it.each([
+    ['d', 'Reports'],
+    ['p', 'Settings'],
+    ['{Shift>}?{/Shift}', 'Keyboard shortcuts'],
+  ])('ctrl_%s_opens_%s_and_hands_the_focus_back', async (key, name) => {
+    const { user } = await setup()
+    entryField().focus()
+    await user.keyboard(`{Control>}${key}{/Control}`)
+    const dialog = await screen.findByRole('dialog', { name })
+    // No shortcut acts while a dialog is open.
+    await user.keyboard('{Control>}e{/Control}')
+    expect(openInEditor).not.toHaveBeenCalled()
+    await act(async () => fireEvent.keyDown(dialog, { key: 'Escape' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(entryField())
+  })
+
+  it('f10_opens_and_closes_the_menu', async () => {
+    const { user } = await setup()
+    const button = screen.getByRole('button', { name: 'Menu' })
+    await user.keyboard('{F10}')
+    expect(screen.getByRole('menu', { name: 'Menu' })).toBeTruthy()
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitem')
+    await user.keyboard('{F10}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('a_shortcut_closes_the_open_menu_first', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.keyboard('{Control>}e{/Control}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(openInEditor).toHaveBeenCalledOnce()
+  })
+
+  it('shows_the_shortcuts_in_the_menu_and_lists_them_in_a_dialog', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    const shortcut = (name: string) =>
+      screen.getByRole('menuitem', { name }).querySelector('kbd')?.textContent
+    expect(shortcut('Open in editor')).toBe('Ctrl+E')
+    expect(shortcut('Reports…')).toBe('Ctrl+D')
+    expect(shortcut('Settings…')).toBe('Ctrl+P')
+    expect(shortcut('Keyboard shortcuts')).toBe('Ctrl+?')
+    await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    const row = (name: string) =>
+      within(dialog).getByRole('rowheader', { name }).nextElementSibling?.textContent
+    expect(row('Grouped by title')).toBe('Alt+2')
+    expect(row('Month')).toBe('Alt+6')
+    expect(row('Previous period')).toBe('Alt+←')
+    expect(row('Open the menu')).toBe('F10')
+    expect(row('Quit rs-timelog')).toBe('Ctrl+Q')
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
+  it('lists_the_shortcuts_in_german', async () => {
+    const { user } = await setup(logView(), settingsStatus({ language: 'de' }))
+    await user.keyboard('{Control>}{Shift>}?{/Shift}{/Control}')
+    const dialog = await screen.findByRole('dialog', { name: 'Tastenkürzel' })
+    const row = (name: string) =>
+      within(dialog).getByRole('rowheader', { name }).nextElementSibling?.textContent
+    expect(row('Suchen')).toBe('Strg+F')
+    expect(row('Zurück zu heute')).toBe('Alt+Pos1')
+  })
+
+  it('uses_command_on_macos', async () => {
+    vi.mocked(getDesktopPlatform).mockResolvedValue('macos')
+    const { user } = await setup()
+    await user.type(entryField(), 'x')
+    const calls = vi.mocked(getLogView).mock.calls.length
+    // Option with a digit types a character on a Mac.
+    await user.keyboard('{Alt>}2{/Alt}')
+    await user.keyboard('{Control>}e{/Control}')
+    expect(vi.mocked(getLogView).mock.calls.length).toBe(calls)
+    expect(openInEditor).not.toHaveBeenCalled()
+    await user.keyboard('{Meta>}2{/Meta}')
+    await waitFor(() =>
+      expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ detail: 'grouped' })),
+    )
+    await user.keyboard('{Meta>}e{/Meta}')
+    expect(openInEditor).toHaveBeenCalledOnce()
+    // Cmd+, belongs to the native menu bar.
+    await user.keyboard('{Meta>},{/Meta}')
+    await user.keyboard('{F10}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('menu')).toBeNull()
+    await user.keyboard('{Meta>}{Shift>}?{/Shift}{/Meta}')
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    const row = (name: string) =>
+      within(dialog).queryByRole('rowheader', { name })?.nextElementSibling?.textContent
+    expect(row('Grouped by title')).toBe('⌘2')
+    expect(row('Settings')).toBe('⌘,')
+    expect(row('Previous period')).toBe('⌥←')
+    expect(row('Quit rs-timelog')).toBe('⌘Q')
+    expect(row('Open the menu')).toBeUndefined()
+  })
 })

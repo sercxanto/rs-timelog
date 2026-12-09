@@ -8,10 +8,16 @@ export function DiagnosticsBanner(props: { diagnostics: DiagnosticView[]; logPat
   if (diagnostics.length === 0) return null
   // A line may have more than one finding.
   const lines = new Set(diagnostics.map((diagnostic) => diagnostic.line)).size
+  // Entries are still added, in UTF-8: the user is to know before the file mixes encodings.
+  const encoding = diagnostics.some(({ kind }) => kind === 'invalidUtf8' || kind === 'nulCharacter')
 
   return (
     <details className="banner banner-warning diagnostics">
-      <summary>{labels.diagnosticCount(lines)}</summary>
+      <summary>
+        {labels.diagnosticCount(lines)}
+        {encoding && ` · ${labels.diagnosticEncoding}`}
+      </summary>
+      {encoding && <p>{labels.diagnosticEncodingAdvice}</p>}
       <p>{labels.diagnosticFile(logPath)}</p>
       <ul>
         {diagnostics.map(({ line, kind, text }) => (

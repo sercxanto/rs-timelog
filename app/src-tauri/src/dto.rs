@@ -368,6 +368,7 @@ pub enum DiagnosticKindView {
     OutOfOrder,
     InvalidUtf8,
     ByteOrderMark,
+    NulCharacter,
 }
 
 /// A link of the About dialog. The interface names one of these instead of a

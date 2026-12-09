@@ -62,8 +62,10 @@ breaks one of these rules is a bug.
 - **Tolerate** a byte order mark, invalid UTF-8 (shown with replacement characters) and mixed line
   endings when reading.
 - **Report, do not hide.** Invalid lines do not count, as in gtimelog, and unsorted entries are
-  sorted by time. Both become diagnostics with line numbers, as do invalid UTF-8 and a byte order
-  mark. Blank lines and `#` comments are not invalid.
+  sorted by time. Both become diagnostics with line numbers, as do invalid UTF-8, NUL characters
+  and a byte order mark. Blank lines and `#` comments are not invalid.
+- **Warn, do not block, on encodings.** Without a UTF-16 byte order mark the encoding is not
+  guessed: entries are appended in UTF-8, and the diagnostics warn about the rest.
 - No new syntax in the file. Timestamps are local time as `YYYY-MM-DD HH:MM`, without seconds or
   time zone.
 

@@ -3,4 +3,4 @@
 /**
  * What is wrong or unusual about a line.
  */
-export type DiagnosticKindView = "invalidLine" | "outOfOrder" | "invalidUtf8" | "byteOrderMark";
+export type DiagnosticKindView = "invalidLine" | "outOfOrder" | "invalidUtf8" | "byteOrderMark" | "nulCharacter";
