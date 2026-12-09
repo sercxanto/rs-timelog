@@ -16,7 +16,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDateTime, NaiveTime};
 use timelog_core::{AppendError, ParsedLog, append_text, parse_log, platform_line_ending};
@@ -203,6 +203,8 @@ pub fn append_entry(
     }
     let log = parse_log(&bytes);
     let appended = append_text(&log, now, text, vm, platform_line_ending())?;
+    // A file created here is an entry in its folder, which must last too.
+    let created = !path.exists();
     // Append mode puts the text at the end even if the file has grown meanwhile.
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     // The length before the write, to tell later what of it got into the file.
@@ -214,7 +216,11 @@ pub fn append_entry(
         let outcome = classify_failed_write(len_before, read_bytes(path), appended.as_bytes());
         return Err(AppendFileError::Write { error, outcome });
     }
-    file.sync_all().map_err(AppendFileError::NotSynced)
+    let synced = file.sync_all().map_err(AppendFileError::NotSynced);
+    if created {
+        sync_dir(folder_of(path));
+    }
+    synced
 }
 
 /// Says how much of `appended` is in the file after writing it failed.
@@ -240,23 +246,83 @@ fn classify_failed_write(
     }
 }
 
-/// Creates an empty log file along with any missing directories.
+/// Creates an empty log file along with any missing directories, and makes
+/// the new file and folders last, as far as the system lets us.
 ///
 /// # Errors
 ///
 /// Fails with [`io::ErrorKind::AlreadyExists`] if there already is a file at
 /// `path`, which is left as it is.
 pub fn create_log_file(path: &Path) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    OpenOptions::new().write(true).create_new(true).open(path)?;
+    let folder = folder_of(path);
+    create_dirs_synced(folder)?;
+    let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    // The file is there, so syncing is no reason to fail: it is only lost if
+    // the system goes down before it has written the entry by itself.
+    let _ = file.sync_all();
+    sync_dir(folder);
     Ok(())
+}
+
+/// Creates `dir` and the folders above it that are missing, and syncs the
+/// folder each of them is an entry of. Returns those folders, top first.
+pub(crate) fn create_dirs_synced(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut missing = Vec::new();
+    let mut current = dir;
+    while !current.exists() {
+        missing.push(current);
+        match current.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => current = parent,
+            _ => break,
+        }
+    }
+    fs::create_dir_all(dir)?;
+    let synced: Vec<PathBuf> = missing
+        .iter()
+        .rev()
+        .map(|folder| folder_of(folder).to_path_buf())
+        .collect();
+    for folder in &synced {
+        sync_dir(folder);
+    }
+    Ok(synced)
+}
+
+/// Makes the entries of a folder last, as far as the system lets us. On Unix
+/// the folder is synced; failures are ignored, as some file systems cannot.
+/// Windows offers no such call for folders, and NTFS journals new entries.
+pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(folder) = fs::File::open(dir) {
+        let _ = folder.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creating_folders_syncs_the_folder_of_each_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let deep = root.path().join("a/b/c");
+
+        let synced = create_dirs_synced(&deep).unwrap();
+
+        assert!(deep.is_dir());
+        let a = root.path().join("a");
+        assert_eq!(synced, [root.path().to_path_buf(), a.clone(), a.join("b")]);
+        // Nothing is new the second time.
+        assert_eq!(create_dirs_synced(&deep).unwrap(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn the_folder_of_a_bare_file_name_is_the_current_one() {
+        assert_eq!(folder_of(Path::new("timelog.txt")), Path::new("."));
+        assert_eq!(folder_of(Path::new("logs/timelog.txt")), Path::new("logs"));
+    }
 
     fn unreadable() -> io::Result<Vec<u8>> {
         Err(io::Error::other("cannot read"))

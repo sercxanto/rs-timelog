@@ -38,6 +38,9 @@ pub enum DiagnosticKind {
     InvalidUtf8,
     /// The file starts with a byte order mark, which is skipped.
     ByteOrderMark,
+    /// The line holds a NUL character, which text in UTF-8 hardly ever has: the
+    /// file is probably UTF-16 without a byte order mark.
+    NulCharacter,
 }
 
 /// A finding about one line of the file.
@@ -109,6 +112,9 @@ pub fn parse_log(bytes: &[u8]) -> ParsedLog {
         // The lossy conversion only allocates when it has to replace something.
         if matches!(decoded, Cow::Owned(_)) {
             report(DiagnosticKind::InvalidUtf8);
+        }
+        if decoded.contains('\0') {
+            report(DiagnosticKind::NulCharacter);
         }
 
         let start = decoded.trim_start();
@@ -253,6 +259,37 @@ mod tests {
         assert_eq!(
             kinds_and_lines(&log),
             vec![(DiagnosticKind::InvalidUtf8, 1)]
+        );
+    }
+
+    #[test]
+    fn reports_nul_characters_as_a_sign_of_utf16_without_bom() {
+        // UTF-16LE without a byte order mark: valid UTF-8, but full of NULs.
+        let text = "2026-11-26 08:30: arrived\n# note\n";
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let log = parse_log(&utf16);
+        assert!(log.entries.is_empty());
+        assert_eq!(
+            kinds_and_lines(&log),
+            vec![
+                (DiagnosticKind::NulCharacter, 1),
+                (DiagnosticKind::InvalidLine, 1),
+                (DiagnosticKind::NulCharacter, 2),
+                (DiagnosticKind::InvalidLine, 2),
+                // The NUL that follows the last line feed.
+                (DiagnosticKind::NulCharacter, 3),
+                (DiagnosticKind::InvalidLine, 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_nul_character_does_not_cost_an_entry() {
+        let log = parse_log(b"2026-11-26 08:30: a\0b\n");
+        assert_eq!(log.entries[0].text, "a\0b");
+        assert_eq!(
+            kinds_and_lines(&log),
+            vec![(DiagnosticKind::NulCharacter, 1)]
         );
     }
 

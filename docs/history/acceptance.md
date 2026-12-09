@@ -98,6 +98,22 @@ commands, the unchanged-path, default-path and `~` cases, and Vitest covers both
 This is automated evidence from the dev container only: no native dialog was opened, and
 the file filters remain unverified on every system (tracked in OP-011).
 
+## Shortcuts, text drops and encoding warnings 2026-12-09
+
+On branch `claude/dazzling-bell-mprd90`. Tauri's drop handling is off and the interface refuses
+file drops itself (OP-006). gtimelog's shortcuts and their macOS Command variants are
+implemented (OP-018). Files that are not entirely UTF-8, or hold NUL characters, are warned about
+and still appended to in UTF-8 (OP-019). Rust tests and Vitest cover the drop guard, the
+shortcut table, the main window's shortcuts, the NUL diagnostic, the banner and appending to
+files without an encoding marker. In the Linux debug app under Xvfb, Alt+2, Alt+5, Ctrl+? and
+F10 did what the user guide says, and the shortcuts dialog was checked in English and German.
+No native Windows or macOS check was made; OP-006 and OP-018 stay open for that.
+
+OP-019 was closed the same day. Creating the log file, the first append to a missing log file and
+archiving now sync the folder of every new file and folder on Unix; Windows has no such call for
+folders. A unit test covers which folders are synced. `strace` of `rs-timelog-cli append` showed
+`fsync` of the file and then of its folder for a new log, and only of the file for the next entry.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.

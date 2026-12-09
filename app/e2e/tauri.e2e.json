@@ -5,6 +5,7 @@
         "title": "rs-timelog",
         "width": 850,
         "height": 550,
+        "dragDropEnabled": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0 --enable-automation"
       }
     ]

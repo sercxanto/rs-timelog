@@ -207,6 +207,7 @@ fn kind_name(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::OutOfOrder => "out-of-order",
         DiagnosticKind::InvalidUtf8 => "invalid-utf8",
         DiagnosticKind::ByteOrderMark => "byte-order-mark",
+        DiagnosticKind::NulCharacter => "nul-character",
     }
 }
 

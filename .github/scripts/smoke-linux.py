@@ -381,9 +381,11 @@ def appimage_session(artifact, env=None):
             return webdriver("POST", f"session/{session}/execute/sync", {"script": script, "args": args})
 
         def click(text):
+            # By its text or its name: the text of a menu item also holds its shortcut.
             assert execute("""
                 const button = [...document.querySelectorAll('button')]
-                    .find(button => !button.disabled && button.textContent.trim() === arguments[0]);
+                    .find(button => !button.disabled && (button.textContent.trim() === arguments[0]
+                        || button.getAttribute('aria-label') === arguments[0]));
                 if (!button) return false;
                 button.click();
                 return true;

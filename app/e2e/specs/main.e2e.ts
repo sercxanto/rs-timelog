@@ -49,7 +49,8 @@ const suggestions = () => $('[role="listbox"][aria-label="Suggestions"]')
 /** Opens the menu of the header bar and chooses `item`. */
 async function chooseFromMenu(item: string, label = 'Menu'): Promise<void> {
   await menuButton(label).click()
-  await $(`[role="menuitem"]=${item}`).click()
+  // By its name: the text of an item also holds its shortcut.
+  await $(`[role="menuitem"][aria-label="${item}"]`).click()
 }
 
 describe('rs-timelog', () => {

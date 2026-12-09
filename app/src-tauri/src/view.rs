@@ -279,6 +279,7 @@ fn diagnostic_view(diagnostic: &Diagnostic) -> DiagnosticView {
             DiagnosticKind::OutOfOrder => DiagnosticKindView::OutOfOrder,
             DiagnosticKind::InvalidUtf8 => DiagnosticKindView::InvalidUtf8,
             DiagnosticKind::ByteOrderMark => DiagnosticKindView::ByteOrderMark,
+            DiagnosticKind::NulCharacter => DiagnosticKindView::NulCharacter,
         },
         text: diagnostic
             .text
@@ -545,10 +546,12 @@ mod tests {
 
     #[test]
     fn reports_every_kind_of_diagnostic_for_any_day() {
-        use DiagnosticKindView::{ByteOrderMark, InvalidLine, InvalidUtf8, OutOfOrder};
+        use DiagnosticKindView::{
+            ByteOrderMark, InvalidLine, InvalidUtf8, NulCharacter, OutOfOrder,
+        };
 
         let log = parse_log(
-            b"\xEF\xBB\xBF2026-11-26 09:00: a\nnonsense\n2026-11-26 08:00: b\n# caf\xE9\n",
+            b"\xEF\xBB\xBF2026-11-26 09:00: a\nnonsense\n2026-11-26 08:00: b\n# caf\xE9\n# a\0b\n",
         );
         let view = build_day_view(
             &log,
@@ -565,6 +568,7 @@ mod tests {
                 (2, InvalidLine),
                 (3, OutOfOrder),
                 (4, InvalidUtf8),
+                (5, NulCharacter),
             ]
         );
         assert_eq!(view.diagnostics[1].text, "nonsense");

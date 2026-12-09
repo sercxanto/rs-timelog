@@ -13,7 +13,8 @@
       {
         "title": "rs-timelog",
         "width": 850,
-        "height": 550
+        "height": 550,
+        "dragDropEnabled": false
       }
     ],
     "security": {
