@@ -14,7 +14,7 @@ pub use archive::{
 
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -293,7 +293,7 @@ pub(crate) fn create_dirs_synced(dir: &Path) -> io::Result<Vec<PathBuf>> {
 /// Windows offers no such call for folders, and NTFS journals new entries.
 pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(unix)]
-    if let Ok(folder) = File::open(dir) {
+    if let Ok(folder) = fs::File::open(dir) {
         let _ = folder.sync_all();
     }
     #[cfg(not(unix))]
