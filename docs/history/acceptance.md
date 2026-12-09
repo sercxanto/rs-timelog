@@ -109,6 +109,11 @@ files without an encoding marker. In the Linux debug app under Xvfb, Alt+2, Alt+
 F10 did what the user guide says, and the shortcuts dialog was checked in English and German.
 No native Windows or macOS check was made; OP-006 and OP-018 stay open for that.
 
+OP-019 was closed the same day. Creating the log file, the first append to a missing log file and
+archiving now sync the folder of every new file and folder on Unix; Windows has no such call for
+folders. A unit test covers which folders are synced. `strace` of `rs-timelog-cli append` showed
+`fsync` of the file and then of its folder for a new log, and only of the file for the next entry.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.

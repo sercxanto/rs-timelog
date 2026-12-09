@@ -33,7 +33,7 @@ use timelog_core::{
     platform_line_ending,
 };
 
-use crate::read_bytes;
+use crate::{create_dirs_synced, read_bytes, sync_dir};
 
 /// The name of the temporary copy of the log in the archive folder.
 pub const ARCHIVE_BACKUP_NAME: &str = "timelog-backup.txt";
@@ -479,7 +479,7 @@ fn ends_with_lines(existing: &[u8], suffix: &[u8]) -> bool {
 fn append_synced(path: &Path, data: &[u8]) -> io::Result<()> {
     let folder = path.parent();
     if let Some(folder) = folder {
-        fs::create_dir_all(folder)?;
+        create_dirs_synced(folder)?;
     }
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     file.write_all(data)?;
@@ -508,16 +508,6 @@ fn write_file_replacing(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
         }
     }
     result
-}
-
-/// Makes the entries of a folder durable, as far as the system lets us.
-fn sync_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(folder) = File::open(dir) {
-        let _ = folder.sync_all();
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
 }
 
 /// Removes a file; a missing one is as good.
