@@ -4,8 +4,9 @@
 //! at a temporary directory, so that the real log of the user is never touched.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{Local, NaiveDateTime, NaiveTime, Timelike};
@@ -41,6 +42,28 @@ fn run(command: &str, path: &Path, args: &[&str]) -> Output {
         .args(args)
         .output()
         .unwrap()
+}
+
+/// `totals` on the day of the log file, for tests that choose where its output goes.
+fn totals_command(path: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rs-timelog-cli"));
+    command
+        .args(["totals", "--date", "2026-11-26", "--file"])
+        .arg(path)
+        .args(args);
+    command
+}
+
+/// Runs `totals` with `stdout` as its standard output.
+fn totals_into(stdout: impl Into<Stdio>, path: &Path, args: &[&str]) -> Output {
+    totals_command(path, args).stdout(stdout).output().unwrap()
+}
+
+/// A pipe nobody reads anymore, as when `head` has seen enough.
+fn closed_pipe() -> io::PipeWriter {
+    let (reader, writer) = io::pipe().unwrap();
+    drop(reader);
+    writer
 }
 
 fn stdout(output: &Output) -> String {
@@ -181,6 +204,100 @@ fn invalid_line_is_reported_on_stderr_without_failing() {
             stderr(&output).lines().collect::<Vec<_>>(),
             ["line 3: invalid-line: not an entry"],
             "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn totals_to_a_closed_pipe_exits_quietly() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    let output = totals_into(closed_pipe(), &path, &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(!message.contains("panicked"), "{message}");
+    assert!(
+        message.lines().all(|line| line.starts_with("line ")),
+        "{message}"
+    );
+    assert!(message.contains("invalid-line"), "{message}");
+}
+
+#[test]
+fn json_totals_to_a_closed_pipe_exits_quietly() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    let output = totals_into(closed_pipe(), &path, &["--json"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "line 2: invalid-line: not an entry\n");
+}
+
+// As with `2>&1 | head`, where the diagnostics go into the same pipe.
+#[test]
+fn totals_with_both_outputs_in_a_closed_pipe_exit_quietly() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    for format in [&[][..], &["--json"]] {
+        let pipe = closed_pipe();
+
+        let status = totals_command(&path, format)
+            .stderr(pipe.try_clone().unwrap())
+            .stdout(pipe)
+            .status()
+            .unwrap();
+
+        assert_eq!(status.code(), Some(0), "{format:?}");
+    }
+}
+
+#[test]
+fn diagnostics_nobody_reads_do_not_keep_the_totals_back() {
+    let (_dir, path) = log_file(b"2026-11-26 08:30: arrived\nnot an entry\n");
+
+    let output = totals_command(&path, &["--json"])
+        .stderr(closed_pipe())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        json_of(&output)["diagnostics"],
+        json!([{ "line": 2, "kind": "invalid-line" }])
+    );
+}
+
+#[test]
+fn a_failure_nobody_reads_still_fails() {
+    let dir = tempdir().unwrap();
+
+    let status = totals_command(&dir.path().join("missing.txt"), &[])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+
+    assert_eq!(status.code(), Some(1));
+}
+
+// Only Linux has a device that refuses every write.
+#[cfg(target_os = "linux")]
+#[test]
+fn totals_that_cannot_be_written_fail() {
+    let (_dir, path) = log_file(SAMPLE.as_bytes());
+
+    for format in [&[][..], &["--json"]] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+
+        let output = totals_into(full, &path, format);
+
+        assert_eq!(output.status.code(), Some(1), "{format:?}");
+        let message = stderr(&output);
+        assert!(
+            message.starts_with("cannot write the output: "),
+            "{format:?}: {message}"
         );
     }
 }

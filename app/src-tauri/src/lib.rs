@@ -20,7 +20,13 @@ pub mod state;
 pub mod view;
 pub mod watch;
 
-use tauri::{AppHandle, Emitter, Manager};
+use std::io::{self, Write};
+
+use tauri::plugin::TauriPlugin;
+use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri_plugin_log::{
+    RotationStrategy, Target, TargetKind, TimezoneStrategy, attach_logger, fern,
+};
 
 use crate::state::{AppState, Config};
 
@@ -32,6 +38,9 @@ const MAIN_WINDOW_LABEL: &str = "main";
 
 /// The event telling the user interface that the log file has changed.
 const LOG_CHANGED_EVENT: &str = "log-changed";
+
+/// The size, in bytes, at which the file of warnings is set aside for a new one.
+const MAX_WARNING_FILE_SIZE: u128 = 1_000_000;
 
 /// Runs the desktop app until the process exits.
 pub fn run() {
@@ -45,6 +54,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_main_window(app)
         }))
+        // Early, so that the warnings of everything after it are kept.
+        .plugin(warning_log())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("rs-timelog")
@@ -104,6 +115,48 @@ pub fn run() {
                 desktop::focus_main_window(_app);
             }
         });
+}
+
+/// Sends warnings and errors to a file in the platform's log folder and to
+/// stderr, which an app started without a console loses.
+///
+/// This stands in for the plugin of `tauri-plugin-log`, which ends the app if it
+/// cannot open the file. Here stderr alone gets the warnings then.
+fn warning_log() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("warning-log")
+        .setup(|app, _api| {
+            let file = Target::new(TargetKind::LogDir { file_name: None });
+            let (logger, no_file) = match warning_logger([file, stderr_target()]).split(app) {
+                Ok(logger) => (logger, None),
+                Err(error) => (warning_logger([stderr_target()]).split(app)?, Some(error)),
+            };
+            let (_, max_level, logger) = logger;
+            attach_logger(max_level, logger)?;
+            if let Some(error) = no_file {
+                log::warn!("Not writing warnings to a file: {error}");
+            }
+            Ok(())
+        })
+        .build()
+}
+
+fn warning_logger(targets: impl IntoIterator<Item = Target>) -> tauri_plugin_log::Builder {
+    tauri_plugin_log::Builder::new()
+        .level(log::LevelFilter::Warn)
+        .targets(targets)
+        .max_file_size(MAX_WARNING_FILE_SIZE)
+        // One older file. `KeepOne` would delete the full file instead.
+        .rotation_strategy(RotationStrategy::KeepSome(1))
+        .timezone_strategy(TimezoneStrategy::UseLocal)
+}
+
+/// Stderr, dropping what cannot be written. The plugin's own stderr target
+/// panics instead, and so a warning would end an app whose terminal is gone.
+fn stderr_target() -> Target {
+    let print = fern::Output::call(|record| {
+        let _ = writeln!(io::stderr(), "{}", record.args());
+    });
+    Target::new(TargetKind::Dispatch(fern::Dispatch::new().chain(print)))
 }
 
 /// Watches the log file in use, in place of the one watched before, and tells

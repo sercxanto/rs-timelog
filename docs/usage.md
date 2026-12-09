@@ -284,6 +284,20 @@ rs-timelog behaves like gtimelog 0.12 unless this list says otherwise.
   or numeric underscores. Tag whitespace also excludes Python's U+001C–U+001F control
   separators. Ordinary timestamps and space-separated tags are unaffected.
 
+## Where warnings go
+
+If something fails in the background, for example watching the log file for changes, rs-timelog
+writes a warning to `rs-timelog.log` in its log folder:
+
+- Linux: `~/.local/share/io.github.sercxanto.rs-timelog/logs/`
+- macOS: `~/Library/Logs/io.github.sercxanto.rs-timelog/`
+- Windows: `%LOCALAPPDATA%\io.github.sercxanto.rs-timelog\logs\`
+
+The file holds only warnings and errors, which can name files and folders but never contain your
+entries. At about 1 MB it is set aside under a name with the date, a new one is started, and only
+one older file is kept. If rs-timelog cannot write there, it starts all the same and the warnings
+only go to the terminal it was started from, if any.
+
 ## Known limitations
 
 - On Linux, single-instance behavior requires a desktop D-Bus session. Without one,

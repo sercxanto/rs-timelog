@@ -1,7 +1,8 @@
 //! `rs-timelog-cli`: prints the totals of a log file, to compare them with
 //! those of gtimelog, and appends entries to it.
 
-use std::io;
+use std::fmt::Display;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -68,43 +69,78 @@ impl LogArgs {
     }
 }
 
+/// Why a command ended early.
+enum Failure {
+    /// What to tell the user.
+    Message(String),
+    /// The reader of the output has gone, as `head` does, which is no error.
+    BrokenPipe,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+/// A failure to write the output.
+fn cannot_write(error: io::Error) -> Failure {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        Failure::BrokenPipe
+    } else {
+        Failure::Message(format!("cannot write the output: {error}"))
+    }
+}
+
+/// Writes a line to stderr. Unlike `eprintln!` it does not panic if that cannot
+/// be done, and then there is nowhere left to say so.
+fn report(line: impl Display) {
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
+        Ok(()) | Err(Failure::BrokenPipe) => ExitCode::SUCCESS,
+        Err(Failure::Message(message)) => {
+            report(message);
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(command: Command) -> Result<(), String> {
+fn run(command: Command) -> Result<(), Failure> {
     match command {
         Command::Totals { log, date, json } => {
             let vm = log.virtual_midnight();
             let date = date.unwrap_or_else(|| virtual_day(now(), vm));
-            print_totals(&log.path()?, date, vm, json)
+            print_totals(&log.path()?, date, vm, json, &mut io::stdout().lock())
         }
         Command::Append { log, at, text } => {
             let path = log.path()?;
             let at = at.unwrap_or_else(now);
             append_entry(&path, at, &text, log.virtual_midnight())
-                .map_err(|error| format!("cannot append to {}: {error}", path.display()))
+                .map_err(|error| format!("cannot append to {}: {error}", path.display()).into())
         }
     }
 }
 
-/// Prints the totals around `date`, and the diagnostics of the file to stderr.
-fn print_totals(path: &Path, date: NaiveDate, vm: NaiveTime, as_json: bool) -> Result<(), String> {
+/// Writes the totals around `date` to `out`, and the diagnostics of the file to stderr.
+fn print_totals(
+    path: &Path,
+    date: NaiveDate,
+    vm: NaiveTime,
+    as_json: bool,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
     let cannot_read = |error: io::Error| format!("cannot read {}: {error}", path.display());
     // `read_log` takes a missing file for an empty one.
     if !path.try_exists().map_err(cannot_read)? {
-        return Err(format!("file not found: {}", path.display()));
+        return Err(format!("file not found: {}", path.display()).into());
     }
     let log = read_log(path).map_err(cannot_read)?;
     for found in &log.diagnostics {
         let kind = kind_name(found.kind);
-        eprintln!("line {}: {kind}: {}", found.line, found.text);
+        report(format_args!("line {}: {kind}: {}", found.line, found.text));
     }
 
     let sum = |window| totals(&timed_entries(&log.entries, window, vm));
@@ -129,26 +165,27 @@ fn print_totals(path: &Path, date: NaiveDate, vm: NaiveTime, as_json: bool) -> R
             "month": totals_json(month),
             "diagnostics": diagnostics,
         });
-        println!("{report}");
+        writeln!(out, "{report}").map_err(cannot_write)?;
     } else {
-        println!("File:             {file}");
-        println!("Date:             {date}");
-        println!("Virtual midnight: {vm}");
-        println!();
-        print_row("", "Work", "Slacking");
+        writeln!(out, "File:             {file}").map_err(cannot_write)?;
+        writeln!(out, "Date:             {date}").map_err(cannot_write)?;
+        writeln!(out, "Virtual midnight: {vm}").map_err(cannot_write)?;
+        writeln!(out).map_err(cannot_write)?;
+        print_row(out, "", "Work", "Slacking")?;
         for (period, sums) in [("Day", day), ("Week", week), ("Month", month)] {
             print_row(
+                out,
                 period,
                 &hours_and_minutes(sums.work_minutes()),
                 &hours_and_minutes(sums.slack_minutes()),
-            );
+            )?;
         }
     }
-    Ok(())
+    out.flush().map_err(cannot_write)
 }
 
-fn print_row(period: &str, work: &str, slack: &str) {
-    println!("{period:<5}{work:>8}{slack:>10}");
+fn print_row(out: &mut impl Write, period: &str, work: &str, slack: &str) -> Result<(), Failure> {
+    writeln!(out, "{period:<5}{work:>8}{slack:>10}").map_err(cannot_write)
 }
 
 /// Formats a number of minutes, which must not be negative, as `H:MM`.
