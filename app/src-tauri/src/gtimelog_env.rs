@@ -11,10 +11,30 @@ use timelog_core::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings};
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The GSettings of gtimelog, as the program `gsettings` prints them. `None`
-/// without the program, without the settings of gtimelog or if it takes too
-/// long.
+/// on Windows, without the program, without the settings of gtimelog or if it
+/// takes too long.
 pub fn read_gsettings() -> Option<GtimelogValues> {
-    read_with(|| Command::new("gsettings"), TIMEOUT)
+    read_on(std::env::consts::OS, || Command::new("gsettings"), TIMEOUT)
+}
+
+/// Whether to ask for GSettings on the operating system `os` (a value of
+/// [`std::env::consts::OS`]). On Windows gtimelog keeps nothing there, and
+/// starting a program could flash a console window.
+fn asks_gsettings(os: &str) -> bool {
+    os != "windows"
+}
+
+/// [`read_with`] on the operating system `os`: `None` without calling
+/// `command` where [`asks_gsettings`] is false.
+fn read_on(
+    os: &str,
+    command: impl Fn() -> Command + Send + 'static,
+    timeout: Duration,
+) -> Option<GtimelogValues> {
+    if !asks_gsettings(os) {
+        return None;
+    }
+    read_with(command, timeout)
 }
 
 /// [`read_gsettings`] with the program started by `command`, giving up after
@@ -60,8 +80,33 @@ fn run(mut command: Command, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn only_windows_does_not_ask() {
+        assert!(asks_gsettings("linux"));
+        assert!(asks_gsettings("macos"));
+        assert!(!asks_gsettings("windows"));
+    }
+
+    #[test]
+    fn on_windows_no_process_is_started() {
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        let found = read_on(
+            "windows",
+            move || {
+                flag.store(true, Ordering::SeqCst);
+                Command::new("gsettings")
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(found, None);
+        assert!(!started.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn nothing_is_read_if_the_keys_cannot_be_listed() {
