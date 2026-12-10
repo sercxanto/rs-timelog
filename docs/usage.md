@@ -43,7 +43,7 @@ ends now, and the field is empty at once, so you can go on typing. An entry is o
 Pasting text with a line break between its parts inserts nothing and explains why.
 Line breaks at the start or end are trimmed. Text dropped into the field uses the same
 validation when the platform delivers it. Dropping a file onto the window does nothing.
-Native text dropping on Windows and macOS is still [unverified](open-points.md#unverified-checks).
+Native text dropping works on Windows; on macOS it is still [unverified](open-points.md#unverified-checks).
 
 `**` in the text marks slacking, `***` an entry that counts towards neither total.
 

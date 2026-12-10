@@ -114,6 +114,36 @@ archiving now sync the folder of every new file and folder on Unix; Windows has 
 folders. A unit test covers which folders are synced. `strace` of `rs-timelog-cli append` showed
 `fsync` of the file and then of its folder for a new log, and only of the file for the next entry.
 
+## Windows check by the owner 2026-12-10
+
+On the owner's Windows PC, in two rounds. The About dialog shows `0.1.0-rc.2` for both the tag
+and `main`, so it cannot tell them apart.
+
+**First round, an older build.** Archiving worked with a synthetic log (line endings and an
+editor holding the file were not reported). A first start created the log file empty; the header
+bar, menu button and About dialog worked, and navigation forward was limited. The same build
+showed WebView2's own find bar on Ctrl+F, the print dialog on Ctrl+P, no effect for Ctrl+L, no
+“Keyboard shortcuts” menu entry and no text drop. That is what a build without commit `0eb8fc5`
+does, so it was most likely `v0.1.0-rc.2`. These results are not evidence about `main`.
+
+**Second round, the `rs-timelog-windows-latest` artifact of
+[CI run 48409375781](https://github.com/sercxanto/rs-timelog/actions/runs/48409375781)**
+(`main` at `0eb8fc5`). The menu showed the shortcut hints and the **Keyboard shortcuts** entry.
+
+- Ctrl+F, Ctrl+P and Ctrl+L, Alt+2, Alt+5 and F10 did what the user guide says. WebView2 left
+  Ctrl+F and Ctrl+P to the app, so no WebView2 setting is needed.
+- Text dragged from Notepad into the entry field was inserted. Two lines were refused with the
+  message about several lines. A file dragged from Explorer onto the entry field and onto the
+  list did nothing, and the window did not open it.
+
+- The other shortcuts (Alt+1, 3, 4, 6, Ctrl+E, Ctrl+D and the shortcuts dialog) worked.
+- The log file picker of the settings dialog opened as a modal Windows dialog with the “Text
+  files” and “All files” filters (OP-011, file picker part).
+
+Not exercised: a console flash on first start (OP-011). The app runs `gsettings` on every
+platform, but a Windows PC without that program should show no window. The owner skipped this
+check; OP-011 notes the idea of not asking GSettings on Windows at all.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.
