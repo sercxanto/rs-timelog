@@ -359,12 +359,24 @@ mod tests {
     }
 
     #[test]
-    fn platform_line_ending_is_crlf_on_windows_only() {
-        let expected = if std::env::consts::OS == "windows" {
-            LineEnding::CrLf
-        } else {
-            LineEnding::Lf
-        };
-        assert_eq!(platform_line_ending(), expected);
+    fn lone_cr_before_a_new_day_leaves_no_blank_line() {
+        // The final `\r` and the added `\n` form one CRLF, so the cosmetic blank line before
+        // the new day is missing. This is accepted: such files are rare (OP-021).
+        assert_eq!(
+            at_nine(b"2026-11-25 17:00: a\r", "b").unwrap(),
+            "\n2026-11-26 09:00: b\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_line_ending_is_crlf_on_windows() {
+        assert_eq!(platform_line_ending(), LineEnding::CrLf);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn platform_line_ending_is_lf_elsewhere() {
+        assert_eq!(platform_line_ending(), LineEnding::Lf);
     }
 }

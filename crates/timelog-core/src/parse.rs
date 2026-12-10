@@ -209,6 +209,27 @@ mod tests {
     }
 
     #[test]
+    fn indented_entry_line_is_not_an_entry() {
+        // gtimelog does not read it as an entry either: the part before ": " is not a timestamp.
+        let log = parse_log(b"  2026-11-26 08:30: a\n2026-11-26 09:00: b\n");
+        assert_eq!(
+            log.entries.iter().map(|e| e.line).collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(
+            kinds_and_lines(&log),
+            vec![(DiagnosticKind::InvalidLine, 1)]
+        );
+    }
+
+    #[test]
+    fn indented_comment_and_blank_lines_are_ignored() {
+        let log = parse_log(b"  # note\n   \n2026-11-26 09:00: b\n");
+        assert_eq!(log.entries.len(), 1);
+        assert!(log.diagnostics.is_empty());
+    }
+
+    #[test]
     fn splits_at_first_colon_space_and_trims_text() {
         assert_eq!(
             parse_log(b"2026-11-26 09:00:   A: B  \n").entries[0].text,
