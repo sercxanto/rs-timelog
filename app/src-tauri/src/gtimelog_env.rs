@@ -1,14 +1,19 @@
-//! Asking this system for the GSettings of gtimelog. Nothing is written.
+//! Asking this system for the GSettings of gtimelog. Nothing is written. A
+//! program that does not answer in time is killed.
 
+use std::cell::Cell;
+use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use timelog_core::{GSETTINGS_SCHEMA, GtimelogValues, parse_gsettings};
 
 /// How long reading all of the GSettings may take.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often a running program is checked for being done.
+const POLL: Duration = Duration::from_millis(10);
 
 /// The GSettings of gtimelog, as the program `gsettings` prints them. `None`
 /// on Windows, without the program, without the settings of gtimelog or if it
@@ -26,11 +31,7 @@ fn asks_gsettings(os: &str) -> bool {
 
 /// [`read_with`] on the operating system `os`: `None` without calling
 /// `command` where [`asks_gsettings`] is false.
-fn read_on(
-    os: &str,
-    command: impl Fn() -> Command + Send + 'static,
-    timeout: Duration,
-) -> Option<GtimelogValues> {
+fn read_on(os: &str, command: impl Fn() -> Command, timeout: Duration) -> Option<GtimelogValues> {
     if !asks_gsettings(os) {
         return None;
     }
@@ -38,20 +39,13 @@ fn read_on(
 }
 
 /// [`read_gsettings`] with the program started by `command`, giving up after
-/// `timeout`.
-fn read_with(
-    command: impl Fn() -> Command + Send + 'static,
-    timeout: Duration,
-) -> Option<GtimelogValues> {
-    let (sender, receiver) = mpsc::channel();
-    // A program that hangs must not keep the app from starting. It is left
-    // behind along with its thread.
-    thread::spawn(move || {
-        let found = query(&|args| run(command(), args));
-        // Nobody listens any more after the time is up.
-        let _ = sender.send(found);
-    });
-    receiver.recv_timeout(timeout).ok().flatten()
+/// `timeout` for all calls together. A program that is still running then is
+/// killed, and nothing is returned, not even what was read before.
+fn read_with(command: impl Fn() -> Command, timeout: Duration) -> Option<GtimelogValues> {
+    let deadline = Instant::now() + timeout;
+    let timed_out = Cell::new(false);
+    let found = query(&|args| run(command(), args, deadline, &timed_out));
+    if timed_out.get() { None } else { found }
 }
 
 /// [`read_gsettings`], where `run` runs the program with these arguments and
@@ -62,19 +56,53 @@ fn query(run: &dyn Fn(&[&str]) -> Option<String>) -> Option<GtimelogValues> {
     parse_gsettings(&|key| run(&["get", GSETTINGS_SCHEMA, key]))
 }
 
-/// What `command` prints when run with `args`, if it succeeds.
-fn run(mut command: Command, args: &[&str]) -> Option<String> {
-    let output = command
+/// What `command` prints when run with `args`, if it succeeds before
+/// `deadline`. A program that is not done by then is killed and waited for,
+/// and `timed_out` is set, as it is when the deadline has passed already.
+fn run(
+    mut command: Command,
+    args: &[&str],
+    deadline: Instant,
+    timed_out: &Cell<bool>,
+) -> Option<String> {
+    if Instant::now() >= deadline {
+        timed_out.set(true);
+        return None;
+    }
+    let mut child = command
         .args(args)
         // Without a UTF-8 locale `gsettings` replaces other characters by `?`.
         .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    output
-        .status
+    let mut stdout = child.stdout.take()?;
+    // Reading while waiting keeps a full pipe from blocking the program.
+    let reader = thread::spawn(move || {
+        let mut output = Vec::new();
+        let _ = stdout.read_to_end(&mut output);
+        output
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+            outcome => {
+                // The reader is not joined: it ends when the pipe closes, which
+                // a program started by the killed one could keep from happening.
+                let _ = child.kill();
+                let _ = child.wait();
+                timed_out.set(matches!(outcome, Ok(None)));
+                return None;
+            }
+        }
+    };
+    let output = reader.join().ok()?;
+    status
         .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        .then(|| String::from_utf8_lossy(&output).into_owned())
 }
 
 #[cfg(test)]
@@ -263,6 +291,65 @@ esac
             );
             assert_eq!(found, None);
             assert!(start.elapsed() < Duration::from_secs(2));
+        }
+
+        #[test]
+        fn a_program_that_takes_too_long_is_killed() {
+            let directory = TempDir::new().unwrap();
+            let pid_file = directory.path().join("pid");
+            // `exec` keeps the process id: the one written is the one to kill.
+            let script = format!(
+                r#"
+case "$1" in
+    "list-keys") echo $$ > '{}'; exec sleep 3 ;;
+esac
+"#,
+                pid_file.display()
+            );
+            assert_eq!(read(&script, Duration::from_millis(100)), None);
+            let pid = fs::read_to_string(&pid_file).unwrap();
+            let alive = Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            assert!(!alive, "process {} is still running", pid.trim());
+        }
+
+        #[test]
+        fn a_hang_after_some_answers_gives_nothing() {
+            let found = read(
+                r#"
+case "$1 $3" in
+    "list-keys ") echo hours ;;
+    "get settings-migrated") echo true ;;
+    "get hours") exec sleep 3 ;;
+esac
+"#,
+                Duration::from_millis(500),
+            );
+            assert_eq!(found, None);
+        }
+
+        #[test]
+        fn a_large_answer_is_read_whole() {
+            let start = Instant::now();
+            let found = read(
+                r#"
+case "$1 $3" in
+    "get settings-migrated") echo true ;;
+    "get name")
+        printf "'"
+        head -c 200000 /dev/zero | tr '\0' a
+        echo "'"
+        ;;
+esac
+"#,
+                PATIENCE,
+            );
+            assert_eq!(found.and_then(|v| v.name).map(|n| n.len()), Some(200_000));
+            assert!(start.elapsed() < PATIENCE);
         }
     }
 }
