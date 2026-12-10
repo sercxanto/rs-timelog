@@ -71,7 +71,9 @@ Use an absolute path for another user's folder instead.
 rs-timelog reads gtimelog's settings once and never writes to them. It uses the first of:
 
 1. gtimelog's GSettings (`org.gtimelog`), read with the `gsettings` program, if gtimelog has
-   stored its settings there
+   stored its settings there. This is done on Linux and macOS only; on Windows the step is
+   skipped. A `gsettings` that does not answer within five seconds is stopped and the next source
+   is used.
 2. the file `gtimelogrc` in the folder chosen as for the [log file](#log-file-location), except that the
    XDG folder is `$XDG_CONFIG_HOME/gtimelog`, or `~/.config/gtimelog`
 3. the defaults
