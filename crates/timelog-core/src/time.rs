@@ -198,13 +198,18 @@ impl Window {
     }
 }
 
-/// Reads a timestamp field like Python's `int()`, restricted to ASCII digits.
+/// Reads a timestamp field like Python's `int()`, restricted to ASCII digits:
+/// surrounding whitespace and one sign are allowed, then only digits.
 fn python_int(field: &[char]) -> Option<i32> {
     let text: String = field.iter().collect();
     let text = text.trim();
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    ascii_number(digits)?;
-    text.parse().ok()
+    let magnitude = i32::try_from(ascii_number(digits)?).ok()?;
+    Some(if text.starts_with('-') {
+        -magnitude
+    } else {
+        magnitude
+    })
 }
 
 /// Parses a non-empty run of ASCII digits.
@@ -290,14 +295,16 @@ mod tests {
             parse_timestamp("2026-\u{a0}1-05 09:05"),
             Some(dt(2026, 1, 5, 9, 5))
         );
-        // 16 bytes with multi-byte characters: rejected without panicking.
-        assert_eq!(parse_timestamp("2026-ää-05 09:0"), None);
+        // 16 characters but 18 bytes: the shape is right, the letters are not digits.
+        assert_eq!(parse_timestamp("2026-ää-05 09:05"), None);
+        // 15 characters but 16 bytes: rejected for the length, not taken for a 16-byte string.
+        assert_eq!(parse_timestamp("2026-ä-05 09:05"), None);
     }
 
     #[test]
     fn rejects_malformed_numbers() {
         for s in [
-            "2026-+-1-05 9:05",
+            "2026-+--05 09:05",
             "2026-+ -05 09:05",
             "2026-  -05 09:05",
             "2026--1-05 09:05",
