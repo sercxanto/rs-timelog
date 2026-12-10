@@ -135,7 +135,40 @@ impl Settings {
     }
 
     /// The contents of a settings file with these settings.
+    ///
+    /// What is written can be read again: a value that [`Settings::from_toml`]
+    /// would refuse is an error here, which names the setting.
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        use serde::ser::Error as _;
+
+        let refuse = |setting: &str, expected: &str| {
+            Err(toml::ser::Error::custom(format!("{setting}: {expected}")))
+        };
+        for (setting, value) in [("hours", self.hours), ("office-hours", self.office_hours)] {
+            if valid_hours(value).is_none() {
+                return refuse(setting, "expected a number between 0 and 24");
+            }
+        }
+        if valid_log_order(&self.log_order).is_none() {
+            return refuse(
+                "log-order",
+                &format!("expected one of: {}", LOG_ORDERS.join(", ")),
+            );
+        }
+        if valid_archive_months(self.archive_months).is_none() {
+            return refuse("archive-months", "expected a whole number between 1 and 99");
+        }
+        for (setting, path) in [
+            (LOG_FILE_KEY, &self.log_file),
+            ("archive-folder", &self.archive_folder),
+        ] {
+            let has_control = path
+                .as_ref()
+                .is_some_and(|path| path.to_string_lossy().chars().any(char::is_control));
+            if has_control {
+                return refuse(setting, "contains control characters");
+            }
+        }
         toml::to_string(self)
     }
 }
@@ -1103,17 +1136,96 @@ hours = broken"#
     }
 
     #[test]
-    fn writing_non_finite_hours_does_not_panic() {
-        // Only reachable by setting the field directly, reading rejects it.
-        let toml = Settings {
-            hours: f64::NAN,
-            office_hours: f64::INFINITY,
-            ..Settings::default()
+    fn to_toml_refuses_values_from_toml_refuses() {
+        let cases = [
+            (
+                "hours",
+                Settings {
+                    hours: f64::NAN,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "hours",
+                Settings {
+                    hours: 25.0,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "office-hours",
+                Settings {
+                    office_hours: -1.0,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "office-hours",
+                Settings {
+                    office_hours: f64::INFINITY,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "log-order",
+                Settings {
+                    log_order: "x".into(),
+                    ..Settings::default()
+                },
+            ),
+            (
+                "archive-months",
+                Settings {
+                    archive_months: 0,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "archive-months",
+                Settings {
+                    archive_months: 100,
+                    ..Settings::default()
+                },
+            ),
+            (
+                "log-file",
+                Settings {
+                    log_file: Some("a\nb".into()),
+                    ..Settings::default()
+                },
+            ),
+            (
+                "archive-folder",
+                Settings {
+                    archive_folder: Some("a\tb".into()),
+                    ..Settings::default()
+                },
+            ),
+        ];
+        for (name, settings) in cases {
+            let error = settings.to_toml().expect_err(name).to_string();
+            assert!(error.contains(name), "{name}: {error}");
         }
-        .to_toml()
-        .unwrap();
-        assert!(toml.contains("hours = nan"), "{toml}");
-        assert!(toml.contains("office-hours = inf"), "{toml}");
+    }
+
+    #[test]
+    fn to_toml_writes_the_edges_of_every_range() {
+        for hours in [0.0, 24.0] {
+            for archive_months in [1, 99] {
+                let settings = Settings {
+                    hours,
+                    office_hours: hours,
+                    archive_months,
+                    ..Settings::default()
+                };
+                let written = settings.to_toml().unwrap();
+                assert_eq!(
+                    Settings::from_toml(&written).unwrap(),
+                    settings,
+                    "{written}"
+                );
+            }
+        }
     }
 
     #[cfg(unix)]

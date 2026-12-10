@@ -156,6 +156,59 @@ answers and an answer of 200 000 bytes; Vitest covers the hint before and after 
 German, and its replacement by the state or an error. All of this ran on Linux only: Windows and
 macOS were not run natively for this change, and no real `gsettings` was involved.
 
+## Core and CLI cleanup 2026-12-10
+
+On branch `chore/core-cleanup-op-013-022`, closing OP-013, OP-020, OP-021, OP-022 and the
+`tempfile` part of OP-025 ([design](../superpowers/specs/2026-12-10-core-cleanup-design.md),
+[plan](../superpowers/plans/2026-12-10-core-cleanup.md)). Checked on Linux only, with no native
+check on Windows or macOS. Passed after the last change: `cargo fmt --check`,
+`cargo clippy --locked --workspace --all-targets -- -D warnings`,
+`cargo test --locked --workspace` (all 656 tests in the workspace) and the
+[compatibility test](../testing.md#compatibility-test) (1440 comparisons match). `Cargo.lock` is
+unchanged.
+
+**OP-013, each claim read against the source.**
+
+- Untested indented lines: a gap. Tests now state that an indented entry line is an invalid line
+  (gtimelog does not read it as an entry either) and that an indented `#` line and a line of
+  blanks are ignored.
+- Sorted input of `timed_entries`: no longer applies. Its documentation states the precondition.
+- Double-sign test case: misleading. `"2026-+-1-05 9:05"` fails the shape check, so it tested no
+  double sign. It is now `"2026-+--05 09:05"`.
+- Multibyte test case: misleading. Its comment said 16 bytes, but `"2026-ää-05 09:0"` is 15
+  characters and 17 bytes. The tests now use a 16-character string of 18 bytes and a 15-character
+  string of 16 bytes, with their counts in the comment. No other comment of `time.rs` was found
+  to be wrong.
+- Platform line ending test: tautological, since it derived its expectation from the same fact it tested. It
+  is replaced by two tests with literal expectations, one for Windows and one for the other
+  systems. Only the one for Linux ran here.
+
+**OP-021.** `python_int` validates once. A test ties `[default: 02:00]` in the help of `totals`
+and `append` to `DEFAULT_VIRTUAL_MIDNIGHT` (it fails when the text says another time). A test
+states that a log ending in a lone `\r` gets no blank line before a new day, which stays because
+it is cosmetic.
+
+**OP-020.** The reader stays tolerant, and the limitations are in
+[settings.md](../settings.md#settings-taken-over-from-gtimelog). A new test pins that a
+continuation line is neither joined nor rejected and that an indented `key = value` line is a
+setting of its own. Other cases were already tested: `_`/`-` and case in keys
+(`rc_normalises_keys_but_not_values`, `reads_legacy_rc`) and a settings file that appears during
+the first start (`a_settings_file_that_appeared_meanwhile_*` in `first_start.rs`).
+
+**OP-022.** `Settings::to_toml` returns an error naming the setting for values that
+`Settings::from_toml` refuses (hours, office hours, log order, archive months, control characters
+in the two paths). Tests cover each refusal, which failed before the change, and the edges 0 and
+24 hours and 1 and 99 months, which write and read back equal.
+
+**OP-025.** `tempfile` is a workspace dependency. Three concerns are accepted without a change:
+
+- Permission tests that return early as root: they run as an ordinary user here and in CI, and are
+  skipped, not failing, as root.
+- `DiagnosticsBanner` counting distinct lines in TypeScript: moving it to Rust changes the DTOs
+  for a presentational count.
+- No `devCsp`: the only configured CSP is the strict one, and checking a looser one needs the
+  development server run by hand.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.

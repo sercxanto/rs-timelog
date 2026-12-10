@@ -78,6 +78,14 @@ rs-timelog reads gtimelog's settings once and never writes to them. It uses the 
    XDG folder is `$XDG_CONFIG_HOME/gtimelog`, or `~/.config/gtimelog`
 3. the defaults
 
+The `gtimelogrc` is read more tolerantly than gtimelog reads it. Keys are the same with `_` or `-`
+and in any case, so `Office_Hours` and `office-hours` are one setting. A line that continues the
+previous value is not joined to it, and an indented line that looks like `key = value` counts as a
+setting of its own.
+
+If rs-timelog's own settings file appears while the first-start dialog is open, **Continue** does
+not overwrite it. The dialog asks you to restart, and the file is used from then on.
+
 The dialog says where the settings come from and which ones are taken over, and shows the work
 hours, office hours and start of the day that will apply. **Continue** saves the settings file with
 the chosen log file. If you close the window instead, no settings are saved. An existing log file is
