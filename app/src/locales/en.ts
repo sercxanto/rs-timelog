@@ -118,6 +118,7 @@ export const en = {
   keyboardHelp:
     'Use the arrow keys to select a suggestion and Page Up or Page Down to browse past entries.',
   startupFailed: 'rs-timelog could not start.',
+  lookingForGtimelogSettings: 'Looking for gtimelog settings …',
   welcome: 'Welcome to rs-timelog',
   logFile: 'Log file',
   chooseLogFile: 'Choose log file',

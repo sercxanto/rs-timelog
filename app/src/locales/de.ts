@@ -123,6 +123,7 @@ export const de = {
   keyboardHelp:
     'Wähle einen Vorschlag mit den Pfeiltasten. Mit Bild auf und Bild ab blätterst du durch frühere Einträge.',
   startupFailed: 'rs-timelog konnte nicht gestartet werden.',
+  lookingForGtimelogSettings: 'Einstellungen von gtimelog werden gesucht …',
   welcome: 'Willkommen bei rs-timelog',
   logFile: 'Logdatei',
   chooseLogFile: 'Logdatei auswählen',

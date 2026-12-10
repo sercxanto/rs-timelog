@@ -13,6 +13,11 @@ export function catalogFor(language: LanguageView): Catalog {
   return catalogs[language]
 }
 
+/** The language of the system, for what is shown before the settings are known. */
+export function systemLanguage(): LanguageView {
+  return navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en'
+}
+
 export function localizeMessage(message: MessageView, language: LanguageView): string {
   const text = catalogFor(language).messages[message.code](message)
   return message.detail ? `${text} ${message.detail}` : text

@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   completeFirstStart,
   getDesktopPlatform,
@@ -11,7 +11,7 @@ import {
   onMenuAction,
   onWindowFocus,
 } from './api'
-import { App } from './App'
+import { App, STARTUP_HINT_DELAY_MS } from './App'
 import { logView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
 import type { StartupState } from './bindings/StartupState'
 
@@ -124,5 +124,75 @@ describe('App', () => {
       'rs-timelog could not start. command get_startup_state not found',
     )
     expect(getLogView).not.toHaveBeenCalled()
+  })
+
+  describe('while the startup state is pending', () => {
+    const hint = () => screen.queryByRole('status')
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    it('shows_no_hint_before_the_delay', async () => {
+      vi.mocked(getStartupState).mockReturnValue(deferred<StartupState>().promise)
+      render(<App />)
+      await wait(STARTUP_HINT_DELAY_MS - 1)
+      expect(hint()).toBeNull()
+    })
+
+    it('shows_a_hint_after_the_delay_and_removes_it_with_the_state', async () => {
+      const startup = deferred<StartupState>()
+      vi.mocked(getStartupState).mockReturnValue(startup.promise)
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      render(<App />)
+      await wait(STARTUP_HINT_DELAY_MS)
+      expect(hint()?.textContent).toBe('Looking for gtimelog settings …')
+
+      startup.resolve({ kind: 'ready', settings: settingsStatus() })
+      await wait(0)
+
+      expect(hint()).toBeNull()
+    })
+
+    it('shows_no_hint_when_the_state_arrives_in_time', async () => {
+      const startup = deferred<StartupState>()
+      vi.mocked(getStartupState).mockReturnValue(startup.promise)
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      render(<App />)
+      await wait(STARTUP_HINT_DELAY_MS - 1)
+      startup.resolve({ kind: 'ready', settings: settingsStatus() })
+      await wait(0)
+      await wait(STARTUP_HINT_DELAY_MS * 2)
+      expect(hint()).toBeNull()
+    })
+
+    it('hint_uses_german_for_a_german_system', async () => {
+      vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE')
+      vi.mocked(getStartupState).mockReturnValue(deferred<StartupState>().promise)
+      render(<App />)
+      await wait(STARTUP_HINT_DELAY_MS)
+      expect(hint()?.textContent).toBe('Einstellungen von gtimelog werden gesucht …')
+    })
+
+    it('an_error_replaces_the_hint', async () => {
+      const startup = deferred<StartupState>()
+      vi.mocked(getStartupState).mockReturnValue(startup.promise)
+      render(<App />)
+      await wait(STARTUP_HINT_DELAY_MS)
+      expect(hint()).not.toBeNull()
+
+      startup.reject('no answer')
+      await wait(0)
+
+      expect(screen.getByRole('alert').textContent).toBe('rs-timelog could not start. no answer')
+      expect(hint()).toBeNull()
+    })
   })
 })

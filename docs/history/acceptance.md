@@ -144,6 +144,18 @@ Not exercised: a console flash on first start (OP-011). The app runs `gsettings`
 platform, but a Windows PC without that program should show no window. The owner skipped this
 check; OP-011 notes the idea of not asking GSettings on Windows at all.
 
+## GSettings at the first start 2026-12-10
+
+On branch `fix/gsettings-startup`. The first start no longer runs `gsettings` on Windows
+(OP-030). On Linux and macOS a `gsettings` that does not answer within five seconds is killed
+and waited for, and the result is then nothing, not the values read so far (OP-002). The window
+shows “Looking for gtimelog settings …” (German: “Einstellungen von gtimelog werden gesucht
+…”) once the wait has lasted half a second. Rust tests cover the Windows decision without a
+process, the kill of a hanging script (the process is gone afterwards), a hang after some
+answers and an answer of 200 000 bytes; Vitest covers the hint before and after its delay, in
+German, and its replacement by the state or an error. All of this ran on Linux only: Windows and
+macOS were not run natively for this change, and no real `gsettings` was involved.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.
