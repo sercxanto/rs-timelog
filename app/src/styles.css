@@ -103,6 +103,12 @@ select {
   overflow-wrap: anywhere;
 }
 
+.startup-hint {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  color: var(--muted);
+}
+
 .banner p {
   margin: 0;
 }

@@ -4,12 +4,16 @@ import type { LanguageView } from './bindings/LanguageView'
 import type { StartupState } from './bindings/StartupState'
 import { FirstStart } from './components/FirstStart'
 import { MainWindow } from './components/MainWindow'
-import { catalogFor, localizedError } from './i18n'
+import { catalogFor, localizedError, systemLanguage } from './i18n'
+
+/** How long the first start may take before the window says what it waits for. */
+export const STARTUP_HINT_DELAY_MS = 500
 
 /** The dialog of the first start or the main window. */
 export function App() {
   const [startup, setStartup] = useState<StartupState | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [slow, setSlow] = useState(false)
 
   const refreshStartup = useCallback((language: LanguageView) => {
     void getStartupState().then(setStartup, (failure) =>
@@ -21,6 +25,14 @@ export function App() {
     refreshStartup('en')
   }, [refreshStartup])
 
+  // Only the first load is waited for; later ones keep the state they replace.
+  const pending = !startup && !error
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setSlow(true), STARTUP_HINT_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [pending])
+
   if (error) {
     return (
       <p role="alert" className="banner banner-error">
@@ -29,7 +41,13 @@ export function App() {
     )
   }
   // The main window reads the log file, which the user may still have to choose.
-  if (!startup) return null
+  if (!startup) {
+    return slow ? (
+      <p role="status" className="startup-hint">
+        {catalogFor(systemLanguage()).lookingForGtimelogSettings}
+      </p>
+    ) : null
+  }
   if (startup.kind === 'firstStart') {
     const { info } = startup
     // Ask again once the settings are saved, using the known language for errors.
