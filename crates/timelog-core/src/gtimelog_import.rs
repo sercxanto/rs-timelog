@@ -355,6 +355,18 @@ mod tests {
     }
 
     #[test]
+    fn rc_has_no_continuation_lines() {
+        // Both cases differ from Python's `RawConfigParser` on purpose: the import is tolerant
+        // (owner's decision of 2026-12-10).
+        // The indented line has no delimiter and is skipped; Python would join it to the value.
+        assert_eq!(rc("name = Max\n  Mustermann").name.as_deref(), Some("Max"));
+        // The indented line is read as a setting of its own; Python would make it part of the name.
+        let v = rc("name = Max\n  hours = 9");
+        assert_eq!(v.hours, Some(9.0));
+        assert_eq!(v.name.as_deref(), Some("Max"));
+    }
+
+    #[test]
     fn rc_accepts_every_line_ending_and_a_byte_order_mark() {
         for end in ["\n", "\r\n", "\r"] {
             let text = format!("\u{feff}[gtimelog]{end}hours = 6{end}name = Max{end}");
