@@ -574,3 +574,20 @@ fn file_defaults_to_the_one_of_gtimelog() {
     let totals = json_of(&run_without_file(&["totals", "--json"]));
     assert_eq!(totals["file"], path.display().to_string());
 }
+
+#[test]
+fn help_names_the_default_virtual_midnight() {
+    // clap cannot build the help text from a `NaiveTime`, so the text is kept in step here.
+    let expected = format!(
+        "[default: {}]",
+        timelog_core::format_hhmm(DEFAULT_VIRTUAL_MIDNIGHT)
+    );
+    for command in ["totals", "append"] {
+        let output = cargo_bin_cmd!("rs-timelog-cli")
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains(&expected), "{command}: {help}");
+    }
+}
