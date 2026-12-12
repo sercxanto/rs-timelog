@@ -48,7 +48,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.100"
-windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
 
 [dev-dependencies]
 plist = "1"
