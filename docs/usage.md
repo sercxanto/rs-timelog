@@ -336,9 +336,10 @@ only go to the terminal it was started from, if any.
   multiple instances can run. Starting again within a normal desktop session brings
   the existing window forward and focuses the entry field.
 
-- Changes to the log file are not noticed by themselves if the file is a symbolic link to a file in
-  another folder, or if its folder was missing at start or removed while rs-timelog was running.
-  Reading on focus and **Reload log** still work; a restart restores watching a folder that is back.
+- Changes to the log file are noticed by themselves, also if the file is a symbolic link to a file
+  in another folder. If its folder was missing at start or was removed and made again, or the link
+  was pointed elsewhere, rs-timelog notices after a few seconds and reads the file again. Until
+  then, reading on focus and **Reload log** work.
 - What to do after an error when adding an entry depends on what the message says:
   - Nothing was written: you can try again. The text comes back into the field if it is empty.
     If you have typed something else by then, the message names the text that was not added.

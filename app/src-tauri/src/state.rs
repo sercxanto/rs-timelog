@@ -419,19 +419,14 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_has_appeared_is_watched_on_the_next_try() {
+    fn a_folder_that_is_not_there_yet_is_watched_once_it_is() {
         // As after a first start which creates the log file in a new folder.
         let directory = TempDir::new().unwrap();
         let folder = directory.path().join("gtimelog");
         let path = folder.join("timelog.txt");
         let state = state_for(&path);
-        let without_folder = watch(&state);
-        assert_eq!(
-            without_folder.recv_timeout(ARRIVAL),
-            Err(RecvTimeoutError::Disconnected)
-        );
-        fs::create_dir(&folder).unwrap();
         let calls = watch(&state);
+        fs::create_dir(&folder).unwrap();
         fs::write(&path, "# new\n").unwrap();
         calls.recv_timeout(ARRIVAL).expect("no call");
     }
@@ -441,7 +436,8 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let state = state_for(&directory.path().join("timelog.txt"));
         let old_calls = watch(&state);
-        state.lock().settings.log_file = Some(directory.path().join("none/timelog.txt"));
+        // A path that names no file.
+        state.lock().settings.log_file = Some(directory.path().join(".."));
         let _calls = watch(&state);
         assert_eq!(
             old_calls.recv_timeout(ARRIVAL),

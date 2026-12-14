@@ -209,6 +209,24 @@ in the two paths). Tests cover each refusal, which failed before the change, and
 - No `devCsp`: the only configured CSP is the strict one, and checking a looser one needs the
   development server run by hand.
 
+## File watching of links and folders 2026-12-14
+
+On branch `fix/file-watching-recovery`. The log file is watched in its own folder and, if it is
+a link, in the folder of the file it leads to. Every two seconds it is looked at where the log
+is; if that has changed, the folders are watched anew and the user interface reads the file
+again (OP-004). Rust tests cover a change of the file behind a link in another folder under
+another name, a link pointed at another folder, a folder that is not there at the start, and a
+folder removed and made again. The comparison of names without regard to case, used on Windows
+and macOS, is covered by a test of the comparing function only. The tests ran on Linux, in a
+dev container. In
+[CI on `windows-latest`](https://github.com/sercxanto/rs-timelog/actions/runs/49336493957) the
+Rust tests that need no links also passed, among them a folder removed and made again and a
+folder that appears later. That run was of the first commit of the change, before the review
+fixes. The tests with links are for Unix only. The owner did not try file watching natively on
+Windows or macOS and decided on 2026-12-14 not to, so a case-only difference between the
+configured and the on-disk name is not seen working on those systems, and macOS is not recorded
+here.
+
 ## Release 0.1.0-rc.1 2026-12-06
 
 Evidence from GitHub, collected on 2026-12-08.
