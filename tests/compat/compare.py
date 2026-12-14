@@ -2,10 +2,15 @@
 
 Usage: python3 -I compare.py <cli> <gtimelog_timelog.py> <fixtures-dir>
 
+<cli> must be a path to the executable, with a directory part (target/debug/x
+or ./x). A bare name is refused instead of being looked up in PATH or, on
+Windows, in the current directory: the test must run the binary that was built.
+
 gtimelog's timelog.py is loaded as the reference implementation. Three things
 are compared, each with a virtual midnight of 02:00 and of 00:00:
 
-* the totals of the day, week and month of every day gtimelog has entries on,
+* the totals of the day, week and month of every day gtimelog has entries on
+  and of days without entries (see EMPTY_PROBES), which must come out as zero,
 * what gtimelog reads after rs-timelog has appended entries to a log file,
 * the bytes appended for entries that start with a time correction (10:30,
   -15, +N), at a fixed time of day, against gtimelog's parse_correction and
@@ -21,6 +26,7 @@ invalid UTF-8. rs-timelog is intentionally more robust there.
 import datetime
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -41,6 +47,14 @@ REQUIRED_FIXTURES = {
     "unsorted.txt",
     "virtual-midnight.txt",
 }
+
+# Days on which gtimelog has no entry, as offsets in days from the first and the
+# last day of a fixture. Besides every gap in between, these reach a day, a week
+# and a month with nothing in them, before and after the log. The oracle is
+# otherwise asked only about days it knows, so a program that invents or loses
+# totals for an empty period would go unnoticed.
+EMPTY_PROBES_BEFORE = (-1, -8, -40, -400)
+EMPTY_PROBES_AFTER = (1, 8, 40, 400)
 
 # Appended through the CLI first, a minute after the last entry of a fixture.
 # Without a new day there is no blank line to cover for a missing terminator of
@@ -216,6 +230,35 @@ CORRECTION_CASES = (
 )
 
 
+def empty_days(days):
+    """Days to ask about that have no entries: gaps and days around the log."""
+    first, last = min(days), max(days)
+    one_day = datetime.timedelta(days=1)
+    gaps = {
+        first + n * one_day
+        for n in range((last - first).days)
+        if first + n * one_day not in days
+    }
+    before = {first + datetime.timedelta(days=n) for n in EMPTY_PROBES_BEFORE}
+    after = {last + datetime.timedelta(days=n) for n in EMPTY_PROBES_AFTER}
+    return (gaps | before | after) - days
+
+
+def resolve_cli(name):
+    """Return the absolute path of the executable `name`, which must be a path."""
+    if not os.path.dirname(name):
+        sys.exit(
+            f"{name!r} has no directory part and would be searched for in PATH: "
+            f"give a path such as ./{name} or target/debug/{name}"
+        )
+    # Given a directory part, which() only checks that this very file can run
+    # (on Windows it also tries the extensions in PATHEXT).
+    found = shutil.which(name)
+    if found is None:
+        sys.exit(f"{name}: not an executable file")
+    return os.path.abspath(found)
+
+
 def load_gtimelog(path):
     """Load timelog.py on its own, without the package gtimelog."""
     spec = importlib.util.spec_from_file_location("gtimelog_reference", path)
@@ -262,6 +305,8 @@ class Comparison:
         self.gtimelog = gtimelog
         self.count = 0
         self.failed = 0
+        # How many windows with no work and no slacking were compared, by kind.
+        self.empty = {"day": 0, "week": 0, "month": 0}
 
     def check(self, where, expected, actual, sources=("expected", "got")):
         self.count += 1
@@ -280,20 +325,23 @@ class Comparison:
         return log
 
     def run_cli(self, command, path, vm, *arguments):
-        result = subprocess.run(
-            [
-                self.cli,
-                command,
-                "--file",
-                str(path),
-                "--virtual-midnight",
-                f"{vm:%H:%M}",
-                *arguments,
-            ],
-            capture_output=True,
-            encoding="utf-8",
-            timeout=60,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    self.cli,
+                    command,
+                    "--file",
+                    str(path),
+                    "--virtual-midnight",
+                    f"{vm:%H:%M}",
+                    *arguments,
+                ],
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            sys.exit(f"{self.cli} {command} on {path} did not run: {error}")
         if result.returncode != 0:
             sys.exit(
                 f"{self.cli} {command} failed on {path} "
@@ -302,10 +350,11 @@ class Comparison:
         return result.stdout
 
     def compare_totals(self, name, path, log):
-        """Compare the totals around every day gtimelog has entries on."""
+        """Compare the totals around every day gtimelog has entries on, and
+        around days it has none on."""
         vm = log.virtual_midnight
         days = {self.gtimelog.virtual_day(time, vm) for time, _ in log.items}
-        for date in sorted(days):
+        for date in sorted(days | empty_days(days)):
             output = self.run_cli(
                 "totals", path, vm, "--date", date.isoformat(), "--json"
             )
@@ -317,6 +366,8 @@ class Comparison:
             )
             for window, entries in windows:
                 work, slack = entries.totals()
+                if not work and not slack:
+                    self.empty[window] += 1
                 self.check(
                     f"{name}, virtual midnight {vm:%H:%M}, date {date}, "
                     f"{window} (work, slack)",
@@ -426,6 +477,7 @@ def main(arguments):
     if len(arguments) != 3:
         sys.exit("usage: compare.py <cli> <gtimelog_timelog.py> <fixtures-dir>")
     cli, module_path, fixtures_dir = arguments
+    cli = resolve_cli(cli)
     fixtures = sorted(pathlib.Path(fixtures_dir).glob("*.txt"))
     check_fixtures(fixtures)
 
@@ -443,6 +495,13 @@ def main(arguments):
     with tempfile.TemporaryDirectory() as directory:
         comparison.check_corrections(pathlib.Path(directory))
     print(f"time corrections: {comparison.count - count_before} comparisons")
+
+    # The probes would check nothing if no window of a kind came out empty.
+    uncovered = [kind for kind, n in comparison.empty.items() if n == 0]
+    if uncovered:
+        print(f"no empty {', '.join(uncovered)} was compared")
+        return 1
+    print(f"empty windows compared: {comparison.empty}")
 
     if comparison.failed:
         print(f"{comparison.failed} of {comparison.count} comparisons failed")
