@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use notify_debouncer_mini::notify::{self, RecommendedWatcher, RecursiveMode};
@@ -24,21 +24,13 @@ const LOCATE_EVERY: Duration = Duration::from_secs(2);
 /// was written with.
 const FILES_IGNORE_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
-/// Watches a log file until it is dropped.
+/// Watches a log file until it is dropped. The callback is dropped soon after,
+/// not necessarily before the drop returns.
 pub struct LogWatcher {
-    /// Dropping it tells the thread to end.
-    stop: Option<Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for LogWatcher {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
-            // The callback is gone when this returns.
-            let _ = thread.join();
-        }
-    }
+    /// Dropping it tells the thread to end. The thread is not waited for: it may
+    /// be stuck in a call to a file system that does not answer, and the drop
+    /// happens while the settings of the app are being changed.
+    _stop: Sender<()>,
 }
 
 type Callback<F> = Arc<Mutex<F>>;
@@ -68,14 +60,11 @@ pub fn watch_log(path: &Path, on_change: impl Fn() + Send + 'static) -> notify::
     let debouncer = watch_place(&place, &on_change)?;
     let (stop, stopped) = mpsc::channel();
     let path = path.to_path_buf();
-    let thread = thread::Builder::new()
+    thread::Builder::new()
         .name("log watcher".into())
         .spawn(move || keep_watching(&path, place, debouncer, &on_change, &stopped))
         .map_err(notify::Error::io)?;
-    Ok(LogWatcher {
-        stop: Some(stop),
-        thread: Some(thread),
-    })
+    Ok(LogWatcher { _stop: stop })
 }
 
 /// Where a log file is, as far as watching it is concerned.
@@ -447,6 +436,24 @@ mod tests {
         assert_called(&calls);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn notifies_on_changes_of_a_file_that_a_link_comes_to_point_at_later() {
+        let directory = TempDir::new().unwrap();
+        let elsewhere = directory.path().join("elsewhere");
+        let target = elsewhere.join("real.txt");
+        let log = directory.path().join("timelog.txt");
+        // The link leads nowhere yet, as the folder of the file is not there.
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+        let (_watcher, calls) = watch_path(&log);
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(&target, LINE).unwrap();
+        assert_called(&calls);
+        settle(&calls);
+        append(&target);
+        assert_called(&calls);
+    }
+
     #[test]
     fn notifies_when_a_folder_that_is_not_there_appears_with_the_log() {
         let directory = TempDir::new().unwrap();
@@ -489,6 +496,27 @@ mod tests {
     }
 
     #[test]
+    fn dropping_the_watcher_does_not_wait_for_a_callback_that_is_busy() {
+        let directory = TempDir::new().unwrap();
+        let folder = directory.path().join("gtimelog");
+        let (entered, inside) = channel();
+        let (release, held) = channel::<()>();
+        let watcher = watch_log(&folder.join("timelog.txt"), move || {
+            let _ = entered.send(());
+            // Busy for longer than the drop may take.
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        })
+        .unwrap();
+        // The watcher finds the folder, and the callback is called and stays in.
+        fs::create_dir(&folder).unwrap();
+        inside.recv_timeout(ARRIVAL).expect("no call");
+        let start = Instant::now();
+        drop(watcher);
+        assert!(start.elapsed() < Duration::from_secs(2), "the drop waited");
+        let _ = release.send(());
+    }
+
+    #[test]
     fn dropping_the_watcher_ends_the_watching() {
         let watched = watched(Some(LINE));
         drop(watched.watcher);
@@ -498,8 +526,6 @@ mod tests {
             watched.calls.recv_timeout(ARRIVAL),
             Err(RecvTimeoutError::Disconnected)
         );
-        append(&watched.log);
-        assert!(watched.calls.try_recv().is_err());
     }
 
     #[test]
