@@ -11,9 +11,7 @@ preserve important verification evidence in history. Do not renumber the rest.
 
 ## Bugs
 
-| ID     | Impact and evidence                                                                                                                                                                                                                                                           | Done when                                                                                                   |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| OP-004 | **File-watching gaps.** Cross-folder symlinks and missing/recreated folders need focus/reload or restart. Event file-name matching is also case-sensitive on all platforms. See [user limitations](usage.md#known-limitations) and [watch.rs](../app/src-tauri/src/watch.rs). | Target/folder recovery is exercised and handled; case-only path changes are tested on relevant filesystems. |
+No bug is open at present.
 
 ## Unverified checks
 
@@ -51,3 +49,5 @@ without a new decision.
 - OP-010 (2026-12-10): installs of downloaded release files are not checked.
 - OP-018, macOS part (2026-12-10): shortcuts are not checked on macOS. Windows is accepted.
 - OP-027 (2026-12-10): no native alternative to the isolated startup recipe is verified.
+- OP-004 (2026-12-14): file watching is not tried on Windows and macOS. It is handled and tested
+  on Linux, see [history](history/acceptance.md#file-watching-of-links-and-folders-2026-12-14).
