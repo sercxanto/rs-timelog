@@ -46,15 +46,34 @@ cargo build --locked -p timelog-cli
 tests/compat/run.sh "${CARGO_TARGET_DIR:-target}/debug/rs-timelog-cli"
 ```
 
-It needs Bash, system Python 3 and network access to pypi.org and files.pythonhosted.org. CI runs
-it on Linux. It downloads gtimelog 0.12.0,
-checks it against the checksum PyPI publishes and puts `timelog.py` into the git-ignored
-`tests/compat/.cache/`. For the log files in `tests/compat/fixtures` it compares the day, week and
-month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
-entries. It also compares time corrections byte for byte with gtimelog (the correction cases in
-`tests/compat/compare.py`), for each virtual midnight. Run it after any change to parsing, totals,
-time corrections or appending. The test passes the text to `rs-timelog-cli append` after `--`, which
-a text that starts with `-` (a correction like `-15 Mail`) needs.
+It needs Bash and system Python 3. The first run needs network access to files.pythonhosted.org;
+CI runs it on Linux. The harness has these policies:
+
+- **Pinned reference.** `tests/compat/fetch_gtimelog.py` holds the file name, URL and SHA-256 of the
+  gtimelog 0.12.0 wheel. Only bytes with that checksum are used, and a checksum mismatch fails at
+  once and is not tried again. The wheel is cached in the git-ignored `tests/compat/.cache/`; a
+  cached wheel with the right checksum needs no network at all. `timelog.py` is taken from it. To
+  move to another release, take the three values from its file list on PyPI, check them against
+  `https://pypi.org/pypi/gtimelog/<version>/json` and update `VERSION` too.
+- **Network failures.** A download is tried three times, pausing 2 and then 4 seconds, after a
+  connection error, a timeout, a short read, a 5xx or a 429. Any other HTTP status fails at once.
+  Failure ends with a short message and exit code 1, not a traceback.
+- **The program under test** is given as a path with a directory part, for example
+  `target/debug/rs-timelog-cli` or `./rs-timelog-cli`. A bare name is refused, because it would be
+  searched in `PATH` (on Windows also in the current directory), and so is a file that cannot run.
+  The path is made absolute before use.
+- **What is compared.** For the log files in `tests/compat/fixtures` it compares the day, week and
+  month totals of both programs, and checks what gtimelog reads after `rs-timelog-cli` has appended
+  entries. This includes days without entries: every gap in a log and days 1, 8, 40 and 400 days
+  before and after it, so that empty days, weeks and months must come out as zero in both. The run
+  fails if no empty window of one of the three kinds was compared. It also compares time corrections
+  byte for byte with gtimelog (the correction cases in `tests/compat/compare.py`), for each virtual
+  midnight.
+
+`tests/compat/run.sh` first runs `tests/compat/test_harness.py`, unit tests of these policies that
+need no network. Run the compatibility test after any change to parsing, totals, time corrections or
+appending. The test passes the text to `rs-timelog-cli append` after `--`, which a text that starts
+with `-` (a correction like `-15 Mail`) needs.
 
 ## End-to-end tests
 

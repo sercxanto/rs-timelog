@@ -243,3 +243,33 @@ Evidence from GitHub, collected on 2026-12-08.
   maintainer.
 
 No downloaded release file was installed for this record; that is still OP-010.
+
+## npm advisories and the compatibility harness 2026-12-14
+
+Closes OP-023 and OP-024. Evidence comes from the dev container only.
+
+- **OP-023, reviewed acceptance.** `npm audit --omit=dev` reports no finding. The full
+  `npm audit` reports 18 moderate findings, all in the WebdriverIO end-to-end tooling (none in
+  anything that ships with the app), and no high or critical one. They come from four packages:
+  `css-what` 6.2.2 (via `cheerio-select`), `minimatch` 10.2.6 (via `mocha`, `readdir-glob`) and
+  `glob` 13.0.7 (via `mocha`). The packages that pin them are at their latest releases: `mocha`
+  12.0.3, `archiver` 8.0.0 (needs `readdir-glob` ^3), `cheerio` 1.2.0 (needs `cheerio-select` ^2,
+  which needs `css-what` ^6) and every `@wdio/*` package. The fixes `npm audit` offers are downgrades
+  to `@wdio/cli` 8.46.0 and `@wdio/mocha-framework` 9.33.1. The advisories describe denial of
+  service through crafted glob patterns, selectors or HTML, and the tooling only reads patterns
+  and pages that this repository wrote, in tests run by developers and CI. They are accepted until
+  the parent packages move. The copies that could be updated within their ranges were: `minimatch`
+  11.0.9 → 11.0.13 and `glob` 14.0.6 → 14.0.9; `npm run lint`, `typecheck`, `test` and
+  `format:check` pass with them. The deprecated `whatwg-encoding` 3.1.1 comes from `cheerio` 1.2.0
+  through `encoding-sniffer` ^0.2.1; the successor `encoding-sniffer` 1.x uses `@exodus/bytes`, but
+  `cheerio` does not allow it yet. It is a test-only dependency and is accepted for the same reason.
+  This is a dated check of the npm lockfile, not a full dependency or Rust security audit.
+- **OP-024, harness policies.** [Testing](../testing.md#compatibility-test) states them: a pinned
+  wheel checksum instead of one fetched from PyPI at run time, three tries with pauses and a short
+  error message for network failures, a path with a directory part for the program under test, and
+  days, weeks and months without entries. `tests/compat/test_harness.py` tests the first three
+  without a network. A real run matched gtimelog in 5682 comparisons, up from 1440, among them 1431
+  empty days, 920 empty weeks and 319 empty months. A proxy that invented one minute in the month
+  of days with an empty day and week made 921 comparisons fail, which the old test could not see. Downloading with
+  the pinned URL, reusing the cache with the network refused, and failing after three tries without
+  a cache and without a network were each tried by hand.
