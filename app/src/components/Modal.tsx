@@ -87,7 +87,7 @@ export function Modal({
         onDismiss()
       }}
     >
-      <header className="dialog-header">
+      <div className="dialog-header">
         <h2 id={heading}>{title}</h2>
         <button
           type="button"
@@ -109,7 +109,7 @@ export function Modal({
             <path d="m4 4 8 8M12 4l-8 8" />
           </svg>
         </button>
-      </header>
+      </div>
       {alert && (
         <p role="alert" className="banner banner-error modal-alert">
           {alert}

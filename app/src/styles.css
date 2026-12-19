@@ -4,7 +4,7 @@
   --muted: #5f6672;
   --line: #d1d5db;
   /* Look of the controls: GNOME blue accent, uniform radii and control height. */
-  --accent: #3584e4; /* focus rings and other accents */
+  --accent: #1c71d8; /* focus rings and other accents; 3:1 or more on every surface */
   --accent-text: #1a5fb4; /* the accent as the colour of text, such as links */
   --accent-fill: #1c71d8; /* the suggested action; white text on it has 4.5:1 or more */
   --accent-fill-hover: #1a5fb4;
@@ -14,7 +14,7 @@
   --control: #f6f7f8;
   --control-hover: #e6e9ed;
   --control-active: #d6dbe1;
-  --control-border: #868c96;
+  --control-border: #767c86;
   --dialog-border: transparent;
   --radius: 6px;
   --radius-large: 12px;
@@ -50,7 +50,7 @@
     --control: #35373d;
     --control-hover: #43464d;
     --control-active: #52555d;
-    --control-border: #868c96;
+    --control-border: #a0a6b0;
     --dialog-border: var(--line);
     --shadow: 0 8px 28px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 50%);
     --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23e5e7eb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6'/%3E%3C/svg%3E");

@@ -32,7 +32,12 @@ describe('Modal', () => {
     const dialog = screen.getByRole('dialog', { name: 'Report' })
     const heading = screen.getByRole('heading', { name: 'Report', level: 2 })
     expect(dialog.contains(heading)).toBe(true)
-    expect(heading.parentElement?.matches('header.dialog-header')).toBe(true)
+    expect(heading.parentElement?.matches('div.dialog-header')).toBe(true)
+  })
+
+  it('adds_no_landmark_to_the_dialog', () => {
+    setup()
+    expect(screen.queryByRole('banner')).toBeNull()
   })
 
   it('close_button_dismisses_like_escape', async () => {
@@ -48,7 +53,7 @@ describe('Modal', () => {
 
   it('alert_follows_the_header', () => {
     setup({ alert: 'Something failed' })
-    const header = document.querySelector('header.dialog-header')!
+    const header = document.querySelector('div.dialog-header')!
     const alert = screen.getByRole('alert')
     expect(header.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
