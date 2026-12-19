@@ -553,6 +553,8 @@ a {
   resize: vertical;
   white-space: pre;
   font-family: ui-monospace, monospace;
+  /* The size the webview gives a text area, so that a report fits as before. */
+  font-size: 13px;
 }
 
 .report-actions {
