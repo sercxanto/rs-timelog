@@ -35,8 +35,8 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal className="report-dialog" title={text.about} onDismiss={onClose}>
-      {version && <p>{text.aboutVersion(version)}</p>}
+    <Modal className="report-dialog about-dialog" title={text.about} onDismiss={onClose}>
+      {version && <p className="about-version">{text.aboutVersion(version)}</p>}
       <p>{text.aboutText}</p>
       <p>
         {text.aboutInspired}{' '}

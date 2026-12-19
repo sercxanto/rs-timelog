@@ -153,6 +153,7 @@ export function ReportDialog({
       <div className="report-actions">
         <button
           type="button"
+          className="suggested-action"
           disabled={!report || exporting}
           onClick={() => void exportReport('copy')}
         >

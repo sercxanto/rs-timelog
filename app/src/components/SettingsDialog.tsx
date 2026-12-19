@@ -574,7 +574,11 @@ export function SettingsDialog({
           <button type="button" data-initial-focus onClick={cancel} disabled={operation !== null}>
             {labels.cancel}
           </button>
-          <button type="submit" disabled={operation !== null || !!blocked}>
+          <button
+            type="submit"
+            className="suggested-action"
+            disabled={operation !== null || !!blocked}
+          >
             {labels.save}
           </button>
         </div>

@@ -91,6 +91,7 @@ export function ArchiveDialog({
         </button>
         <button
           type="button"
+          className="suggested-action"
           disabled={running || preview?.kind !== 'due'}
           onClick={() => void archive()}
         >
