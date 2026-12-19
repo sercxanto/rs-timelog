@@ -105,7 +105,7 @@ the mise bootstrap version, also update the container download and CI pin.
 The README and user guide use real Linux app captures, with invented activities
 from [screenshot-timelog.txt](examples/screenshot-timelog.txt) and explicit English
 [settings](examples/screenshot-settings.toml). The current images were captured on
-2026-12-19 using the app sources at `a93543f31ce90ef3772a19c4004a4cea2b48d69f`;
+2026-12-19 using the app sources at `d3fd4d98a8a2f98f3f198bc5658f2ad59b728e63`;
 the subsequent changes before capture were documentation only.
 
 Use the Linux dev container with its existing E2E tools, `dbus-run-session`,

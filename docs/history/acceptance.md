@@ -280,7 +280,7 @@ Closes OP-029. Evidence comes from the dev container only.
 
 - The interface was restyled after GNOME: an accent colour, styled buttons, fields, selects and
   text areas that look alike on WebKitGTK and WebView2, and dialogs with a header row, a close
-  button (✕, "Close dialog") and rounded corners. Frontend unit tests (359), the Linux end-to-end
+  button (✕, "Close dialog") and rounded corners. Frontend unit tests (390), the Linux end-to-end
   tests (9) and the Linux review captures passed. The captures were made with
   `capture-screenshots.py --review`: 16 images of the main window, the menu and every dialog in
   light and dark mode, plus Settings in a 400 pixel wide window, each compared with the images from
@@ -288,6 +288,8 @@ Closes OP-029. Evidence comes from the dev container only.
   private Xtigervnc display with stand-ins for those two tools.
 - **Windows and macOS were not checked visually, by the owner's decision.** The look is the same
   CSS on every platform, but no native window was compared.
-- Lowest measured contrast from the colour values: 4.64:1 for text (4.5:1 required) and 3.04:1
-  for control borders and focus rings (3:1 required). White text on the main action's blue has
-  4.77:1, so that blue is `#1c71d8` rather than GNOME's `#3584e4` (3.77:1).
+- Lowest measured contrast, from the colour values on every surface they appear on (page, header,
+  controls, fields, warning, error and selection backgrounds): 4.51:1 for text (4.5:1 required) and
+  3.28:1 for control borders and focus rings (3:1 required). White text on the main action's blue
+  has 4.77:1, so that blue is `#1c71d8` rather than GNOME's `#3584e4` (3.77:1). A unit test
+  (`styles.test.ts`) holds these thresholds.
