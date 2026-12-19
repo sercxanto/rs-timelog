@@ -149,6 +149,7 @@ export const en = {
   copy: 'Copy',
   saveAs: 'Save…',
   close: 'Close',
+  closeDialog: 'Close dialog',
   work: (time: string) => `Work: ${time}`,
   slack: (time: string) => `Slacking: ${time}`,
   weekTime: (time: string) => `${time} this week`,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { archiveOldEntries, getArchivePreview } from '../api'
 import type { ArchivePreviewView } from '../bindings/ArchivePreviewView'
 import type { ArchiveResultView } from '../bindings/ArchiveResultView'
@@ -22,7 +22,6 @@ export function ArchiveDialog({
 }) {
   const language = useLanguage()
   const { archiveDialog: text } = useTexts()
-  const heading = useId()
   const [preview, setPreview] = useState<ArchivePreviewView | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -65,8 +64,7 @@ export function ArchiveDialog({
   }
 
   return (
-    <Modal className="archive-dialog" labelledBy={heading} onDismiss={cancel}>
-      <h2 id={heading}>{text.title}</h2>
+    <Modal className="archive-dialog" title={text.title} onDismiss={cancel}>
       {!preview && !problem && <p role="status">{text.loading}</p>}
       {problem && (
         <p role="alert" className="banner banner-error">

@@ -68,7 +68,6 @@ export function SettingsDialog({
   const language = useLanguage()
   const text = useTexts()
   const labels = text.preferences
-  const heading = useId()
   const goalHint = useId()
   const logChoices = useId()
   const monthsHint = useId()
@@ -233,8 +232,7 @@ export function SettingsDialog({
   }
 
   return (
-    <Modal className="settings-dialog" labelledBy={heading} onDismiss={cancel}>
-      <h2 id={heading}>{text.settings}</h2>
+    <Modal className="settings-dialog" title={text.settings} onDismiss={cancel}>
       {!original && !problem && <p role="status">{labels.loading}</p>}
       {original && (
         <>
