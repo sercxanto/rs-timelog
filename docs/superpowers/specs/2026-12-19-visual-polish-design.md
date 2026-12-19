@@ -1,6 +1,6 @@
 # Visual polish of the interface (OP-029)
 
-Short design for a small change. Status: approved by the owner on 2026-12-19.
+Short design for a small change. Status: approved by the owner on 2026-12-19; implemented on 2026-12-19.
 
 ## Intent
 

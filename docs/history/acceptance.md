@@ -273,3 +273,21 @@ Closes OP-023 and OP-024. Evidence comes from the dev container only.
   of days with an empty day and week made 921 comparisons fail, which the old test could not see. Downloading with
   the pinned URL, reusing the cache with the network refused, and failing after three tries without
   a cache and without a network were each tried by hand.
+
+## Visual polish of the interface 2026-12-19
+
+Closes OP-029. Evidence comes from the dev container only.
+
+- The interface was restyled after GNOME: an accent colour, styled buttons, fields, selects and
+  text areas that look alike on WebKitGTK and WebView2, and dialogs with a header row, a close
+  button (✕, "Close dialog") and rounded corners. Frontend unit tests (359), the Linux end-to-end
+  tests (9) and the Linux review captures passed. The captures were made with
+  `capture-screenshots.py --review`: 16 images of the main window, the menu and every dialog in
+  light and dark mode, plus Settings in a 400 pixel wide window, each compared with the images from
+  before the restyle. The container lacked `xvfb-run` and `xdotool`, so the captures ran on a
+  private Xtigervnc display with stand-ins for those two tools.
+- **Windows and macOS were not checked visually, by the owner's decision.** The look is the same
+  CSS on every platform, but no native window was compared.
+- Lowest measured contrast from the colour values: 4.64:1 for text (4.5:1 required) and 3.04:1
+  for control borders and focus rings (3:1 required). White text on the main action's blue has
+  4.77:1, so that blue is `#1c71d8` rather than GNOME's `#3584e4` (3.77:1).
