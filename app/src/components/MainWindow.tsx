@@ -33,7 +33,7 @@ import {
   useDocumentLanguage,
 } from '../i18n'
 import type { EntryDraft } from '../useEntryDraft'
-import { type AppendProblem, useLogView } from '../useLogView'
+import { useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
 import { AboutDialog } from './AboutDialog'
@@ -77,7 +77,6 @@ export function MainWindow({
   onUnavailable: () => void
 }) {
   const [applied, setApplied] = useState({ settings, generation: 0 })
-  const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
   // Refreshing or focusing the log must leave an action error visible.
   const [actionError, setActionError] = useState<ActionError | null>(null)
   const [query, setQuery] = useState('')
@@ -120,8 +119,6 @@ export function MainWindow({
           key={applied.generation}
           settings={applied.settings}
           draft={draft}
-          addProblem={addProblem}
-          setAddProblem={setAddProblem}
           actionError={actionError}
           setActionError={setActionError}
           initialQuery={query}
@@ -156,8 +153,6 @@ export function MainWindow({
 function LogWindow({
   settings,
   draft,
-  addProblem,
-  setAddProblem,
   actionError,
   setActionError,
   initialQuery,
@@ -172,8 +167,6 @@ function LogWindow({
 }: {
   settings: SettingsStatusView
   draft: EntryDraft
-  addProblem: AppendProblem | null
-  setAddProblem: (problem: AppendProblem | null) => void
   actionError: ActionError | null
   setActionError: (error: ActionError | null) => void
   initialQuery: string
@@ -188,6 +181,7 @@ function LogWindow({
 }) {
   const { language } = settings
   const text = catalogFor(language)
+  const { addProblem, setAddProblem } = draft
   const { view, displayedPeriod, selection, error, select, reload, add } = useLogView(
     setAddProblem,
     initialQuery,

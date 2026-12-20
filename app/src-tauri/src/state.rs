@@ -12,7 +12,7 @@ use timelog_core::{
 };
 use timelog_file::read_log;
 
-use crate::dto::{CommandError, MessageCode, MessageView};
+use crate::dto::{CommandError, MessageCode, MessageView, PreferenceFailure};
 use crate::log_cache::LogCache;
 use crate::settings_store::{self, SettingsLoad};
 use crate::watch::{self, LogWatcher};
@@ -56,21 +56,16 @@ impl Config {
     }
 
     pub(crate) fn read_settings(&self) -> (SettingsLoad, Option<settings_store::SettingsDocument>) {
-        if let Err(error) = self.check_settings_alias() {
-            return (
-                settings_store::read_failure(&self.settings_path, &error),
-                None,
-            );
+        if let Some(error) = self.settings_alias() {
+            return (SettingsLoad::Invalid(error), None);
         }
         settings_store::read_document(&self.settings_path)
     }
 
-    pub(crate) fn check_settings_alias(&self) -> io::Result<()> {
+    pub(crate) fn settings_alias(&self) -> Option<PreferenceFailure> {
         let active = self.active_log_path().ok();
-        match active.as_ref().or(self.previous_log_path.as_ref()) {
-            Some(log) => settings_store::ensure_distinct(&self.settings_path, log),
-            None => Ok(()),
-        }
+        let log = active.as_ref().or(self.previous_log_path.as_ref())?;
+        settings_store::existing_alias(&self.settings_path, log)
     }
 
     pub(crate) fn replace_settings(&mut self, load: SettingsLoad) {

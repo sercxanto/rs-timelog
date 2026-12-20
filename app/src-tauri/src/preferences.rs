@@ -167,23 +167,25 @@ fn autostart_status(backend: Option<&dyn Backend>) -> AutostartStatus {
 
 fn autostart_failure(
     backend: Option<&dyn Backend>,
-    path: &std::path::Path,
+    config: &Config,
     session: &Session,
     localized: MessageView,
     message: String,
 ) -> PreferenceError {
     let status = autostart_status(backend);
-    let saved = SettingsDocument::open(path)
-        .and_then(|document| document.settings())
-        .ok()
-        .map(|settings| settings.autostart);
+    let (load, _) = config.read_settings();
+    let saved = match load {
+        SettingsLoad::Loaded(settings) => Some(settings.autostart),
+        _ => None,
+    };
     PreferenceError::Autostart(Box::new(AutostartFailure {
         status,
         saved,
-        reload_required: session
-            .document
-            .as_ref()
-            .is_none_or(|doc| doc.check_current().is_err()),
+        reload_required: saved.is_none()
+            || session
+                .document
+                .as_ref()
+                .is_none_or(|doc| doc.check_current().is_err()),
         localized,
         message,
     }))
@@ -213,6 +215,9 @@ fn save_config(
         })));
     };
     let settings = changes.into_settings()?;
+    if let Some(issue) = config.settings_alias() {
+        return Err(PreferenceError::Conflict(Box::new(issue)));
+    }
     document.check_current()?;
     with_system_env(|env| check_unrelated_log(&config, &settings, env, confirm_unrelated))?;
     let requested = apply_saved_autostart || settings.autostart != document.settings()?.autostart;
@@ -255,11 +260,7 @@ fn save_config(
                 } => localized(Code::AutostartRollback, format!("{save}. {rollback}")),
             };
             return Err(autostart_failure(
-                backend,
-                &config.settings_path,
-                &session,
-                localized,
-                message,
+                backend, &config, &session, localized, message,
             ));
         }
     } else {
@@ -1017,6 +1018,56 @@ mod tests {
         assert_eq!(error.localized.code, Code::SettingsLogAlias);
         assert_eq!(fs::read_to_string(log).unwrap(), log_bytes);
         assert_eq!(fs::read_to_string(path).unwrap(), log_bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_old_log_does_not_prevent_repair() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "active.txt", "# synthetic log\n");
+        let log = state.log_path();
+        let path = state.lock().settings_path.clone();
+        fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&log).is_ok() {
+            return; // A privileged process can bypass file permissions.
+        }
+        assert!(read_preferences(&state, false, |_| {}).is_some());
+        fs::write(&path, "hours = 25\n").unwrap();
+        assert!(read_preferences(&state, false, |_| {}).is_none());
+        crate::commands::open_recovery_settings(&state, |opened| {
+            assert_eq!(opened, path.to_str().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let repaired = dir.path().join("repaired.txt");
+        fs::write(&path, config_for(&repaired)).unwrap();
+        with_system_env(|env| {
+            let startup = crate::commands::retry_config(&state, env, || panic!("import"));
+            assert!(matches!(startup, crate::dto::StartupState::Ready { .. }));
+        });
+        assert_eq!(state.log_path(), repaired);
+    }
+
+    #[test]
+    fn a_log_alias_created_during_editing_is_reported_as_a_save_conflict() {
+        let bytes = "2026-11-26 08:30: arrived\n";
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "active.txt", bytes);
+        let opened = open(&state);
+        let path = state.lock().settings_path.clone();
+        let log = state.log_path();
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&log, &path).unwrap();
+
+        let error = save_config(&state, opened.revision, opened.values).unwrap_err();
+        let PreferenceError::Conflict(failure) = error else {
+            panic!("expected a conflict, got {error:?}");
+        };
+        assert_eq!(failure.localized.code, Code::SettingsLogAlias);
+        assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(log).unwrap(), bytes);
     }
 
     #[test]

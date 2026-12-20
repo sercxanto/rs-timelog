@@ -160,12 +160,9 @@ pub(crate) fn open_recovery_settings(
     if config.settings_error.is_none() {
         return Err(failed("Settings recovery is inactive".to_owned()));
     }
-    config.check_settings_alias().map_err(|error| {
-        crate::settings_store::specific_issue(&error).map_or_else(
-            || failed(error.to_string()),
-            |issue| CommandError::io(issue.message.clone(), issue.localized.clone()),
-        )
-    })?;
+    if let Some(issue) = config.settings_alias() {
+        return Err(CommandError::io(issue.message, issue.localized));
+    }
     let text = path
         .to_str()
         .ok_or_else(|| failed("The path is not valid Unicode".to_owned()))?;

@@ -133,29 +133,29 @@ fn field_at(content: &str, offset: usize) -> Option<String> {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct Snapshot {
     target: PathBuf,
     content: String,
 }
 
 impl Snapshot {
-    fn read(path: &Path) -> io::Result<Option<Self>> {
+    fn target(path: &Path) -> io::Result<Option<PathBuf>> {
         match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            other => {
-                other?;
-            }
+            Ok(_) => fs::canonicalize(path).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         }
-        let target = fs::canonicalize(path)?;
-        if fs::metadata(&target)?.is_dir() {
+    }
+
+    fn read_content(target: &Path) -> io::Result<String> {
+        if fs::metadata(target)?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 target.display().to_string(),
             ));
         }
-        let content = fs::read_to_string(&target)?;
-        Ok(Some(Self { target, content }))
+        fs::read_to_string(target)
     }
 }
 
@@ -184,7 +184,12 @@ impl SettingsDocument {
     }
 
     fn read(path: &Path) -> io::Result<(Settings, Self)> {
-        let original = Snapshot::read(path)?;
+        let original = Snapshot::target(path)?
+            .map(|target| {
+                let content = Snapshot::read_content(&target)?;
+                Ok::<_, io::Error>(Snapshot { target, content })
+            })
+            .transpose()?;
         let document = Self {
             path: path.to_owned(),
             original,
@@ -253,9 +258,9 @@ impl SettingsDocument {
         ensure_distinct(&opened.path, &old_log)?;
         ensure_distinct(&opened.path, &new_log)?;
         let text = settings.to_toml().map_err(invalid)?;
-        let current = opened.current_snapshot()?;
+        let current = opened.current_target()?;
         let existing = current.is_some();
-        let target = current.map_or_else(|| opened.path.clone(), |file| file.target);
+        let target = current.unwrap_or_else(|| opened.path.clone());
         let parent = target
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -280,24 +285,34 @@ impl SettingsDocument {
     }
 
     pub(crate) fn check_current(&self) -> io::Result<()> {
-        self.current_snapshot().map(|_| ())
+        self.current_target().map(|_| ())
     }
 
-    fn current_snapshot(&self) -> io::Result<Option<Snapshot>> {
-        match Snapshot::read(&self.path) {
-            Ok(current) if current == self.original => return Ok(current),
-            Ok(_) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::InvalidData
-                        | io::ErrorKind::NotFound
-                        | io::ErrorKind::IsADirectory
-                        | io::ErrorKind::NotADirectory
-                ) => {}
-            Err(e) => return Err(e),
-        }
-        Err(io::Error::new(
+    fn current_target(&self) -> io::Result<Option<PathBuf>> {
+        let verify = || {
+            let target = Snapshot::target(&self.path)?;
+            match (&self.original, &target) {
+                (None, None) => Ok(target),
+                (Some(original), Some(path))
+                    if original.target == *path
+                        && Snapshot::read_content(path)? == original.content =>
+                {
+                    Ok(target)
+                }
+                _ => Err(self.conflict()),
+            }
+        };
+        verify().map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidData
+            | io::ErrorKind::NotFound
+            | io::ErrorKind::IsADirectory
+            | io::ErrorKind::NotADirectory => self.conflict(),
+            _ => error,
+        })
+    }
+
+    fn conflict(&self) -> io::Error {
+        io::Error::new(
             io::ErrorKind::AlreadyExists,
             PreferenceFailure {
                 message: format!(
@@ -307,12 +322,46 @@ impl SettingsDocument {
                 localized: MessageView::new(Code::PreferenceConflict)
                     .with_path(self.path.display()),
             },
-        ))
+        )
     }
 }
 
+#[cfg(unix)]
+fn same_existing_file(settings: &Path, log: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let settings = fs::metadata(settings)?;
+    let log = fs::metadata(log)?;
+    Ok(settings.dev() == log.dev() && settings.ino() == log.ino())
+}
+
+#[cfg(not(unix))]
+fn same_existing_file(settings: &Path, log: &Path) -> io::Result<bool> {
+    same_file::is_same_file(settings, log)
+}
+
+fn alias_failure(settings: &Path, log: &Path) -> PreferenceFailure {
+    PreferenceFailure {
+        message: format!(
+            "settings and log refer to the same file: {}",
+            settings.display()
+        ),
+        localized: MessageView::new(Code::SettingsLogAlias)
+            .with_field("log-file")
+            .with_path(settings.display())
+            .with_value(log.display().to_string()),
+    }
+}
+
+/// Reading or opening settings only needs to reject known aliases. An
+/// inaccessible log must still allow changing the settings to use another.
+pub(crate) fn existing_alias(settings: &Path, log: &Path) -> Option<PreferenceFailure> {
+    (settings == log || same_existing_file(settings, log).unwrap_or(false))
+        .then(|| alias_failure(settings, log))
+}
+
 pub fn ensure_distinct(settings: &Path, log: &Path) -> io::Result<()> {
-    let same = match same_file::is_same_file(settings, log) {
+    let same = match same_existing_file(settings, log) {
         Ok(result) => result,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             settings == log || crate::report::is_log_path(settings, log.to_owned())?
@@ -320,16 +369,7 @@ pub fn ensure_distinct(settings: &Path, log: &Path) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     if same {
-        return Err(invalid_issue(PreferenceFailure {
-            message: format!(
-                "settings and log refer to the same file: {}",
-                settings.display()
-            ),
-            localized: MessageView::new(Code::SettingsLogAlias)
-                .with_field("log-file")
-                .with_path(settings.display())
-                .with_value(log.display().to_string()),
-        }));
+        return Err(invalid_issue(alias_failure(settings, log)));
     }
     Ok(())
 }
@@ -685,6 +725,26 @@ mod tests {
             assert_eq!(fs::read(&target).unwrap(), bytes);
             assert_eq!(fs::read(&log).unwrap(), bytes);
             assert_eq!(fs::read_link(&link).unwrap(), log);
+        }
+
+        #[test]
+        fn a_redirected_settings_link_conflicts_before_reading_the_new_target() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let (dir, target) = settings_file(b"hours = 7\n");
+            let link = dir.path().join("link.toml");
+            symlink(&target, &link).unwrap();
+            let document = SettingsDocument::open(&link).unwrap();
+            let other = dir.path().join("other.toml");
+            fs::write(&other, b"hours = 7\n").unwrap();
+            fs::set_permissions(&other, fs::Permissions::from_mode(0o000)).unwrap();
+            fs::remove_file(&link).unwrap();
+            symlink(&other, &link).unwrap();
+
+            assert_eq!(
+                document.check_current().unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
         }
 
         #[test]

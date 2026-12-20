@@ -33,6 +33,20 @@ vi.mock('./api')
 
 const entryField = () => screen.queryByRole('combobox', { name: 'New entry' })
 
+const recoveryState = {
+  kind: 'recovery',
+  language: 'en',
+  path: '/config/settings.toml',
+  error: {
+    code: 'settingsInvalidField',
+    path: '/config/settings.toml',
+    field: 'hours',
+    line: 4,
+    value: null,
+    detail: null,
+  },
+} as const
+
 describe('App', () => {
   // What the main window listens to.
   beforeEach(() => {
@@ -74,19 +88,7 @@ describe('App', () => {
   ] as const)(
     'offers settings recovery in %s without reading a log before repair',
     async (language, open, retry, quit, diagnostic) => {
-      const recovery = {
-        kind: 'recovery',
-        language,
-        path: '/config/settings.toml',
-        error: {
-          code: 'settingsInvalidField',
-          path: '/config/settings.toml',
-          field: 'hours',
-          line: 4,
-          value: null,
-          detail: null,
-        },
-      } as const
+      const recovery = { ...recoveryState, language }
       vi.mocked(getStartupState).mockResolvedValue(recovery)
       vi.mocked(openSettingsFile).mockRejectedValue(new Error('editor unavailable'))
       vi.mocked(quitApp).mockResolvedValue(undefined)
@@ -156,21 +158,7 @@ describe('App', () => {
       await act(async () => late.resolve(logView({ periodLabel: 'Stale log' })))
       expect(screen.queryByText('Stale log')).toBeNull()
 
-      await act(async () =>
-        current.resolve({
-          kind: 'recovery',
-          language: 'en',
-          path: '/config/settings.toml',
-          error: {
-            code: 'settingsInvalidField',
-            path: '/config/settings.toml',
-            field: 'hours',
-            line: 4,
-            value: null,
-            detail: null,
-          },
-        }),
-      )
+      await act(async () => current.resolve(recoveryState))
       expect(entryField()).toBeNull()
       vi.mocked(getLogView).mockResolvedValue(logView())
       await user.click(await screen.findByRole('button', { name: 'Retry' }))
@@ -179,6 +167,52 @@ describe('App', () => {
       expect(addEntry).not.toHaveBeenCalled()
     },
   )
+
+  it('keeps a late warning about a written entry through settings recovery', async () => {
+    const ready = { kind: 'ready', settings: settingsStatus() } as const
+    const writing = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(getStartupState).mockResolvedValueOnce(ready).mockResolvedValue(recoveryState)
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    vi.mocked(reloadPreferences).mockResolvedValue(null)
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    vi.mocked(retrySettings).mockResolvedValue(ready)
+    vi.mocked(addEntry).mockReturnValue(writing.promise)
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('heading', { name: '2026-11-26' })
+    await user.type(entryField()!, 'Written{Enter}')
+    expect(addEntry).toHaveBeenCalledExactlyOnceWith('Written')
+    await user.type(entryField()!, 'Next draft')
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Settings…' }))
+    await user.click(await screen.findByRole('button', { name: 'Reload settings' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+
+    await act(async () =>
+      writing.resolve({
+        view: null,
+        problem: null,
+        warnings: [
+          {
+            code: 'appendWrittenNotSynced',
+            path: '/logs/timelog.txt',
+            detail: null,
+            field: null,
+            value: null,
+          },
+        ],
+      }),
+    )
+    await user.click(retry)
+    const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    expect(field.value).toBe('Next draft')
+    expect(
+      screen.getByText(
+        'The entry was added to /logs/timelog.txt, but the system could not confirm that it is safely on disk.',
+      ),
+    ).toBeTruthy()
+    expect(addEntry).toHaveBeenCalledOnce()
+  })
 
   it('goes_from_the_first_start_to_the_main_window', async () => {
     vi.mocked(getStartupState).mockResolvedValueOnce({

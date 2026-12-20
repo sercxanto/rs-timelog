@@ -1,8 +1,10 @@
 import { useState, useRef } from 'react'
+import type { AppendProblem } from './useLogView'
 
-/** The user's draft and append outcome survive a switch to another log. */
+/** The user's draft and append outcome survive log switches and settings recovery. */
 export function useEntryDraft() {
   const [text, setText] = useState('')
+  const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
   // Why the last submit failed, and the text it did not add if the field holds
   // other text by now. `maybeWritten` says that it may be in the file after all.
   const [failure, setFailure] = useState<{
@@ -45,7 +47,7 @@ export function useEntryDraft() {
       pending.current = false
     }
   }
-  return { text, failure, current, put, submit }
+  return { text, failure, addProblem, setAddProblem, current, put, submit }
 }
 
 export type EntryDraft = ReturnType<typeof useEntryDraft>
