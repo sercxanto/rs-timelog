@@ -9,7 +9,7 @@ RUN apt-get update \
 FROM mcr.microsoft.com/devcontainers/base:1-bookworm
 
 ARG LLVM_VERSION=19
-ARG MISE_VERSION=2026.11.14
+ARG MISE_VERSION=2026.12.14
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -45,8 +45,8 @@ COPY --from=nsis-headers /usr/share/nsis/Include/Win/RestartManager.nsh /usr/sha
 # Install only the bootstrap executable in the image, outside the tool volume.
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
-        amd64) arch=x64; sha=fdf945a962cd4a3217f8f6bc8d6bbbbd1c600d0b252cbd05f87652887e020baa ;; \
-        arm64) arch=arm64; sha=073ce6409e68b875251c9bfc3d697568d8039f8008ee5c78a5fe08ca7e68ad51 ;; \
+        amd64) arch=x64; sha=36c2132109d8edefa142736e6d1cce12b7dcf590c46bbe48c9a8e5da890de598 ;; \
+        arm64) arch=arm64; sha=25c5d2907d658e1dc9d31f04a12c96b816f87536796ace07f6192e304e0750ed ;; \
         *) exit 1 ;; \
     esac; \
     archive="mise-v${MISE_VERSION}-linux-${arch}.tar.xz"; \

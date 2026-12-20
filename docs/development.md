@@ -6,7 +6,7 @@ Run commands from the repository root unless a command or section says otherwise
 
 ## Development environment
 
-Use [mise](https://mise.jdx.dev/getting-started.html) 2026.11.14 or newer. It installs the Node.js
+Use [mise](https://mise.jdx.dev/getting-started.html) 2026.12.14 or newer. It installs the Node.js
 version from `mise.toml` and uses rustup to install the compiler and components in
 `rust-toolchain.toml`. It can reuse an existing rustup or install it if needed. `mise.lock` and the
 profile lockfiles are shared with CI.
