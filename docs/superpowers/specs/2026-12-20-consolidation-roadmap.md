@@ -1,0 +1,60 @@
+# Consolidation before the first release
+
+The goal is to make rs-timelog easier to maintain while keeping its features.
+This roadmap records decisions for future work. The [version 1 design](2026-11-26-rs-timelog-design.md)
+and [log file rules](../../../CONTRIBUTING.md#rules-for-the-log-file) remain in force.
+Each package documents any changes to those commitments in its own design.
+
+## Approaches
+
+A purely internal cleanup would remove redundant code but leave complicated
+recovery rules in place. A broader product review would reopen the feature set.
+We chose internal cleanup plus targeted changes to behavior where a simpler
+rule can safely replace special cases.
+
+Prefer one way to do each job. Explain what complexity disappears and which
+user-visible behavior changes. Keep tests for real outcomes, including data
+protection and gtimelog compatibility. Retire tests for deliberately removed
+behavior alongside the code.
+
+## Order of work
+
+Each package gets its own design, implementation plan, checks and pull request.
+Keep the application releasable after each merge. Revisit the next package
+against the code as it stands then.
+
+1. **Settings** — simplify validation, loading, saving and conflict detection.
+2. **Login startup** — let the operating system own the setting and review the platform code.
+3. **Rust and frontend interface** — review redundant responses, types and error messages.
+4. **File watching and cache** — review when the app reads the log and updates the display.
+5. **Frontend** — simplify component state and event handling.
+6. **Development environment** — review the dev container, toolchain and optional agent skills.
+7. **CI and tests** — review overlapping checks, builds and release procedures.
+
+## Decisions for the first two packages
+
+### 1. Settings
+
+- At startup, a missing settings file starts first-run setup. Invalid or
+  unreadable settings show only a recovery screen with actions to open the
+  settings file, retry or quit. Leave the file intact and open no log until
+  settings are valid. See the [package 1 design](2026-12-20-settings-consolidation-design.md).
+- The app owns `settings.toml`. Users may edit it manually. On save, write
+  the complete configuration through a temporary file. Report unknown keys
+  before saving. Saving discards them, comments and custom formatting.
+- Compare file contents with the copy read when the dialog opened or last
+  reloaded. If they differ, refuse to overwrite and offer to reload.
+  Keep the separate protection against settings and log paths referring
+  to the same file.
+- These decisions apply to the settings file only. Keep the existing login
+  startup behavior working until package 2.
+
+### 2. Login startup
+
+Read and change the actual operating system registration. Remove the duplicate
+preference from `settings.toml` and the need to reconcile two states. Respect
+changes made outside the app. Decide how to handle existing files containing
+`autostart` and which platform mechanisms to keep in this package's design.
+
+Packages 3 through 7 are review topics. No specific behavior changes have
+been agreed for them.

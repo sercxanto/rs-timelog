@@ -17,6 +17,7 @@ export const application = path.resolve(
 /** The environment variable telling the specs where the log file is. */
 export const LOG_FILE_VARIABLE = 'RS_TIMELOG_E2E_LOG'
 export const ALTERNATE_LOG_VARIABLE = 'RS_TIMELOG_E2E_ALTERNATE_LOG'
+export const SETTINGS_FILE_VARIABLE = 'RS_TIMELOG_E2E_SETTINGS'
 
 /**
  * Throws unless the end-to-end tests can run here. There is no WebDriver for
@@ -140,6 +141,7 @@ function writeSettings(folder: string, content: string): void {
   if (existing) fs.renameSync(file, backup)
   written = { file, backup: existing ? backup : null, folder: madeFolder }
   fs.writeFileSync(file, content, { flag: 'wx' })
+  process.env[SETTINGS_FILE_VARIABLE] = file
 }
 
 /**

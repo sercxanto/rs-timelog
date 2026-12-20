@@ -32,17 +32,11 @@ pub(crate) fn report_at(
     request: ReportRequest,
     now: NaiveDateTime,
 ) -> Result<ReportView, CommandError> {
-    let (path, vm, style, name, language) = {
-        let config = state.lock();
-        let settings = &config.settings;
-        (
-            config.log_path(),
-            settings.virtual_midnight,
-            request.style.map_or(settings.report_style, Into::into),
-            settings.name.clone(),
-            config.language(),
-        )
-    };
+    let config = state.lock();
+    let path = config.active_log_path()?;
+    let settings = &config.settings;
+    let vm = settings.virtual_midnight;
+    let style = request.style.map_or(settings.report_style, Into::into);
     let range = match request.range {
         ReportRangeView::Period { period, date } => ReportRange::Period {
             period: period.into(),
@@ -63,13 +57,20 @@ pub(crate) fn report_at(
         }
     };
     let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
-    let report =
-        render_report(&log.entries, range, vm, style, &name, language).map_err(|error| {
-            CommandError::io(
-                error.to_string(),
-                MessageView::new(Code::ReportInvalidRange),
-            )
-        })?;
+    let report = render_report(
+        &log.entries,
+        range,
+        vm,
+        style,
+        &settings.name,
+        config.language(),
+    )
+    .map_err(|error| {
+        CommandError::io(
+            error.to_string(),
+            MessageView::new(Code::ReportInvalidRange),
+        )
+    })?;
     Ok(ReportView {
         text: report.text,
         suggested_file_name: report.suggested_file_name,
@@ -92,7 +93,12 @@ pub async fn save_report(
     state: State<'_, AppState>,
     report: ReportView,
 ) -> Result<bool, CommandError> {
-    let (title, filter) = match state.lock().language() {
+    let language = {
+        let config = state.lock();
+        config.active_log_path()?;
+        config.language()
+    };
+    let (title, filter) = match language {
         timelog_core::Language::En => ("Save report", "Text files"),
         timelog_core::Language::De => ("Bericht speichern", "Textdateien"),
     };
@@ -136,6 +142,9 @@ pub(crate) fn export_report(
     let Some(path) = path else {
         return Ok(false);
     };
+    // The picker has closed. Keep settings stable through publication.
+    let config = state.lock();
+    let active_log = config.active_log_path()?;
     let failed = |error: io::Error| {
         CommandError::io(
             format!("Could not save {}: {error}", path.display()),
@@ -153,9 +162,7 @@ pub(crate) fn export_report(
     let folder = fs::canonicalize(parent_folder(&path)).map_err(&failed)?;
     let destination = folder.join(file_name);
 
-    // The dialog has closed. Keep these settings stable while checking and writing.
-    let config = state.lock();
-    if is_log_path(&destination, config.log_path()).map_err(&failed)? {
+    if is_log_path(&destination, active_log).map_err(&failed)? {
         return Err(CommandError::io(
             "Choose a different file name. The report cannot be saved as the log file.",
             MessageView::new(Code::ReportPathIsLog).with_path(path.display()),
@@ -269,7 +276,7 @@ mod tests {
             },
             settings_path: directory.join("settings.toml"),
             settings_error: None,
-            log_file_unknown: false,
+            previous_log_path: None,
             first_start: None,
         })
     }

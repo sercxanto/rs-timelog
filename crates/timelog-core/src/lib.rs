@@ -38,8 +38,7 @@ pub use paths::{
 };
 pub use report::{Report, ReportError, ReportRange, render_report};
 pub use settings::{
-    ARCHIVE_FOLDER_NAME, DEFAULT_ARCHIVE_MONTHS, DetailLevel, LogFileEntry, ReportStyle, Settings,
-    SettingsError, salvage_log_file,
+    ARCHIVE_FOLDER_NAME, DEFAULT_ARCHIVE_MONTHS, DetailLevel, ReportStyle, Settings, SettingsError,
 };
 pub use time::{
     DEFAULT_VIRTUAL_MIDNIGHT, DateRange, Direction, Period, Window, format_hhmm, format_timestamp,

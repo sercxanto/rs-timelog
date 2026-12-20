@@ -408,6 +408,12 @@ impl From<timelog_core::Language> for LanguageView {
 pub enum StartupState {
     /// There are no settings yet: the user is to choose the log file.
     FirstStart { info: FirstStartInfo },
+    /// Settings must be repaired before the log can be used.
+    Recovery {
+        path: String,
+        error: MessageView,
+        language: LanguageView,
+    },
     /// The main window.
     Ready { settings: SettingsStatusView },
 }
@@ -418,15 +424,9 @@ pub enum StartupState {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SettingsStatusView {
-    /// Why the settings file cannot be used, if it cannot.
-    pub error: Option<String>,
-    /// Whether new entries are refused, as the settings file cannot be used and
-    /// does not tell which log file to use.
-    pub adding_disabled: bool,
     /// The log file in use.
     pub log_path: String,
     pub language: LanguageView,
-    pub error_message: Option<MessageView>,
 }
 
 /// What the dialog of the first start shows.
@@ -485,7 +485,6 @@ pub enum MessageCode {
     /// An interrupted archiving needs the user, so nothing is appended. `path`
     /// is the backup of the log file.
     AppendArchiveInterrupted,
-    AppendBlocked,
     AppendEmptyText,
     AppendLineBreak,
     AppendMaybeWritten,
@@ -523,6 +522,7 @@ pub enum MessageCode {
     /// The log file is UTF-16 text. `path` is the log file.
     ArchiveRefusedUtf16,
     FirstStartAlreadyCompleted,
+    FirstStartPending,
     FirstStartCreateLog,
     FirstStartNotAbsolute,
     FirstStartNotFile,
@@ -538,6 +538,7 @@ pub enum MessageCode {
     LogPathNotUnicode,
     OpenLog,
     OpenLogPathNotUnicode,
+    OpenSettings,
     OpenLink,
     AutostartStatusRead,
     AutostartChange,
@@ -576,6 +577,9 @@ pub struct MessageView {
     pub value: Option<String>,
     pub detail: Option<String>,
     pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<usize>,
 }
 
 impl MessageView {
@@ -586,6 +590,7 @@ impl MessageView {
             value: None,
             detail: None,
             field: None,
+            line: None,
         }
     }
 
@@ -766,10 +771,7 @@ pub struct Preferences {
     /// file in the saved settings.
     pub default_archive_folder: String,
     pub status: SettingsStatusView,
-    pub document_error: Option<String>,
-    pub document_error_message: Option<MessageView>,
     pub unknown_keys: Vec<String>,
-    pub missing: bool,
 }
 
 #[derive(Debug, Serialize, TS)]

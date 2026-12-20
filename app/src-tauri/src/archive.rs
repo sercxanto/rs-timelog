@@ -24,7 +24,7 @@ use timelog_file::{
     recover_archiving,
 };
 
-use crate::commands::{append_blocked, now, read_error};
+use crate::commands::{now, read_error};
 use crate::dto::{
     ArchiveDueView, ArchivePreviewView, ArchiveResultView, CommandError, MessageCode as Code,
     MessageView,
@@ -42,17 +42,13 @@ struct Target {
 
 /// What `config` says about where to archive, if archiving is on and possible.
 fn target(config: &Config) -> Result<Target, CommandError> {
+    let log = config.active_log_path()?;
     if !config.settings.archive {
         return Err(CommandError::io(
             "Archiving is not turned on in the settings.",
             MessageView::new(Code::ArchiveDisabled),
         ));
     }
-    // As for appending, which the settings file may leave open.
-    if config.log_file_unknown {
-        return Err(append_blocked(config));
-    }
-    let log = config.log_path();
     let dir = with_system_env(|env| resolve_archive_dir(&config.settings, &log, env)).map_err(
         |error| {
             let configured = config
@@ -250,9 +246,8 @@ pub(crate) fn dismiss_interruption(state: &AppState) -> Result<(), CommandError>
 /// without waiting for that program.
 #[tauri::command(async)]
 pub fn open_archive_folder(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
-    // Only the settings are looked at, so the lock is not kept while another
-    // program is started.
-    let dir = target(&state.lock())?.dir;
+    let config = state.lock();
+    let dir = target(&config)?.dir;
     open_folder(&dir, |path| {
         #[cfg(target_os = "linux")]
         if let Some(result) = crate::linux_webkit::open_host_log(&path) {
@@ -394,7 +389,7 @@ pub(crate) mod test_support {
             },
             settings_path: PathBuf::from("settings.toml"),
             settings_error: None,
-            log_file_unknown: false,
+            previous_log_path: None,
             first_start: None,
         }
     }
@@ -624,21 +619,6 @@ mod tests {
         ] {
             assert_eq!(error.localized.code, Code::ArchiveDisabled);
             assert_eq!(error.kind, CommandErrorKind::Io);
-        }
-        assert_eq!(fs::read_to_string(log).unwrap(), LOG);
-        assert!(!directory.path().join("archive").exists());
-    }
-
-    #[test]
-    fn the_commands_fail_while_the_log_file_is_unknown() {
-        let (directory, log, state) = setup();
-        state.lock().log_file_unknown = true;
-        for error in [
-            archive_preview_at(&state, dec_8()).unwrap_err(),
-            archive_old_entries_at(&state, dec_8()).unwrap_err(),
-            dismiss_interruption(&state).unwrap_err(),
-        ] {
-            assert_eq!(error.localized.code, Code::AppendBlocked);
         }
         assert_eq!(fs::read_to_string(log).unwrap(), LOG);
         assert!(!directory.path().join("archive").exists());

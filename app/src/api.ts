@@ -24,6 +24,14 @@ export function getStartupState(): Promise<StartupState> {
   return invoke('get_startup_state')
 }
 
+export function retrySettings(): Promise<StartupState> {
+  return invoke('retry_settings')
+}
+
+export function openSettingsFile(): Promise<void> {
+  return invoke('open_settings_file')
+}
+
 /** Saves the settings of the first start with the log file chosen. */
 export function completeFirstStart(
   choice: FirstStartChoice,
@@ -144,7 +152,7 @@ export function onWindowFocus(cb: () => void): Promise<() => void> {
   })
 }
 
-export function getPreferences(): Promise<Preferences> {
+export function getPreferences(): Promise<Preferences | null> {
   return invoke('get_preferences')
 }
 
@@ -172,8 +180,10 @@ export function savePreferences(
   }).then(applyPreferences)
 }
 
-export function reloadPreferences(): Promise<Preferences> {
-  return invoke<Preferences>('reload_preferences').then(applyPreferences)
+export function reloadPreferences(): Promise<Preferences | null> {
+  return invoke<Preferences | null>('reload_preferences').then(
+    (applied) => applied && applyPreferences(applied),
+  )
 }
 
 export function getDesktopPlatform(): Promise<string> {

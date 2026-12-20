@@ -1,7 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { $, browser, expect } from '@wdio/globals'
-import { ALTERNATE_LOG_VARIABLE, application, LOG_FILE_VARIABLE, timestamp } from '../sandbox.ts'
+import {
+  ALTERNATE_LOG_VARIABLE,
+  application,
+  LOG_FILE_VARIABLE,
+  SETTINGS_FILE_VARIABLE,
+  timestamp,
+} from '../sandbox.ts'
 
 // The tests run one after the other against the same app and log file.
 
@@ -169,6 +175,34 @@ describe('rs-timelog', () => {
     expect(second.status).toBe(0)
     expect(await browser.getTitle()).toBe('rs-timelog')
   })
+  it('recovers from invalid settings without losing the entry draft or touching either log', async () => {
+    const settings = process.env[SETTINGS_FILE_VARIABLE]
+    const alternate = process.env[ALTERNATE_LOG_VARIABLE]
+    if (!settings || !alternate) throw new Error('The sandbox paths are missing.')
+    const originalSettings = fs.readFileSync(settings)
+    const originalLog = fs.readFileSync(logFile())
+    const originalAlternate = fs.readFileSync(alternate)
+
+    await entryField().setValue('Review')
+    try {
+      fs.writeFileSync(settings, Buffer.concat([originalSettings, Buffer.from('hours = 25\n')]))
+      await chooseFromMenu('Settings…')
+      await expect($('button=Open settings file')).toBeDisplayed()
+      await expect($('button=Retry')).toBeDisplayed()
+      await expect($('button=Quit')).toBeDisplayed()
+      await expect(entries()).not.toExist()
+      await expect(entryField()).not.toExist()
+    } finally {
+      fs.writeFileSync(settings, originalSettings)
+    }
+    await $('button=Retry').click()
+    await expect(entries()).toBeDisplayed()
+    await expect(entryField()).toHaveValue('Review')
+    expect(fs.readFileSync(logFile())).toEqual(originalLog)
+    expect(fs.readFileSync(alternate)).toEqual(originalAlternate)
+    await entryField().clearValue()
+  })
+
   it('switches the log in Settings, localizes reports, and keeps both preferences after restart', async () => {
     const alternate = process.env[ALTERNATE_LOG_VARIABLE]
     if (!alternate) throw new Error(`${ALTERNATE_LOG_VARIABLE} is not set.`)

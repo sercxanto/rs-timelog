@@ -1,23 +1,51 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  addEntry,
   completeFirstStart,
   getDesktopPlatform,
   getLogView,
+  getPreferences,
+  getSuggestions,
+  reloadPreferences,
   getFooter,
   getStartupState,
   onLogChanged,
   onMenuAction,
   onWindowFocus,
+  openSettingsFile,
+  quitApp,
+  retrySettings,
 } from './api'
 import { App, STARTUP_HINT_DELAY_MS } from './App'
-import { logView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
+import {
+  logView,
+  deferred,
+  firstStartInfo,
+  footerView,
+  preferences,
+  settingsStatus,
+} from './testData'
 import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
 
 const entryField = () => screen.queryByRole('combobox', { name: 'New entry' })
+
+const recoveryState = {
+  kind: 'recovery',
+  language: 'en',
+  path: '/config/settings.toml',
+  error: {
+    code: 'settingsInvalidField',
+    path: '/config/settings.toml',
+    field: 'hours',
+    line: 4,
+    value: null,
+    detail: null,
+  },
+} as const
 
 describe('App', () => {
   // What the main window listens to.
@@ -27,6 +55,7 @@ describe('App', () => {
     vi.mocked(onLogChanged).mockResolvedValue(() => {})
     vi.mocked(onWindowFocus).mockResolvedValue(() => {})
     vi.mocked(getFooter).mockResolvedValue(footerView())
+    vi.mocked(getSuggestions).mockResolvedValue([])
   })
 
   it('shows_nothing_of_either_window_until_the_state_is_known', () => {
@@ -47,16 +76,142 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
   })
 
-  it('passes_the_settings_on_to_the_main_window', async () => {
-    vi.mocked(getStartupState).mockResolvedValue({
-      kind: 'ready',
-      settings: settingsStatus({ error: '/config/settings.toml: bad escape' }),
-    })
-    // The warning is there although the day cannot be read.
-    vi.mocked(getLogView).mockRejectedValue({ kind: 'io', message: 'unreadable' })
+  it.each([
+    ['en', 'Open settings file', 'Retry', 'Quit', 'The setting “hours” on line 4'],
+    [
+      'de',
+      'Einstellungsdatei öffnen',
+      'Erneut laden',
+      'Beenden',
+      'Ungültiger Wert für „hours“ in Zeile 4',
+    ],
+  ] as const)(
+    'offers settings recovery in %s without reading a log before repair',
+    async (language, open, retry, quit, diagnostic) => {
+      const recovery = { ...recoveryState, language }
+      vi.mocked(getStartupState).mockResolvedValue(recovery)
+      vi.mocked(openSettingsFile).mockRejectedValue(new Error('editor unavailable'))
+      vi.mocked(quitApp).mockResolvedValue(undefined)
+      vi.mocked(retrySettings)
+        .mockResolvedValueOnce({ ...recovery, error: { ...recovery.error, field: 'office-hours' } })
+        .mockResolvedValueOnce({ kind: 'ready', settings: settingsStatus() })
+      vi.mocked(getLogView).mockResolvedValue(logView())
+
+      const user = userEvent.setup()
+      render(<App />)
+      const openButton = await screen.findByRole('button', { name: open })
+      expect(screen.getByText('/config/settings.toml')).toBeTruthy()
+      expect(screen.getByText((text) => text.includes(diagnostic))).toBeTruthy()
+      expect(document.documentElement.lang).toBe(language)
+      expect(getLogView).not.toHaveBeenCalled()
+
+      await user.click(openButton)
+      expect(await screen.findByText(/editor unavailable/)).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: quit }))
+      expect(quitApp).toHaveBeenCalledOnce()
+      await user.click(screen.getByRole('button', { name: retry }))
+      expect(await screen.findByText(/office-hours/)).toBeTruthy()
+      expect(getLogView).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: retry }))
+      expect(await screen.findByRole('heading', { name: '2026-11-26' })).toBeTruthy()
+      expect(getLogView).toHaveBeenCalled()
+    },
+  )
+
+  it.each(['open', 'reload', 'closed dialog'])(
+    'keeps an unsent draft through recovery after %s',
+    async (discovered) => {
+      const current = deferred<StartupState>()
+      const recovered = { kind: 'ready', settings: settingsStatus() } as const
+      const late = deferred<ReturnType<typeof logView>>()
+      const opening = deferred<null>()
+      vi.mocked(getStartupState).mockResolvedValueOnce(recovered).mockReturnValue(current.promise)
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      vi.mocked(retrySettings).mockResolvedValue(recovered)
+      if (discovered === 'reload') {
+        vi.mocked(getPreferences).mockResolvedValue(preferences())
+        vi.mocked(reloadPreferences).mockResolvedValue(null)
+      } else {
+        vi.mocked(getPreferences).mockReturnValue(opening.promise)
+      }
+
+      const user = userEvent.setup()
+      render(<App />)
+      await screen.findByRole('heading', { name: '2026-11-26' })
+      await user.type(entryField()!, 'Review')
+      vi.mocked(getLogView).mockReturnValue(late.promise)
+      await user.click(screen.getByRole('button', { name: 'Menu' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Reload log' }))
+      await user.click(screen.getByRole('button', { name: 'Menu' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Settings…' }))
+      const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
+      if (discovered === 'reload') {
+        await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
+      } else {
+        if (discovered === 'closed dialog') {
+          await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+        }
+        await act(async () => opening.resolve(null))
+      }
+      expect(entryField()).toBeNull()
+      await act(async () => late.resolve(logView({ periodLabel: 'Stale log' })))
+      expect(screen.queryByText('Stale log')).toBeNull()
+
+      await act(async () => current.resolve(recoveryState))
+      expect(entryField()).toBeNull()
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      await user.click(await screen.findByRole('button', { name: 'Retry' }))
+      const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+      expect(field.value).toBe('Review')
+      expect(addEntry).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps a late warning about a written entry through settings recovery', async () => {
+    const ready = { kind: 'ready', settings: settingsStatus() } as const
+    const writing = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(getStartupState).mockResolvedValueOnce(ready).mockResolvedValue(recoveryState)
+    vi.mocked(getPreferences).mockResolvedValue(preferences())
+    vi.mocked(reloadPreferences).mockResolvedValue(null)
+    vi.mocked(getLogView).mockResolvedValue(logView())
+    vi.mocked(retrySettings).mockResolvedValue(ready)
+    vi.mocked(addEntry).mockReturnValue(writing.promise)
+    const user = userEvent.setup()
     render(<App />)
-    expect(await screen.findByText('Settings file is invalid – using defaults.')).toBeTruthy()
-    expect(screen.getByText('/config/settings.toml: bad escape')).toBeTruthy()
+    await screen.findByRole('heading', { name: '2026-11-26' })
+    await user.type(entryField()!, 'Written{Enter}')
+    expect(addEntry).toHaveBeenCalledExactlyOnceWith('Written')
+    await user.type(entryField()!, 'Next draft')
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Settings…' }))
+    await user.click(await screen.findByRole('button', { name: 'Reload settings' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+
+    await act(async () =>
+      writing.resolve({
+        view: null,
+        problem: null,
+        warnings: [
+          {
+            code: 'appendWrittenNotSynced',
+            path: '/logs/timelog.txt',
+            detail: null,
+            field: null,
+            value: null,
+          },
+        ],
+      }),
+    )
+    await user.click(retry)
+    const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    expect(field.value).toBe('Next draft')
+    expect(
+      screen.getByText(
+        'The entry was added to /logs/timelog.txt, but the system could not confirm that it is safely on disk.',
+      ),
+    ).toBeTruthy()
+    expect(addEntry).toHaveBeenCalledOnce()
   })
 
   it('goes_from_the_first_start_to_the_main_window', async () => {
@@ -67,10 +222,12 @@ describe('App', () => {
     // Asked again once the settings are saved: what they are is known only then.
     vi.mocked(getStartupState).mockResolvedValue({
       kind: 'ready',
-      settings: settingsStatus({ error: 'bad', logPath: '/chosen/timelog.txt' }),
+      settings: settingsStatus({ logPath: '/chosen/timelog.txt' }),
     })
     vi.mocked(completeFirstStart).mockResolvedValue(undefined)
-    vi.mocked(getLogView).mockResolvedValue(logView())
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ logPath: '/chosen/timelog.txt', logFileStatus: 'missing' }),
+    )
     const user = userEvent.setup()
     render(<App />)
     const button = await screen.findByRole('button', { name: 'Continue' })
@@ -83,7 +240,7 @@ describe('App', () => {
     expect(entryField()).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
     expect(getStartupState).toHaveBeenCalledTimes(2)
-    expect(screen.getByText('Log file in use: /chosen/timelog.txt')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('/chosen/timelog.txt')
   })
 
   it.each([

@@ -22,7 +22,7 @@ async function setup(styles?: string) {
   render(
     <>
       {styles && <style>{styles}</style>}
-      <SettingsDialog onClose={onClose} />
+      <SettingsDialog onClose={onClose} onUnavailable={() => {}} />
     </>,
   )
   const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
@@ -57,6 +57,14 @@ it.each(['Escape', 'Cancel'])('discards edits with %s', async (action) => {
   if (action === 'Escape') await user.keyboard('{Escape}')
   else await user.click(dialog.getByRole('button', { name: 'Cancel' }))
   expect(onClose).toHaveBeenCalledOnce()
+  expect(savePreferences).not.toHaveBeenCalled()
+})
+
+it('warns that saving removes unknown settings before any edit', async () => {
+  vi.mocked(getPreferences).mockResolvedValue({ ...preferences(), unknownKeys: ['extra'] })
+  const { user, dialog } = await setup()
+  expect(dialog.getByText('Saving removes these unknown settings: extra')).toBeTruthy()
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
   expect(savePreferences).not.toHaveBeenCalled()
 })
 
@@ -113,28 +121,10 @@ it('marks the loaded value and draft on conflict until the user reloads', async 
   expect(dialog.getByText('Loaded')).toBeTruthy()
   expect(dialog.getByText('Unsaved changes')).toBeTruthy()
   expect(dialog.getByText('My draft')).toBeTruthy()
+  expect(name.value).toBe('My draft')
   expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
   await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
   expect(name.value).toBe('On disk')
-})
-
-it('shows a damaged file and enables saving after it is repaired and explicitly reloaded', async () => {
-  vi.mocked(getPreferences).mockResolvedValue({
-    ...preferences(),
-    documentError: 'hours at line 2',
-  })
-  vi.mocked(reloadPreferences).mockResolvedValue(preferences({ hours: 6.5 }))
-  const { user, dialog } = await setup()
-  expect(dialog.getByRole('alert').textContent).toContain('hours at line 2')
-  expect(dialog.getByText('Settings file: /config/settings.toml')).toBeTruthy()
-  expect(dialog.getByText('Log file in use: /logs/timelog.txt')).toBeTruthy()
-  const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
-  expect(save.disabled).toBe(true)
-  await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
-  expect(
-    dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Work per day (hours)' }).value,
-  ).toBe('6.5')
-  expect(save.disabled).toBe(false)
 })
 
 it('explains the Dock convention and preserves the existing tray setting on macOS', async () => {

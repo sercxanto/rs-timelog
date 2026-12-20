@@ -293,3 +293,11 @@ Closes OP-029. Evidence comes from the dev container only.
   3.28:1 for control borders and focus rings (3:1 required). White text on the main action's blue
   has 4.77:1, so that blue is `#1c71d8` rather than GNOME's `#3584e4` (3.77:1). A unit test
   (`styles.test.ts`) holds these thresholds.
+
+## Settings consolidation verified 2026-12-20
+
+The isolated native Linux E2E suite passed all ten cases, including recovery after
+corrupting the seeded settings during editing. After repair, the unsent entry was
+still in the field and the bytes of both synthetic logs matched their pre-recovery
+copies. The language and log selection also persisted across restart. The
+gtimelog 0.12.0 reference run matched all 5,682 comparisons.
