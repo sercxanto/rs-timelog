@@ -315,6 +315,7 @@ export const de = {
     autostartStatusRead: () => 'Der Systemautostart konnte nicht geprüft werden.',
     autostartChange: () => 'Der Systemautostart konnte nicht geändert werden.',
     autostartApprovalWindows: () => 'Aktiviere rs-timelog im Task-Manager unter Autostart-Apps.',
+    autostartApprovalMac: () => 'Erlaube rs-timelog in den Anmeldeobjekten und versuche es erneut.',
     autostartTemporaryMac: () =>
       'Verschieben Sie rs-timelog in den Ordner „Programme“ oder an einen anderen dauerhaften Speicherort und öffnen Sie die App erneut, bevor Sie den Autostart aktivieren.',
     preferenceIo: () => 'Die Einstellungen konnten nicht gespeichert werden.',

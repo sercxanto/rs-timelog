@@ -131,7 +131,11 @@ can keep startup disabled even after the entry is recreated. In that case the
 entry stays in place. Enable rs-timelog in **Task Manager → Startup apps**, then
 reopen Settings to check the status.
 
-On macOS, move rs-timelog to Applications or another permanent folder before registering it.
+On macOS, move rs-timelog to Applications or another permanent folder and open it
+there before enabling login startup. The location check runs only when enabling
+startup. A moved app can still appear registered. If macOS blocks activation,
+rs-timelog leaves the launch agent unchanged. Allow rs-timelog in **Login Items**,
+then try again.
 
 ## TOML settings file
 

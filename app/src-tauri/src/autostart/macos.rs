@@ -1,10 +1,7 @@
 //! Manage the application's user Launch Agent without changing launchd's
 //! separately persisted user or administrator disable override.
 use super::{Backend, launch_agent, registration_file};
-use nix::{
-    errno::Errno,
-    unistd::{AccessFlags, access, getuid},
-};
+use nix::unistd::getuid;
 use std::{
     env, fmt, fs, io,
     path::{Path, PathBuf},
@@ -37,21 +34,8 @@ impl Backend for Native {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
         };
-        let Some((program, disabled)) = launch_agent::registration(&agent)? else {
-            return Ok(false);
-        };
-        if disable_override()?.unwrap_or(disabled) {
-            return Ok(false);
-        }
-        let program = Path::new(&program);
-        match access(program, AccessFlags::X_OK) {
-            Ok(()) => {
-                let program = program.canonicalize()?;
-                Ok(program.is_file() && is_durable(&program)?)
-            }
-            Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EACCES) => Ok(false),
-            Err(error) => Err(io::Error::from_raw_os_error(error as i32)),
-        }
+        let disabled = launch_agent::registration(&agent)?;
+        Ok(!disable_override()?.unwrap_or(disabled))
     }
 
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -63,11 +47,7 @@ impl Backend for Native {
         if !is_durable(&program)? {
             return Err(io::Error::other(TemporaryTarget));
         }
-        if disable_override()? == Some(true) {
-            return Err(io::Error::other(
-                "macOS has disabled this launch agent. Allow rs-timelog in Login Items before retrying.",
-            ));
-        }
+        launch_agent::ensure_allowed(disable_override()?)?;
         let program = program
             .to_str()
             .ok_or_else(|| io::Error::other("Launch agent executable path is not Unicode"))?;

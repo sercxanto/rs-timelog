@@ -543,6 +543,7 @@ pub enum MessageCode {
     AutostartStatusRead,
     AutostartChange,
     AutostartApprovalWindows,
+    AutostartApprovalMac,
     AutostartTemporaryMac,
     PreferenceConflict,
     PreferenceInvalidMidnight,

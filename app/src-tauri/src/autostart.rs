@@ -102,6 +102,13 @@ fn change_message(error: &io::Error) -> MessageView {
     {
         return MessageView::new(MessageCode::AutostartApprovalWindows);
     }
+    #[cfg(any(target_os = "macos", test))]
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<launch_agent::ApprovalBlocked>())
+    {
+        return MessageView::new(MessageCode::AutostartApprovalMac);
+    }
     #[cfg(target_os = "macos")]
     if error
         .get_ref()

@@ -305,6 +305,7 @@ export const en = {
     autostartStatusRead: () => 'System login startup could not be checked.',
     autostartChange: () => 'System login startup could not be changed.',
     autostartApprovalWindows: () => 'Enable rs-timelog in Task Manager under Startup apps.',
+    autostartApprovalMac: () => 'Allow rs-timelog in Login Items, then try again.',
     autostartTemporaryMac: () =>
       'Move rs-timelog to Applications or another permanent location and reopen it before enabling login startup.',
     preferenceIo: () => 'The settings could not be saved.',
