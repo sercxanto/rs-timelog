@@ -13,6 +13,7 @@ binstall = false
 [tools]
 # WebdriverIO requires at least Node 26.12.1 on this release line.
 node = "26.13.1"
+git-cliff = "2.14.2"
 
 [tasks.setup]
 description = "Install the locked frontend dependencies"
@@ -52,3 +53,7 @@ run = ["npm run lint", "npm run format:check", "npm run typecheck", "npm test"]
 description = "Run the Rust and frontend checks"
 # Rust tests write TypeScript bindings, so don't run the frontend checks in parallel.
 run = [{ task = "check:rust" }, { task = "check:frontend" }]
+
+[tasks.changelog]
+description = "Prepend a draft changelog section for the workspace version"
+run = 'git cliff --unreleased --tag "v$(.github/scripts/workspace-version.sh)" --prepend CHANGELOG.md'
