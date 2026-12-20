@@ -1,7 +1,8 @@
 //! The personal XDG login entry.
 use super::{Backend, registration_file};
 use std::{
-    fs, io,
+    collections::HashMap,
+    io,
     path::{Path, PathBuf},
 };
 use tauri::Manager;
@@ -70,18 +71,13 @@ fn startup_target<'a>(
 }
 
 fn status(entry: &Path) -> io::Result<bool> {
-    let metadata = match fs::symlink_metadata(entry) {
-        Ok(link) if link.is_symlink() => fs::metadata(entry)?,
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+    let Some(data) = registration_file::read(entry)? else {
+        return Ok(false);
     };
-    if !metadata.is_file() {
-        return Err(io::Error::other(
-            "Login startup desktop entry is not a regular file",
-        ));
-    }
-    desktop_entry_enabled(&fs::read_to_string(entry)?)
+    desktop_entry_enabled(
+        std::str::from_utf8(&data)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+    )
 }
 
 fn desktop_entry_enabled(data: &str) -> io::Result<bool> {
@@ -91,29 +87,40 @@ fn desktop_entry_enabled(data: &str) -> io::Result<bool> {
             "Invalid login startup desktop entry",
         )
     };
-    let mut group = false;
-    let mut application = false;
-    let mut command = false;
+    let mut fields = HashMap::new();
+    let mut in_entry = false;
+    let mut found = false;
     for line in data.lines().map(str::trim) {
         if line.starts_with('[') {
-            group = line == "[Desktop Entry]";
-        } else if group && !line.is_empty() && !line.starts_with('#') {
+            in_entry = line == "[Desktop Entry]";
+            if in_entry && found {
+                return Err(invalid());
+            }
+            found |= in_entry;
+        } else if in_entry && !line.is_empty() && !line.starts_with('#') {
             let (key, value) = line.split_once('=').ok_or_else(invalid)?;
-            match (key.trim(), value.trim()) {
-                ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false") => return Ok(false),
-                ("Hidden", "false") | ("X-GNOME-Autostart-enabled", "true") => {}
-                ("Hidden" | "X-GNOME-Autostart-enabled", _) => return Err(invalid()),
-                ("Type", value) => application = value == "Application",
-                ("Exec", value) => command = !value.is_empty(),
-                _ => {}
+            if fields.insert(key.trim(), value.trim()).is_some() {
+                return Err(invalid());
             }
         }
     }
-    if application && command {
-        Ok(true)
-    } else {
-        Err(invalid())
+    let flag = |key| match fields.get(key) {
+        Some(&"true") => Ok(Some(true)),
+        Some(&"false") => Ok(Some(false)),
+        None => Ok(None),
+        _ => Err(invalid()),
+    };
+    let hidden = flag("Hidden")?;
+    let gnome_enabled = flag("X-GNOME-Autostart-enabled")?;
+    if hidden == Some(true) || gnome_enabled == Some(false) {
+        return Ok(false);
     }
+    if fields.get("Type") != Some(&"Application")
+        || fields.get("Exec").is_none_or(|value| value.is_empty())
+    {
+        return Err(invalid());
+    }
+    Ok(true)
 }
 
 fn desktop_exec(target: &Path) -> io::Result<String> {
@@ -160,7 +167,7 @@ fn register(entry: &Path, target: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
     fn uses_the_durable_appimage_and_quotes_the_startup_command() {
@@ -223,6 +230,21 @@ mod tests {
         assert!(desktop_entry_enabled("[Desktop Entry]\nExec=/app").is_err());
         assert!(desktop_entry_enabled(&format!("{base}Hidden=invalid")).is_err());
         assert!(desktop_entry_enabled(&format!("{base}[Other]\nHidden=true")).unwrap());
+    }
+
+    #[test]
+    fn malformed_personal_entry_is_unknown_even_after_a_disable_marker() {
+        let home = tempfile::tempdir().unwrap();
+        let entry = home.path().join("rs-timelog.desktop");
+        for data in [
+            "[Desktop Entry]\nHidden=true\nX-GNOME-Autostart-enabled=invalid",
+            "[Desktop Entry]\nX-GNOME-Autostart-enabled=invalid\nHidden=true",
+            "[Desktop Entry]\nType=Application\n[Desktop Entry]\nExec=/app",
+            "[Desktop Entry]\nHidden=true\nHidden=false",
+        ] {
+            fs::write(&entry, data).unwrap();
+            assert!(status(&entry).is_err(), "{data}");
+        }
     }
 
     #[test]

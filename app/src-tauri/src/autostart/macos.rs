@@ -3,7 +3,7 @@
 use super::{Backend, launch_agent, registration_file};
 use nix::unistd::getuid;
 use std::{
-    env, fmt, fs, io,
+    env, fmt, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -29,10 +29,8 @@ impl Native {
 
 impl Backend for Native {
     fn enabled(&self) -> io::Result<bool> {
-        let agent = match fs::read(agent_path()?) {
-            Ok(agent) => agent,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
+        let Some(agent) = registration_file::read(&agent_path()?)? else {
+            return Ok(false);
         };
         let disabled = launch_agent::registration(&agent)?;
         Ok(!disable_override()?.unwrap_or(disabled))
