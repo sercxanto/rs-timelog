@@ -1,5 +1,93 @@
-//! The login registration used by the preferences transaction.
-use std::io;
+//! Personal login registration, independent of the settings file.
+use crate::dto::{AutostartChange, AutostartStatus, MessageCode, MessageView};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
+use tauri::{AppHandle, Manager, async_runtime::spawn_blocking};
+
+#[derive(Clone)]
+pub(crate) struct Registration(Arc<Mutex<Box<dyn Backend>>>);
+
+impl Registration {
+    pub(crate) fn new(backend: impl Backend + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Box::new(backend))))
+    }
+
+    fn read(&self) -> AutostartStatus {
+        match self.0.lock() {
+            Ok(backend) => status(backend.as_ref()),
+            Err(_) => unavailable(),
+        }
+    }
+
+    fn set(&self, enabled: bool) -> AutostartChange {
+        match self.0.lock() {
+            Ok(backend) => change(backend.as_ref(), enabled),
+            Err(_) => unavailable_change(),
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn get_autostart_status(app: AppHandle) -> AutostartStatus {
+    let registration = app.state::<Registration>().inner().clone();
+    spawn_blocking(move || registration.read())
+        .await
+        .unwrap_or_else(|_| unavailable())
+}
+
+#[tauri::command]
+pub(crate) async fn set_autostart(app: AppHandle, enabled: bool) -> AutostartChange {
+    let registration = app.state::<Registration>().inner().clone();
+    spawn_blocking(move || registration.set(enabled))
+        .await
+        .unwrap_or_else(|_| unavailable_change())
+}
+
+fn unavailable() -> AutostartStatus {
+    AutostartStatus::Unavailable(MessageView::new(MessageCode::AutostartStatusRead))
+}
+
+fn unavailable_change() -> AutostartChange {
+    AutostartChange {
+        status: unavailable(),
+        error: None,
+    }
+}
+
+fn status(backend: &dyn Backend) -> AutostartStatus {
+    match backend.enabled() {
+        Ok(true) => AutostartStatus::Enabled,
+        Ok(false) => AutostartStatus::Disabled,
+        Err(error) => AutostartStatus::Unavailable(
+            MessageView::new(MessageCode::AutostartStatusRead).with_detail(error),
+        ),
+    }
+}
+
+fn change(backend: &dyn Backend, enabled: bool) -> AutostartChange {
+    let needs_change = |current: &AutostartStatus| match current {
+        AutostartStatus::Enabled => !enabled,
+        AutostartStatus::Disabled => enabled,
+        AutostartStatus::Unavailable(_) => false,
+    };
+    let current = status(backend);
+    if !needs_change(&current) {
+        return AutostartChange {
+            status: current,
+            error: None,
+        };
+    }
+    let write = backend.set_enabled(enabled);
+    let status = status(backend);
+    let error = match write {
+        Err(error) => Some(change_message(&error)),
+        Ok(()) if needs_change(&status) => Some(MessageView::new(MessageCode::AutostartChange)),
+        Ok(()) => None,
+    };
+    AutostartChange { status, error }
+}
 
 pub(crate) type Restore<'a> = Box<dyn FnOnce() -> io::Result<()> + 'a>;
 
@@ -136,6 +224,8 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     pub(crate) struct FakeState {
+        reads: usize,
+        ignore_write: bool,
         pub(crate) enabled: bool,
         pub(crate) writes: Vec<bool>,
         pub(crate) fail_read: bool,
@@ -148,6 +238,7 @@ pub(crate) mod tests {
     impl Backend for Fake {
         fn enabled(&self) -> io::Result<bool> {
             let mut state = self.state.lock().unwrap();
+            state.reads += 1;
             let failed_readback = state.enabled && std::mem::take(&mut state.fail_read_after_write);
             if state.fail_read || failed_readback {
                 return Err(io::Error::other("status failed"));
@@ -171,7 +262,9 @@ pub(crate) mod tests {
             if state.fail_write == Some(enabled) {
                 return Err(io::Error::other("registration failed"));
             }
-            state.enabled = enabled;
+            if !state.ignore_write {
+                state.enabled = enabled;
+            }
             if let Some(on_write) = state.on_write.take() {
                 on_write();
             }
@@ -274,5 +367,74 @@ pub(crate) mod tests {
         assert!(fake.enabled().unwrap());
         apply(&fake, true, || Ok::<_, io::Error>(())).unwrap();
         assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
+    }
+    #[test]
+    fn already_enabled_or_unreadable_skips_write() {
+        for unreadable in [false, true] {
+            let fake = Fake::default();
+            fake.state.lock().unwrap().enabled = !unreadable;
+            fake.state.lock().unwrap().fail_read = unreadable;
+            let result = change(&fake, true);
+            let state = fake.state.lock().unwrap();
+            assert!(state.writes.is_empty());
+            assert_eq!(state.reads, 1);
+            assert!(result.error.is_none());
+            if unreadable {
+                assert!(matches!(result.status, AutostartStatus::Unavailable(_)));
+            } else {
+                assert!(matches!(result.status, AutostartStatus::Enabled));
+            }
+        }
+    }
+
+    #[test]
+    fn write_failed_after_mutation() {
+        let fake = Fake::default();
+        fake.state.lock().unwrap().fail_after_write = true;
+        let result = change(&fake, true);
+        assert!(matches!(result.status, AutostartStatus::Enabled));
+        assert!(result.error.is_some());
+        assert_eq!(fake.state.lock().unwrap().writes, [true]);
+    }
+
+    #[test]
+    fn both_failures_survive() {
+        let fake = Fake::default();
+        fake.state.lock().unwrap().fail_after_write = true;
+        fake.state.lock().unwrap().fail_read_after_write = true;
+        let result = change(&fake, true);
+        assert!(matches!(result.status, AutostartStatus::Unavailable(_)));
+        assert!(result.error.is_some());
+    }
+
+    #[test]
+    fn ignored_write_reports_mismatch() {
+        let fake = Fake::default();
+        fake.state.lock().unwrap().ignore_write = true;
+        let result = change(&fake, true);
+        assert!(matches!(result.status, AutostartStatus::Disabled));
+        assert!(result.error.is_some());
+    }
+
+    #[test]
+    fn read_waits_for_change() {
+        use std::{sync::mpsc, thread};
+        let (started, writing) = mpsc::channel();
+        let (release, paused) = mpsc::channel();
+        let fake = Fake::default();
+        fake.state.lock().unwrap().on_write = Some(Box::new(move || {
+            started.send(()).unwrap();
+            paused.recv().unwrap();
+        }));
+        let registration = Registration::new(fake);
+        let writer = registration.clone();
+        let write = thread::spawn(move || writer.set(true));
+        writing.recv().unwrap();
+        let reader = registration.clone();
+        let read = thread::spawn(move || reader.read());
+        assert!(registration.0.try_lock().is_err());
+        release.send(()).unwrap();
+        assert!(write.join().unwrap().error.is_none());
+        assert!(matches!(read.join().unwrap(), AutostartStatus::Enabled));
     }
 }

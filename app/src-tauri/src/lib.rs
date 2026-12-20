@@ -78,12 +78,17 @@ pub fn run() {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
             let mut state = AppState::new(Config::load(settings_path));
             state.autostart = Some(Box::new(autostart::Native::new(app.handle())));
+            app.manage(autostart::Registration::new(autostart::Native::new(
+                app.handle(),
+            )));
             app.manage(state);
             watch_log_file(app.handle());
             desktop::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            autostart::get_autostart_status,
+            autostart::set_autostart,
             preferences::get_preferences,
             preferences::save_preferences,
             preferences::reload_preferences,

@@ -819,3 +819,11 @@ pub struct AutostartFailure {
     pub saved: Option<bool>,
     pub reload_required: bool,
 }
+
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AutostartChange {
+    pub status: AutostartStatus,
+    pub error: Option<MessageView>,
+}
