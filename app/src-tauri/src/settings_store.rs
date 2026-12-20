@@ -2,10 +2,9 @@
 //!
 //! This is about the settings file only. The log file is never touched here.
 
-use same_file::Handle;
 use std::fmt::Display;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
@@ -186,7 +185,6 @@ fn field_at(content: &str, offset: usize) -> Option<String> {
 #[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
     target: PathBuf,
-    identity: Handle,
     content: String,
 }
 
@@ -205,15 +203,8 @@ impl Snapshot {
                 target.display().to_string(),
             ));
         }
-        let mut file = fs::File::open(&target)?;
-        let identity = Handle::from_file(file.try_clone()?)?;
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
-        Ok(Some(Self {
-            target,
-            identity,
-            content,
-        }))
+        let content = fs::read_to_string(&target)?;
+        Ok(Some(Self { target, content }))
     }
 }
 
@@ -234,60 +225,6 @@ fn invalid(error: impl Display) -> io::Error {
 
 fn parse_doc(text: &str) -> io::Result<DocumentMut> {
     text.parse().map_err(invalid)
-}
-
-/// Replace only the original token ranges. Reprinting even a lossless TOML
-/// tree would normalize the BOM and CRLF in untouched parts of the document.
-fn edit_document(source: &str, before: &DocumentMut, after: &DocumentMut) -> io::Result<String> {
-    let doc = toml_edit::Document::parse(source).map_err(invalid)?;
-    let mut edits = Vec::new();
-    let mut added = String::new();
-    let newline = if source.lines().next().is_some()
-        && source
-            .split_once('\n')
-            .is_some_and(|(first, _)| first.ends_with('\r'))
-    {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    for (key, value) in after.iter() {
-        if before.get(key).map(ToString::to_string) == Some(value.to_string()) {
-            continue;
-        }
-        let text = value.to_string();
-        if let Some(span) = doc.get(key).and_then(|item| item.span()) {
-            edits.push((span, text.trim().to_owned()));
-        } else {
-            added.push_str(&format!("{key} = {}{newline}", text.trim()));
-        }
-    }
-    for (key, _) in before.iter() {
-        if !after.contains_key(key) {
-            let key_start = doc
-                .key(key)
-                .and_then(|k| k.span())
-                .ok_or_else(|| invalid("missing TOML key span"))?
-                .start;
-            let value_end = doc[key]
-                .span()
-                .ok_or_else(|| invalid("missing TOML value span"))?
-                .end;
-            edits.push((key_start..value_end, String::new()));
-        }
-    }
-    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
-    let mut result = source.to_owned();
-    for (span, replacement) in edits {
-        result.replace_range(span, &replacement);
-    }
-    let start = if source.starts_with('\u{feff}') {
-        '\u{feff}'.len_utf8()
-    } else {
-        0
-    };
-    result.insert_str(start, &added);
-    Ok(result)
 }
 
 impl SettingsDocument {
@@ -336,7 +273,7 @@ impl SettingsDocument {
             .collect())
     }
 
-    /// Save only changed fields, provided the opened file is still current.
+    /// Save the complete configuration if the opened file is still current.
     /// Both resolved log paths (before and after editing) are protected.
     pub fn save(self, settings: &Settings, env: &timelog_core::Env) -> io::Result<()> {
         Self::save_open(&mut Some(self), settings, env)
@@ -363,23 +300,10 @@ impl SettingsDocument {
         }
         ensure_distinct(&opened.path, &old_log)?;
         ensure_distinct(&opened.path, &new_log)?;
-        let serialized = settings.to_toml().map_err(invalid)?;
-        let text = if let Some(file) = &opened.original {
-            if old == *settings {
-                opened.check_current()?;
-                return Ok(());
-            }
-            let before = parse_doc(&old.to_toml().map_err(invalid)?)?;
-            let after = parse_doc(&serialized)?;
-            edit_document(&file.content, &before, &after)?
-        } else {
-            serialized
-        };
-        parse_settings(&opened.path, &text)?;
-        let target = opened
-            .original
-            .as_ref()
-            .map_or_else(|| opened.path.clone(), |f| f.target.clone());
+        let text = settings.to_toml().map_err(invalid)?;
+        let current = opened.current_snapshot()?;
+        let existing = current.is_some();
+        let target = current.map_or_else(|| opened.path.clone(), |file| file.target);
         let parent = target
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -391,22 +315,22 @@ impl SettingsDocument {
         ensure_distinct(&opened.path, &old_log)?;
         ensure_distinct(&opened.path, &new_log)?;
         opened.check_current()?;
-        // MoveFileExW cannot replace the existing destination while our own
-        // snapshot still holds it open. Keep both identities alive through
-        // the final comparison, then release the snapshot before renaming.
-        let existing = opened.original.is_some();
-        drop(document.take());
         if existing {
             temp.persist(target)?;
         } else {
             temp.persist_noclobber(target)?;
         }
+        *document = None;
         Ok(())
     }
 
     pub(crate) fn check_current(&self) -> io::Result<()> {
+        self.current_snapshot().map(|_| ())
+    }
+
+    fn current_snapshot(&self) -> io::Result<Option<Snapshot>> {
         match Snapshot::read(&self.path) {
-            Ok(current) if current == self.original => return Ok(()),
+            Ok(current) if current == self.original => return Ok(current),
             Ok(_) => {}
             Err(e)
                 if matches!(
@@ -504,43 +428,63 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_preserves_unrelated_bytes_and_a_noop_preserves_every_byte() {
-        let original = "# mine\nhours  =  7 # daily\nlog-file = '~/entries'\nvirtual_midnight = '05:00'\n[extension]\nx = 3\n";
-        let (_dir, path) = settings_file(original.as_bytes());
-        let SettingsLoad::Loaded(mut settings) = load(&path) else {
-            panic!()
-        };
-        save(&path, &settings).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        settings.hours = 6.5;
-        save(&path, &settings).unwrap();
+    fn save_rewrites_known_settings() {
+        let original = b"# mine\r\nhours  =  7 # daily\r\n[extra]\r\nx = 3\r\n";
+        let (_dir, path) = settings_file(original);
+        drop(SettingsDocument::open(&path).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let document = SettingsDocument::open(&path).unwrap();
+        let settings = document.settings().unwrap();
+        document.save(&settings, &test_env(&path)).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            original.replace("  7", "  6.5")
+            settings.to_toml().unwrap()
         );
     }
 
     #[test]
-    fn external_changes_replacements_and_concurrent_creation_conflict() {
-        let (_dir, path) = settings_file(b"hours = 7\n");
-        for replace in [false, true] {
+    fn identical_bytes_allow_save() {
+        let original = b"hours = 7\n";
+        let (_dir, path) = settings_file(original);
+        let document = SettingsDocument::open(&path).unwrap();
+        let old = path.with_extension("old");
+        fs::rename(&path, &old).unwrap();
+        fs::write(&path, original).unwrap();
+        document.save(&changed(), &test_env(&path)).unwrap();
+        assert_eq!(load(&path), SettingsLoad::Loaded(changed()));
+        assert_eq!(fs::read(old).unwrap(), original);
+    }
+
+    #[test]
+    fn changed_or_missing_requires_reload() {
+        for external in [Some(&b"# changed elsewhere\n"[..]), None] {
+            let (_dir, path) = settings_file(b"hours = 7\n");
             let document = SettingsDocument::open(&path).unwrap();
-            if replace {
-                let bytes = fs::read(&path).unwrap();
-                fs::rename(&path, path.with_extension("old")).unwrap();
+            if let Some(bytes) = external {
                 fs::write(&path, bytes).unwrap();
             } else {
-                fs::write(&path, b"# changed elsewhere\n").unwrap();
+                fs::remove_file(&path).unwrap();
             }
-            let external = fs::read(&path).unwrap();
-            assert!(document.save(&changed(), &test_env(&path)).is_err());
-            assert_eq!(fs::read(&path).unwrap(), external);
+            let error = document.save(&changed(), &test_env(&path)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).ok().as_deref(), external);
         }
-        let new_path = path.with_extension("new");
-        let missing = SettingsDocument::open(&new_path).unwrap();
-        fs::write(&new_path, b"# concurrent").unwrap();
-        assert!(missing.save(&changed(), &test_env(&path)).is_err());
-        assert_eq!(fs::read(new_path).unwrap(), b"# concurrent");
+    }
+
+    #[test]
+    fn concurrent_creation_conflicts() {
+        let (dir, _) = settings_file(b"hours = 7\n");
+        let path = dir.path().join("new.toml");
+        let missing = SettingsDocument::open(&path).unwrap();
+        fs::write(&path, b"# concurrent").unwrap();
+        assert_eq!(
+            missing
+                .save(&changed(), &test_env(&path))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(path).unwrap(), b"# concurrent");
     }
 
     #[test]
@@ -608,20 +552,6 @@ mod tests {
         assert_eq!(entry, LogFileEntry::Unreadable);
         assert!(SettingsDocument::open(&path).is_err());
         assert_eq!(fs::read(path).unwrap(), original);
-    }
-
-    #[test]
-    fn editing_one_value_preserves_a_bom_and_crlf() {
-        let original = "\u{feff}# mine\r\nhours = 7 # daily\r\n";
-        let (_dir, path) = settings_file(original.as_bytes());
-        let doc = SettingsDocument::open(&path).unwrap();
-        let mut settings = doc.settings().unwrap();
-        settings.hours = 5.5;
-        doc.save(&settings, &test_env(&path)).unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            original.replace("7", "5.5")
-        );
     }
 
     #[test]
@@ -827,6 +757,25 @@ mod tests {
         /// Whether `path` is still a symbolic link to `target`.
         fn links_to(path: &Path, target: &str) -> bool {
             fs::read_link(path).is_ok_and(|found| found == Path::new(target))
+        }
+
+        #[test]
+        fn retargeted_link_protects_old_target_and_log() {
+            let bytes = b"hours = 7\n";
+            let (dir, target) = settings_file(bytes);
+            let log = dir.path().join("timelog.txt");
+            let link = dir.path().join("link.toml");
+            fs::write(&log, bytes).unwrap();
+            symlink(&target, &link).unwrap();
+            let document = SettingsDocument::open(&link).unwrap();
+            fs::remove_file(&link).unwrap();
+            symlink(&log, &link).unwrap();
+
+            let error = document.save(&changed(), &test_env(&link)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&target).unwrap(), bytes);
+            assert_eq!(fs::read(&log).unwrap(), bytes);
+            assert_eq!(fs::read_link(&link).unwrap(), log);
         }
 
         #[test]

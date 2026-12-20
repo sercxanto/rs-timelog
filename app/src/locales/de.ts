@@ -244,7 +244,7 @@ export const de = {
     autostartApplySaved: 'Gespeicherte Einstellung beim Speichern übernehmen',
     reload: 'Einstellungen neu laden',
     file: (path: string) => `Einstellungsdatei: ${path}`,
-    unknownKeys: (keys: string) => `Weitere Einstellungen bleiben in der Datei erhalten: ${keys}`,
+    unknownKeys: (keys: string) => `Beim Speichern werden diese unbekannten Einstellungen entfernt: ${keys}`,
     missingLogPath: 'Die aktive Logdatei lässt sich nicht ermitteln.',
     saved: 'Einstellungen gespeichert.',
     cancel: 'Abbrechen',

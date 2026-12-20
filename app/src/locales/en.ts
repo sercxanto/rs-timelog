@@ -237,7 +237,7 @@ export const en = {
     autostartApplySaved: 'Apply the saved preference on Save',
     reload: 'Reload settings',
     file: (path: string) => `Settings file: ${path}`,
-    unknownKeys: (keys: string) => `Additional settings retained in the file: ${keys}`,
+    unknownKeys: (keys: string) => `Saving removes these unknown settings: ${keys}`,
     missingLogPath: 'The active log file cannot be determined.',
     saved: 'Settings saved.',
     cancel: 'Cancel',

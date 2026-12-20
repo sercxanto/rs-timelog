@@ -745,7 +745,13 @@ mod tests {
         corrected.autostart = true;
         super::save_config(&state, opened.revision, corrected, false, false).unwrap();
         assert_eq!(fake.state.lock().unwrap().writes, [true, false]);
-        assert_eq!(fs::read_to_string(path).unwrap(), "autostart = true\n");
+        assert!(
+            SettingsDocument::open(&path)
+                .unwrap()
+                .settings()
+                .unwrap()
+                .autostart
+        );
     }
 
     #[test]
@@ -884,10 +890,14 @@ mod tests {
         let mut edited = preferences.values;
         edited.hours = 6.5;
         let saved = save_config(&app, preferences.revision, edited).unwrap();
-        assert!(
-            fs::read_to_string(&path)
+        assert_eq!(
+            SettingsDocument::open(&path)
                 .unwrap()
-                .contains("language = 'old-value'")
+                .settings()
+                .unwrap()
+                .language
+                .as_deref(),
+            Some("old-value")
         );
         assert_eq!(saved.unsupported_language.as_deref(), Some("old-value"));
 

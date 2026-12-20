@@ -123,7 +123,9 @@ The first start creates `settings.toml`. Settings shows the file's location:
 
 After editing the file by hand, open Settings and choose **Reload settings**. This discards
 unsaved edits in the dialog and reads the current file. **Reload log** in the main window's menu
-reads the log file. If you delete the settings file, the next start is a first start again.
+reads the log file. If the file changes or disappears while the dialog is open, **Save**
+keeps your draft and asks you to reload. A replacement with identical contents can be saved.
+If you delete the settings file, the next start is a first start again.
 
 All keys are optional and belong at the top of the file, without a `[section]` header.
 
@@ -168,9 +170,10 @@ log-file = 'C:\Users\you\timelog\timelog.txt'
   with `~/` does not make the settings file invalid, but archiving then refuses to run and says why.
   A value of `archive-months` outside 1 to 99 does make it invalid (see
   [Invalid settings file](#invalid-settings-file)).
-- Settings lists unknown keys and preserves them when saving. Use the spelling in the table for
-  keys rs-timelog understands. For example, use `virtual-midnight` and `completion` for the
-  corresponding gtimelog settings.
+- **Save** writes the complete configuration, removing unknown keys, comments and custom
+  formatting. The dialog lists unknown keys before saving. Use the spelling in the table for
+  keys rs-timelog understands, such as `virtual-midnight` and `completion`. Opening or
+  cancelling the dialog leaves the file untouched.
 
 ## Invalid settings file
 

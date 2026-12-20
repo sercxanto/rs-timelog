@@ -60,6 +60,14 @@ it.each(['Escape', 'Cancel'])('discards edits with %s', async (action) => {
   expect(savePreferences).not.toHaveBeenCalled()
 })
 
+it('warns that saving removes unknown settings before any edit', async () => {
+  vi.mocked(getPreferences).mockResolvedValue({ ...preferences(), unknownKeys: ['extra'] })
+  const { user, dialog } = await setup()
+  expect(dialog.getByText('Saving removes these unknown settings: extra')).toBeTruthy()
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(savePreferences).not.toHaveBeenCalled()
+})
+
 it('keeps the custom path when the picker is cancelled and prevents duplicate actions', async () => {
   vi.mocked(getPreferences).mockResolvedValue(preferences({ logFile: '/logs/custom.log' }))
   const pending = deferred<null>()
@@ -113,6 +121,7 @@ it('marks the loaded value and draft on conflict until the user reloads', async 
   expect(dialog.getByText('Loaded')).toBeTruthy()
   expect(dialog.getByText('Unsaved changes')).toBeTruthy()
   expect(dialog.getByText('My draft')).toBeTruthy()
+  expect(name.value).toBe('My draft')
   expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
   await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
   expect(name.value).toBe('On disk')
