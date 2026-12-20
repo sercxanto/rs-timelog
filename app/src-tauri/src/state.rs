@@ -235,6 +235,16 @@ impl AppState {
         *self.lock_cache() = None;
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_log_cache(&self) -> bool {
+        self.lock_cache().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_log_watcher(&self) -> bool {
+        self.watcher.lock().unwrap().is_some()
+    }
+
     fn lock_cache(&self) -> MutexGuard<'_, Option<LogCache>> {
         // A panic leaves either the old state or the new one.
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)

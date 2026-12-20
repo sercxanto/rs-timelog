@@ -61,9 +61,11 @@ function changesBetween(original: Preferences, draft: Draft, text: Catalog) {
 export function SettingsDialog({
   onClose,
   onSaved = onClose,
+  onUnavailable,
 }: {
   onClose: () => void
   onSaved?: () => void
+  onUnavailable: () => void
 }) {
   const language = useLanguage()
   const text = useTexts()
@@ -80,11 +82,10 @@ export function SettingsDialog({
   const [operation, setOperation] = useState<'picker' | 'save' | 'reload' | null>(null)
   const [problem, setProblem] = useState<{ failure: unknown; conflict: boolean } | null>(null)
   const running = useRef(false)
-  const opening = useRef<Promise<[Preferences, string]> | null>(null)
+  const opening = useRef<Promise<readonly [Preferences, string] | null> | null>(null)
   const hoursField = useRef<HTMLInputElement>(null)
   const choosePath = useRef<HTMLButtonElement>(null)
   const chooseFolder = useRef<HTMLButtonElement>(null)
-  const reloadButton = useRef<HTMLButtonElement>(null)
 
   function setLoaded(values: Preferences) {
     setOriginal(values)
@@ -96,10 +97,17 @@ export function SettingsDialog({
 
   useEffect(() => {
     let closed = false
-    opening.current ??= Promise.all([getPreferences(), getDesktopPlatform()])
+    opening.current ??= getPreferences().then(async (values) => {
+      if (values === null) {
+        onUnavailable()
+        return null
+      }
+      return [values, await getDesktopPlatform()] as const
+    })
     void opening.current.then(
-      ([values, os]) => {
-        if (closed) return
+      (loaded) => {
+        if (closed || !loaded) return
+        const [values, os] = loaded
         setLoaded(values)
         setPlatform(os)
       },
@@ -110,15 +118,10 @@ export function SettingsDialog({
     return () => {
       closed = true
     }
-  }, [])
+  }, [onUnavailable])
 
   useLayoutEffect(() => {
-    if (!original) return
-    const target =
-      original.documentError === null && original.documentErrorMessage === null
-        ? hoursField.current
-        : reloadButton.current
-    target?.focus()
+    if (original) hoursField.current?.focus()
   }, [original])
 
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -180,17 +183,20 @@ export function SettingsDialog({
 
   function reload() {
     return run('reload', async () => {
-      setLoaded(await reloadPreferences())
+      const values = await reloadPreferences()
+      if (values === null) {
+        onUnavailable()
+        return
+      }
+      setLoaded(values)
       if (platform === null) setPlatform(await getDesktopPlatform())
       setProblem(null)
     })
   }
 
-  const damaged = original && (original.documentErrorMessage || original.documentError !== null)
   const blocked =
     !original ||
     !draft ||
-    damaged ||
     problem?.conflict ||
     (custom && !draft.logFile) ||
     (draft.archive && !validMonths(draft.archiveMonths))
@@ -237,20 +243,6 @@ export function SettingsDialog({
       {original && (
         <>
           <p>{labels.file(original.settingsPath)}</p>
-          {damaged && (
-            <div className="banner banner-warning" role="alert">
-              <p>
-                {original.documentErrorMessage
-                  ? localizeMessage(original.documentErrorMessage, language)
-                  : original.documentError}
-              </p>
-              <p>
-                {original.status.addingDisabled
-                  ? labels.missingLogPath
-                  : text.logInUse(original.status.logPath)}
-              </p>
-            </div>
-          )}
           {original.unsupportedLanguage !== null && (
             <p className="banner banner-warning" role="status">
               {labels.unsupportedLanguage(original.unsupportedLanguage)}
@@ -273,7 +265,7 @@ export function SettingsDialog({
       )}
       <form onSubmit={submit} aria-busy={operation !== null}>
         {original && draft && (
-          <fieldset className="settings-fields" disabled={operation !== null || !!damaged}>
+          <fieldset className="settings-fields" disabled={operation !== null}>
             <div className="settings-grid">
               <label>
                 {labels.hours}
@@ -565,7 +557,6 @@ export function SettingsDialog({
         <div className="settings-actions">
           <button
             type="button"
-            ref={reloadButton}
             onClick={() => void reload()}
             disabled={operation !== null || (!original && !problem)}
           >

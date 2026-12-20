@@ -1,10 +1,14 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  addEntry,
   completeFirstStart,
   getDesktopPlatform,
   getLogView,
+  getPreferences,
+  getSuggestions,
+  reloadPreferences,
   getFooter,
   getStartupState,
   onLogChanged,
@@ -15,7 +19,14 @@ import {
   retrySettings,
 } from './api'
 import { App, STARTUP_HINT_DELAY_MS } from './App'
-import { logView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
+import {
+  logView,
+  deferred,
+  firstStartInfo,
+  footerView,
+  preferences,
+  settingsStatus,
+} from './testData'
 import type { StartupState } from './bindings/StartupState'
 
 vi.mock('./api')
@@ -30,6 +41,7 @@ describe('App', () => {
     vi.mocked(onLogChanged).mockResolvedValue(() => {})
     vi.mocked(onWindowFocus).mockResolvedValue(() => {})
     vi.mocked(getFooter).mockResolvedValue(footerView())
+    vi.mocked(getSuggestions).mockResolvedValue([])
   })
 
   it('shows_nothing_of_either_window_until_the_state_is_known', () => {
@@ -105,6 +117,69 @@ describe('App', () => {
     },
   )
 
+  it.each(['open', 'reload', 'closed dialog'])(
+    'keeps an unsent draft through recovery after %s',
+    async (discovered) => {
+      const current = deferred<StartupState>()
+      const recovered = { kind: 'ready', settings: settingsStatus() } as const
+      const late = deferred<ReturnType<typeof logView>>()
+      const opening = deferred<null>()
+      vi.mocked(getStartupState).mockResolvedValueOnce(recovered).mockReturnValue(current.promise)
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      vi.mocked(retrySettings).mockResolvedValue(recovered)
+      if (discovered === 'reload') {
+        vi.mocked(getPreferences).mockResolvedValue(preferences())
+        vi.mocked(reloadPreferences).mockResolvedValue(null)
+      } else {
+        vi.mocked(getPreferences).mockReturnValue(opening.promise)
+      }
+
+      const user = userEvent.setup()
+      render(<App />)
+      await screen.findByRole('heading', { name: '2026-11-26' })
+      await user.type(entryField()!, 'Review')
+      vi.mocked(getLogView).mockReturnValue(late.promise)
+      await user.click(screen.getByRole('button', { name: 'Menu' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Reload log' }))
+      await user.click(screen.getByRole('button', { name: 'Menu' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Settings…' }))
+      const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
+      if (discovered === 'reload') {
+        await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
+      } else {
+        if (discovered === 'closed dialog') {
+          await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+        }
+        await act(async () => opening.resolve(null))
+      }
+      expect(entryField()).toBeNull()
+      await act(async () => late.resolve(logView({ periodLabel: 'Stale log' })))
+      expect(screen.queryByText('Stale log')).toBeNull()
+
+      await act(async () =>
+        current.resolve({
+          kind: 'recovery',
+          language: 'en',
+          path: '/config/settings.toml',
+          error: {
+            code: 'settingsInvalidField',
+            path: '/config/settings.toml',
+            field: 'hours',
+            line: 4,
+            value: null,
+            detail: null,
+          },
+        }),
+      )
+      expect(entryField()).toBeNull()
+      vi.mocked(getLogView).mockResolvedValue(logView())
+      await user.click(await screen.findByRole('button', { name: 'Retry' }))
+      const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+      expect(field.value).toBe('Review')
+      expect(addEntry).not.toHaveBeenCalled()
+    },
+  )
+
   it('goes_from_the_first_start_to_the_main_window', async () => {
     vi.mocked(getStartupState).mockResolvedValueOnce({
       kind: 'firstStart',
@@ -113,10 +188,12 @@ describe('App', () => {
     // Asked again once the settings are saved: what they are is known only then.
     vi.mocked(getStartupState).mockResolvedValue({
       kind: 'ready',
-      settings: settingsStatus({ error: 'bad', logPath: '/chosen/timelog.txt' }),
+      settings: settingsStatus({ logPath: '/chosen/timelog.txt' }),
     })
     vi.mocked(completeFirstStart).mockResolvedValue(undefined)
-    vi.mocked(getLogView).mockResolvedValue(logView())
+    vi.mocked(getLogView).mockResolvedValue(
+      logView({ logPath: '/chosen/timelog.txt', logFileStatus: 'missing' }),
+    )
     const user = userEvent.setup()
     render(<App />)
     const button = await screen.findByRole('button', { name: 'Continue' })
@@ -129,7 +206,7 @@ describe('App', () => {
     expect(entryField()).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
     expect(getStartupState).toHaveBeenCalledTimes(2)
-    expect(screen.getByText('Log file in use: /chosen/timelog.txt')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('/chosen/timelog.txt')
   })
 
   it.each([

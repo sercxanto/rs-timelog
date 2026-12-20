@@ -237,7 +237,7 @@ impl SettingsDocument {
         settings: &Settings,
         env: &timelog_core::Env,
     ) -> io::Result<()> {
-        let opened = document.as_ref().ok_or_else(|| {
+        let opened = document.as_mut().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "reload settings before saving",
@@ -268,11 +268,14 @@ impl SettingsDocument {
         ensure_distinct(&opened.path, &new_log)?;
         opened.check_current()?;
         if existing {
-            temp.persist(target)?;
+            temp.persist(&target)?;
         } else {
-            temp.persist_noclobber(target)?;
+            temp.persist_noclobber(&target)?;
         }
-        *document = None;
+        opened.original = Some(Snapshot {
+            target,
+            content: text,
+        });
         Ok(())
     }
 

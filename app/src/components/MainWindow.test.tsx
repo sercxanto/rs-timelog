@@ -35,6 +35,7 @@ import {
   preferences,
   settingsStatus,
 } from '../testData'
+import { useEntryDraft } from '../useEntryDraft'
 import { MainWindow } from './MainWindow'
 
 vi.mock('../api')
@@ -91,10 +92,15 @@ const stopWindowFocus = vi.fn<() => void>()
  * started the window reads the day a second time, which the counts of calls of
  * `getLogView` in the tests include.
  */
+function TestWindow({ settings }: { settings: SettingsStatusView }) {
+  const draft = useEntryDraft()
+  return <MainWindow settings={settings} draft={draft} onUnavailable={() => {}} />
+}
+
 async function setup(view: LogView = sample, settings: SettingsStatusView = settingsStatus()) {
   vi.mocked(getLogView).mockResolvedValue(view)
   const user = userEvent.setup()
-  const { unmount } = render(<MainWindow settings={settings} />)
+  const { unmount } = render(<TestWindow settings={settings} />)
   await screen.findByRole('heading', { name: view.periodLabel })
   return { user, unmount }
 }
@@ -219,7 +225,7 @@ describe('MainWindow', () => {
         return today === '2026-11-29' ? sunday : monday
       })
       await act(async () => {
-        render(<MainWindow settings={settingsStatus()} />)
+        render(<TestWindow settings={settingsStatus()} />)
       })
       await act(async () => {
         fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
@@ -373,7 +379,7 @@ describe('MainWindow', () => {
       .mockResolvedValue(
         logView({ anchorDate: '2026-11-27', previousDate: '2026-11-26', nextDate: '2026-11-28' }),
       )
-    render(<MainWindow settings={settingsStatus()} />)
+    render(<TestWindow settings={settingsStatus()} />)
     // No click: the window reloads by itself.
     expect(await screen.findByRole('heading', { name: '2026-11-27' })).toBeTruthy()
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
@@ -456,39 +462,8 @@ describe('MainWindow', () => {
     )
   })
 
-  /** The texts of the lines of a banner. */
-  function lines(banner: HTMLElement) {
-    return [...banner.children].map((line) => line.textContent)
-  }
-
-  it('warns about an invalid settings file and names the log file in use', async () => {
-    await setup(sample, settingsStatus({ error: '/config/settings.toml: expected a number' }))
-    expect(lines(screen.getByRole('alert'))).toEqual([
-      'Settings file is invalid – using defaults.',
-      'Log file in use: /logs/timelog.txt',
-      '/config/settings.toml: expected a number',
-    ])
-  })
-
-  it('says that adding is disabled while the settings leave the log file open', async () => {
-    await setup(
-      sample,
-      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
-    )
-    // Above the rest, so that a long error does not push it out of sight.
-    expect(lines(screen.getByRole('alert'))).toEqual([
-      'Settings file is invalid – using defaults.',
-      'Adding entries is disabled, because the settings file does not tell which log file to ' +
-        'use. Fix it and reload settings.',
-      '/config/settings.toml: bad escape',
-    ])
-  })
-
   it('keeps the text of a refused entry', async () => {
-    const { user } = await setup(
-      sample,
-      settingsStatus({ error: '/config/settings.toml: bad escape', addingDisabled: true }),
-    )
+    const { user } = await setup()
     const message = 'The entry was not added, because of /config/settings.toml'
     vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
@@ -512,22 +487,6 @@ describe('MainWindow', () => {
       'The folder of the log file does not exist: /logs/timelog.txt. Adding entries will fail: ' +
         'rs-timelog does not create the folder.',
     )
-  })
-
-  it('does not promise to create a missing log file while adding is disabled', async () => {
-    await setup(
-      logView({ logFileStatus: 'missing' }),
-      settingsStatus({ error: 'bad', addingDisabled: true }),
-    )
-    expect(screen.getByRole('status').textContent).toBe(
-      'The log file does not exist: /logs/timelog.txt.',
-    )
-  })
-
-  it('shows the notice about the log file along with the settings warning', async () => {
-    await setup(logView({ logFileStatus: 'missing' }), settingsStatus({ error: 'bad' }))
-    expect(screen.getByRole('status').textContent).toMatch(/first entry will create it/)
-    expect(screen.getByRole('alert')).toBeTruthy()
   })
 
   it('removes the notice once the first entry has created the log file', async () => {
@@ -613,33 +572,12 @@ describe('MainWindow', () => {
       kind: 'io',
       message: 'Could not read /logs/timelog.txt: denied',
     })
-    render(<MainWindow settings={settingsStatus()} />)
+    render(<TestWindow settings={settingsStatus()} />)
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Could not read /logs/timelog.txt: denied',
     )
     // Asking for today again is still possible.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Today' }).disabled).toBe(false)
-  })
-
-  it('shows_the_settings_warning_also_when_the_day_cannot_be_read', async () => {
-    vi.mocked(getLogView).mockRejectedValue({
-      kind: 'io',
-      message: 'Could not read /logs/timelog.txt: denied',
-    })
-    render(
-      <MainWindow
-        settings={settingsStatus({
-          error: '/config/settings.toml: bad escape',
-          addingDisabled: true,
-        })}
-      />,
-    )
-    await screen.findByText('Could not read /logs/timelog.txt: denied')
-    const warning = screen.getByText('Settings file is invalid – using defaults.')
-    expect(warning.closest('[role="alert"]')?.textContent).toContain(
-      '/config/settings.toml: bad escape',
-    )
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
   })
 
   it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {

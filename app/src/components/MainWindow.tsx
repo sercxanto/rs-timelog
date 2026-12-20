@@ -32,7 +32,7 @@ import {
   localizeMessage,
   useDocumentLanguage,
 } from '../i18n'
-import { useEntryDraft, type EntryDraft } from '../useEntryDraft'
+import type { EntryDraft } from '../useEntryDraft'
 import { type AppendProblem, useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
@@ -48,7 +48,6 @@ import { Icon } from './icons'
 import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
 import { SettingsDialog } from './SettingsDialog'
-import { SettingsWarning } from './SettingsWarning'
 import { ShortcutsDialog } from './ShortcutsDialog'
 
 /**
@@ -68,9 +67,16 @@ type Notice = { kind: 'saved' } | { kind: 'archived'; entries: number; folder: s
  * The selected period of the log, with the field for new entries.
  * `settings` is what the app found out about its settings at the start.
  */
-export function MainWindow({ settings }: { settings: SettingsStatusView }) {
+export function MainWindow({
+  settings,
+  draft,
+  onUnavailable,
+}: {
+  settings: SettingsStatusView
+  draft: EntryDraft
+  onUnavailable: () => void
+}) {
   const [applied, setApplied] = useState({ settings, generation: 0 })
-  const draft = useEntryDraft()
   const [addProblem, setAddProblem] = useState<AppendProblem | null>(null)
   // Refreshing or focusing the log must leave an action error visible.
   const [actionError, setActionError] = useState<ActionError | null>(null)
@@ -135,6 +141,7 @@ export function MainWindow({ settings }: { settings: SettingsStatusView }) {
         {editing && (
           <SettingsDialog
             onClose={finishEditing}
+            onUnavailable={onUnavailable}
             onSaved={() => {
               setNotice({ kind: 'saved' })
               finishEditing()
@@ -637,8 +644,7 @@ function LogWindow({
           {actionError.message}
         </p>
       )}
-      <SettingsWarning status={settings} />
-      {view && <LogFileNotice view={view} addingDisabled={settings.addingDisabled} />}
+      {view && <LogFileNotice view={view} />}
       {view?.archiveInterrupted != null && (
         <div role="alert" className="banner banner-error archive-interrupted">
           <p>{text.archiveDialog.interrupted(view.archiveInterrupted)}</p>

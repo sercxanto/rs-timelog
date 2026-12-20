@@ -186,13 +186,8 @@ export const en = {
     'rs-timelog still adds new entries, in UTF-8. Save the file as UTF-8 in your editor, so that it does not mix two encodings.',
   diagnosticFile: (path: string) => `In ${path}:`,
   diagnosticLine: (line: number, description: string) => `Line ${line} (${description}):`,
-  settingsInvalid: 'Settings file is invalid – using defaults.',
-  settingsBlocked:
-    'Adding entries is disabled, because the settings file does not tell which log file to use. Fix it and reload settings.',
-  logInUse: (path: string) => `Log file in use: ${path}`,
   folderMissing: (path: string) =>
     `The folder of the log file does not exist: ${path}. Adding entries will fail: rs-timelog does not create the folder.`,
-  logMissing: (path: string) => `The log file does not exist: ${path}.`,
   logWillBeCreated: (path: string) =>
     `The log file does not exist yet: ${path}. The first entry will create it.`,
   preferences: {
@@ -244,7 +239,6 @@ export const en = {
     reload: 'Reload settings',
     file: (path: string) => `Settings file: ${path}`,
     unknownKeys: (keys: string) => `Saving removes these unknown settings: ${keys}`,
-    missingLogPath: 'The active log file cannot be determined.',
     saved: 'Settings saved.',
     cancel: 'Cancel',
     save: 'Save',

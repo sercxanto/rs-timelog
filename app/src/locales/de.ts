@@ -192,13 +192,8 @@ export const de = {
     'rs-timelog fügt neue Einträge trotzdem hinzu, und zwar in UTF-8. Speichere die Datei in deinem Editor als UTF-8, damit sie nicht zwei Kodierungen mischt.',
   diagnosticFile: (path: string) => `In ${path}:`,
   diagnosticLine: (line: number, description: string) => `Zeile ${line} (${description}):`,
-  settingsInvalid: 'Die Einstellungsdatei ist ungültig. Die Standardwerte werden verwendet.',
-  settingsBlocked:
-    'Einträge sind gesperrt, weil die Einstellungsdatei die Logdatei nicht eindeutig angibt. Korrigiere die Datei und lade die Einstellungen neu.',
-  logInUse: (path: string) => `Verwendete Logdatei: ${path}`,
   folderMissing: (path: string) =>
     `Der Ordner der Logdatei fehlt: ${path}. Lege den Ordner an, bevor du einen Eintrag hinzufügst.`,
-  logMissing: (path: string) => `Die Logdatei fehlt: ${path}.`,
   logWillBeCreated: (path: string) => `Die Logdatei ${path} wird mit dem ersten Eintrag angelegt.`,
   preferences: {
     loading: 'Einstellungen werden geladen…',
@@ -252,7 +247,6 @@ export const de = {
     file: (path: string) => `Einstellungsdatei: ${path}`,
     unknownKeys: (keys: string) =>
       `Beim Speichern werden diese unbekannten Einstellungen entfernt: ${keys}`,
-    missingLogPath: 'Die aktive Logdatei lässt sich nicht ermitteln.',
     saved: 'Einstellungen gespeichert.',
     cancel: 'Abbrechen',
     save: 'Speichern',

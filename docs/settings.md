@@ -125,7 +125,8 @@ After editing the file by hand, open Settings and choose **Reload settings**. Th
 unsaved edits in the dialog and reads the current file. **Reload log** in the main window's menu
 reads the log file. If the file changes or disappears while the dialog is open, **Save**
 keeps your draft and asks you to reload. A replacement with identical contents can be saved.
-If you delete the settings file, the next start is a first start again.
+If the settings file is missing when you start the app, open Settings, or choose **Reload settings**,
+the app offers first-run setup again.
 
 All keys are optional and belong at the top of the file, without a `[section]` header.
 
@@ -177,20 +178,15 @@ log-file = 'C:\Users\you\timelog\timelog.txt'
 
 ## Invalid settings file
 
-The file is invalid if it has a syntax error, or a value of the wrong type or outside the allowed
-ones. rs-timelog then leaves it as it is, shows a warning which names the log file in use, and
-**uses the defaults for all settings except `log-file`**:
+If the settings file cannot be read or contains invalid TOML, an invalid value or an ambiguous
+log key, rs-timelog shows a recovery screen with the path and the reason. The app leaves the
+settings file as it is and blocks access to the log until the settings are valid. For the log
+path, use only a top-level `log-file` key.
 
-- **The `log-file` entry can still be read** (the rest of the file is the problem): that log file is
-  used.
-- **There is no `log-file` entry** (commented lines do not count): the default log file is used, as
-  with a valid file without one.
-- **There is a `log-file` entry that cannot be read,** for example a Windows path in double quotes
-  or a value that is not text, or **the settings file cannot be read at all** (for example because
-  it is not saved as UTF-8): the window shows the default log file, but **adding entries is
-  disabled**. Nothing is written to any log file.
+Choose **Open settings file** to edit it in the system editor, then **Retry** to read it again.
+If the file still cannot be used, the screen shows the current problem. If the editor cannot
+start, the path and **Retry** remain available. **Quit** exits the app.
 
-Adding is also disabled if rs-timelog cannot be sure which entry is meant, for example with two
-`log-file` lines, or one below a `[section]` header. Settings shows the problem and names the
-affected key when it can identify it. Correct the file in an editor, then choose **Reload
-settings** in the dialog.
+Opening Settings or choosing **Reload settings** can also uncover an invalid file. In that case
+the recovery screen replaces the log view, and any unsent entry text returns when the settings
+are usable again.

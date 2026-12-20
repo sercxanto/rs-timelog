@@ -57,9 +57,6 @@ export function chronologicalRows(date: string, entries: DayEntryView[]): LogVie
 export function settingsStatus(changes: Partial<SettingsStatusView> = {}): SettingsStatusView {
   return {
     language: 'en',
-    error: null,
-    addingDisabled: false,
-    errorMessage: null,
     logPath: '/logs/timelog.txt',
     ...changes,
   }
@@ -135,9 +132,6 @@ export function preferences(changes: Partial<PreferenceValues> = {}): Preference
     defaultLogPath: '/default/timelog.txt',
     defaultArchiveFolder: '/logs/archive',
     status: settingsStatus(),
-    documentError: null,
-    documentErrorMessage: null,
     unknownKeys: [],
-    missing: false,
   }
 }

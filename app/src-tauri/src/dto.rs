@@ -424,15 +424,9 @@ pub enum StartupState {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SettingsStatusView {
-    /// Why the settings file cannot be used, if it cannot.
-    pub error: Option<String>,
-    /// Whether new entries are refused, as the settings file cannot be used and
-    /// does not tell which log file to use.
-    pub adding_disabled: bool,
     /// The log file in use.
     pub log_path: String,
     pub language: LanguageView,
-    pub error_message: Option<MessageView>,
 }
 
 /// What the dialog of the first start shows.
@@ -777,10 +771,7 @@ pub struct Preferences {
     /// file in the saved settings.
     pub default_archive_folder: String,
     pub status: SettingsStatusView,
-    pub document_error: Option<String>,
-    pub document_error_message: Option<MessageView>,
     pub unknown_keys: Vec<String>,
-    pub missing: bool,
 }
 
 #[derive(Debug, Serialize, TS)]

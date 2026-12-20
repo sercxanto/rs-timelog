@@ -133,15 +133,6 @@ pub fn startup_state(
 pub(crate) fn settings_status(config: &Config, env: &Env) -> SettingsStatusView {
     SettingsStatusView {
         language: config.language().into(),
-        error: config
-            .settings_error
-            .as_ref()
-            .map(|issue| issue.message.clone()),
-        error_message: config
-            .settings_error
-            .as_ref()
-            .map(|issue| issue.localized.clone()),
-        adding_disabled: !config.is_ready(),
         log_path: config
             .active_log_path_in(env)
             .map(|path| path.display().to_string())
@@ -437,22 +428,14 @@ mod tests {
             }
         }
 
-        /// What the main window is told about the settings if they are fine, or
-        /// `error` is why they are not, with the default log file.
-        fn settings_status(
-            &self,
-            error: Option<&str>,
-            adding_disabled: bool,
-        ) -> SettingsStatusView {
+        /// What the main window is told about the default log.
+        fn settings_status(&self) -> SettingsStatusView {
             SettingsStatusView {
                 language: timelog_core::Language::resolve(
                     None,
                     crate::locale::desktop_locale().as_deref(),
                 )
                 .into(),
-                error: error.map(String::from),
-                error_message: None,
-                adding_disabled,
                 log_path: self.default_log().display().to_string(),
             }
         }
@@ -832,7 +815,7 @@ mod tests {
         assert_eq!(
             system.state_without_gsettings(&mut config),
             StartupState::Ready {
-                settings: system.settings_status(None, false)
+                settings: system.settings_status()
             }
         );
         assert_eq!(config.settings.hours, 5.0);
@@ -865,9 +848,6 @@ mod tests {
             StartupState::Ready {
                 settings: SettingsStatusView {
                     language: config.language().into(),
-                    error: None,
-                    error_message: None,
-                    adding_disabled: false,
                     log_path: log.display().to_string(),
                 }
             }
@@ -1169,9 +1149,6 @@ mod tests {
             serde_json::to_value(StartupState::Ready {
                 settings: SettingsStatusView {
                     language: crate::dto::LanguageView::De,
-                    error: Some("broken".to_string()),
-                    error_message: None,
-                    adding_disabled: true,
                     log_path: "/a/log".to_string(),
                 }
             })
@@ -1180,9 +1157,6 @@ mod tests {
                 "kind": "ready",
                 "settings": {
                     "language": "de",
-                    "error": "broken",
-                    "errorMessage": null,
-                    "addingDisabled": true,
                     "logPath": "/a/log",
                 },
             })
