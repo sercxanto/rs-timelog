@@ -301,3 +301,23 @@ corrupting the seeded settings during editing. After repair, the unsent entry wa
 still in the field and the bytes of both synthetic logs matched their pre-recovery
 copies. The language and log selection also persisted across restart. The
 gtimelog 0.12.0 reference run matched all 5,682 comparisons.
+
+## Login startup consolidation verified 2026-12-20
+
+The Linux debug app from `66465d2` ran under WebDriver on a private D-Bus/Xvfb
+desktop with temporary home and XDG directories. A synthetic system-wide entry
+was present. Opening Settings showed startup off and created no personal file.
+Enabling it wrote a mode 0600 desktop entry for the debug executable. After
+closing with Escape and reopening, the checkbox was on. Replacing the personal
+entry externally with a hidden entry made it appear off on reopening. Enabling
+and then disabling removed the personal entry. The system entry, settings file
+and sample log stayed byte-for-byte unchanged.
+
+All ten Linux E2E cases passed. The immediate-effect hint was readable in light
+and dark mode at window widths of 1000 and 400 pixels after scrolling to the
+control. Windows-target Clippy checked the registry tests. The portable Windows
+approval and macOS launch agent tests ran on Linux.
+
+No real sign-in, packaged AppImage registration, native Windows registry or
+macOS desktop check was performed. [OP-007](../open-points.md#closed-by-decision)
+remains closed by decision.
