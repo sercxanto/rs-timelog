@@ -86,7 +86,8 @@ appending.
 | `app/e2e`             | End-to-end tests (WebdriverIO and `tauri-driver`).                                                                                                                                                                                                                   |
 | `tests/compat`        | Compatibility test against gtimelog.                                                                                                                                                                                                                                 |
 | `.devcontainer`       | Development container.                                                                                                                                                                                                                                               |
-| `.github`             | CI workflow and Dependabot configuration.                                                                                                                                                                                                                            |
+| `.github`             | CI workflow, the scripts it uses (`scripts/`) and Dependabot configuration.                                                                                                                                                                                          |
+| `CHANGELOG.md`        | Release history. Its section for a version is the text of the GitHub release.                                                                                                                                                                                        |
 
 ## Start development
 
@@ -134,6 +135,7 @@ for mise, Rust and profile lockfiles.
 User instructions live in [installation](docs/installation.md), [usage](docs/usage.md),
 [settings](docs/settings.md) and [CLI](docs/cli.md). Contributor procedures live in
 [development](docs/development.md), [testing](docs/testing.md) and [releases](docs/releases.md).
-Keep each topic in its owning guide and repair incoming links when moving a section.
+The release history is [CHANGELOG.md](CHANGELOG.md), written for each release; see
+[releases](docs/releases.md). Keep each topic in its owning guide and repair incoming links when moving a section.
 Update screenshots after visible UI changes using the recipe in development.
 AGENTS.md and CLAUDE.md remain pointers to this file.
