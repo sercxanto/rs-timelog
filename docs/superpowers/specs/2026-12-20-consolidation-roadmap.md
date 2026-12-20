@@ -56,5 +56,11 @@ preference from `settings.toml` and the need to reconcile two states. Respect
 changes made outside the app. Decide how to handle existing files containing
 `autostart` and which platform mechanisms to keep in this package's design.
 
-Packages 3 through 7 are review topics. No specific behavior changes have
+### 3. Rust and frontend interface
+
+One error type for all commands that carries only the translatable message;
+English error texts in Rust go. Adding an entry returns only its warnings.
+See the [package 3 design](2026-12-20-interface-consolidation-design.md).
+
+Packages 4 through 7 are review topics. No specific behavior changes have
 been agreed for them.
