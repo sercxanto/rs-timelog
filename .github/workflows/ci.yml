@@ -113,6 +113,18 @@ jobs:
       - run: mise run --skip-tools setup
       - run: mise run --skip-tools check:frontend
 
+  # The notes of a release are the section of CHANGELOG.md for its version. Check
+  # it on every run, not only on the tag, because a pushed tag is never reused.
+  changelog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that the current version has a changelog section
+        run: |
+          .github/scripts/test-changelog-scripts.sh
+          .github/scripts/changelog-section.sh "$(.github/scripts/workspace-version.sh)" > /dev/null
+
   gtimelog-compat:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -415,6 +427,8 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Extract the release notes
+        run: .github/scripts/changelog-section.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
       # The artifacts of the app only, one for each system of the bundle job,
       # not those of the command line tool (rs-timelog-cli-*).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -441,5 +455,5 @@ jobs:
           if [[ $VERSION == *-* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$TAG" --title "rs-timelog $VERSION" --generate-notes \
-            "${flags[@]}" "${files[@]}"
+          gh release create "$TAG" --title "rs-timelog $VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}" "${files[@]}"
