@@ -95,6 +95,13 @@ pub(crate) trait Backend: Send + Sync {
 }
 
 fn change_message(error: &io::Error) -> MessageView {
+    #[cfg(target_os = "windows")]
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<windows::ApprovalBlocked>())
+    {
+        return MessageView::new(MessageCode::AutostartApprovalWindows);
+    }
     #[cfg(target_os = "macos")]
     if error
         .get_ref()

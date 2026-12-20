@@ -304,6 +304,7 @@ export const en = {
     preferenceInvalidMidnight: () => 'Enter virtual midnight in HH:MM format.',
     autostartStatusRead: () => 'System login startup could not be checked.',
     autostartChange: () => 'System login startup could not be changed.',
+    autostartApprovalWindows: () => 'Enable rs-timelog in Task Manager under Startup apps.',
     autostartTemporaryMac: () =>
       'Move rs-timelog to Applications or another permanent location and reopen it before enabling login startup.',
     preferenceIo: () => 'The settings could not be saved.',

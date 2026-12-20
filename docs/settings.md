@@ -126,6 +126,11 @@ may still launch the app, including when removal reveals a previously hidden
 entry. The checkbox treats `Hidden=true` or `X-GNOME-Autostart-enabled=false`
 as off on every desktop. It ignores `OnlyShowIn`, `NotShowIn` and `TryExec`.
 
+On Windows, rs-timelog changes only the Run entry for your account. Task Manager
+can keep startup disabled even after the entry is recreated. In that case the
+entry stays in place. Enable rs-timelog in **Task Manager → Startup apps**, then
+reopen Settings to check the status.
+
 On macOS, move rs-timelog to Applications or another permanent folder before registering it.
 
 ## TOML settings file

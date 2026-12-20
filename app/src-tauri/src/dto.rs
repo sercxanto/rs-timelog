@@ -542,6 +542,7 @@ pub enum MessageCode {
     OpenLink,
     AutostartStatusRead,
     AutostartChange,
+    AutostartApprovalWindows,
     AutostartTemporaryMac,
     PreferenceConflict,
     PreferenceInvalidMidnight,
