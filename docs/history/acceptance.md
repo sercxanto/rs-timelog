@@ -321,3 +321,10 @@ approval and macOS launch agent tests ran on Linux.
 No real sign-in, packaged AppImage registration, native Windows registry or
 macOS desktop check was performed. [OP-007](../open-points.md#closed-by-decision)
 remains closed by decision.
+
+The isolated Linux run on `7679cad` also checked both obsolete TOML values
+against the opposite personal registration. Cancel preserved the file and Save
+removed the unknown key without changing the registration. Replacing the entry
+between opening Settings and clicking the checkbox with invalid flags, duplicate
+Desktop Entry groups or a dangling symlink produced **Unknown**. The app left
+the bytes or link target intact. Reopening after repair restored the control.
