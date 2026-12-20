@@ -95,7 +95,6 @@ pub fn run() {
             commands::get_log_view,
             commands::add_entry,
             commands::open_in_editor,
-            commands::app_version,
             commands::open_about_link,
             archive::get_archive_preview,
             archive::archive_old_entries,

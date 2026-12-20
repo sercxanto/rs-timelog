@@ -179,12 +179,6 @@ fn open_path(app: &AppHandle, path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// The version of the app, as built.
-#[tauri::command]
-pub fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
 /// The page a link of the About dialog leads to.
 pub(crate) fn about_url(link: AboutLinkView) -> &'static str {
     match link {
