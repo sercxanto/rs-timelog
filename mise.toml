@@ -1,4 +1,4 @@
-min_version = "2026.11.14"
+min_version = "2026.12.14"
 
 [settings]
 # Keep the compiler pin in rust-toolchain.toml for rustup and editor integration.
