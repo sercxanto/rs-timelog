@@ -1,6 +1,6 @@
 # Settings consolidation
 
-Draft for approval, 2026-12-20. Package 1 of the [consolidation roadmap](2026-12-20-consolidation-roadmap.md).
+Approved by the owner on 2026-12-20. Package 1 of the [consolidation roadmap](2026-12-20-consolidation-roadmap.md).
 This changes desktop settings handling described in the [settings guide](../../settings.md).
 The [log file rules](../../../CONTRIBUTING.md#rules-for-the-log-file) still apply.
 
@@ -68,7 +68,7 @@ the restriction in Rust. Never show a default log as a substitute.
 - Keep startup registration and its current saved setting working through
   this package. Package 2 owns the transition to OS-only registration.
 
-## Proposed details for approval
+## Recovery during editing
 
 - Apply the same recovery screen on an invalid explicit settings reload or
   when opening Settings discovers an invalid file. Stop watching the old log
