@@ -10,6 +10,9 @@ import {
   onLogChanged,
   onMenuAction,
   onWindowFocus,
+  openSettingsFile,
+  quitApp,
+  retrySettings,
 } from './api'
 import { App, STARTUP_HINT_DELAY_MS } from './App'
 import { logView, deferred, firstStartInfo, footerView, settingsStatus } from './testData'
@@ -47,17 +50,60 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
   })
 
-  it('passes_the_settings_on_to_the_main_window', async () => {
-    vi.mocked(getStartupState).mockResolvedValue({
-      kind: 'ready',
-      settings: settingsStatus({ error: '/config/settings.toml: bad escape' }),
-    })
-    // The warning is there although the day cannot be read.
-    vi.mocked(getLogView).mockRejectedValue({ kind: 'io', message: 'unreadable' })
-    render(<App />)
-    expect(await screen.findByText('Settings file is invalid – using defaults.')).toBeTruthy()
-    expect(screen.getByText('/config/settings.toml: bad escape')).toBeTruthy()
-  })
+  it.each([
+    ['en', 'Open settings file', 'Retry', 'Quit', 'The setting “hours” on line 4'],
+    [
+      'de',
+      'Einstellungsdatei öffnen',
+      'Erneut laden',
+      'Beenden',
+      'Ungültiger Wert für „hours“ in Zeile 4',
+    ],
+  ] as const)(
+    'offers settings recovery in %s without reading a log before repair',
+    async (language, open, retry, quit, diagnostic) => {
+      const recovery = {
+        kind: 'recovery',
+        language,
+        path: '/config/settings.toml',
+        error: {
+          code: 'settingsInvalidField',
+          path: '/config/settings.toml',
+          field: 'hours',
+          line: 4,
+          value: null,
+          detail: null,
+        },
+      } as const
+      vi.mocked(getStartupState).mockResolvedValue(recovery)
+      vi.mocked(openSettingsFile).mockRejectedValue(new Error('editor unavailable'))
+      vi.mocked(quitApp).mockResolvedValue(undefined)
+      vi.mocked(retrySettings)
+        .mockResolvedValueOnce({ ...recovery, error: { ...recovery.error, field: 'office-hours' } })
+        .mockResolvedValueOnce({ kind: 'ready', settings: settingsStatus() })
+      vi.mocked(getLogView).mockResolvedValue(logView())
+
+      const user = userEvent.setup()
+      render(<App />)
+      const openButton = await screen.findByRole('button', { name: open })
+      expect(screen.getByText('/config/settings.toml')).toBeTruthy()
+      expect(screen.getByText((text) => text.includes(diagnostic))).toBeTruthy()
+      expect(document.documentElement.lang).toBe(language)
+      expect(getLogView).not.toHaveBeenCalled()
+
+      await user.click(openButton)
+      expect(await screen.findByText(/editor unavailable/)).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: quit }))
+      expect(quitApp).toHaveBeenCalledOnce()
+      await user.click(screen.getByRole('button', { name: retry }))
+      expect(await screen.findByText(/office-hours/)).toBeTruthy()
+      expect(getLogView).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: retry }))
+      expect(await screen.findByRole('heading', { name: '2026-11-26' })).toBeTruthy()
+      expect(getLogView).toHaveBeenCalled()
+    },
+  )
 
   it('goes_from_the_first_start_to_the_main_window', async () => {
     vi.mocked(getStartupState).mockResolvedValueOnce({

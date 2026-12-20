@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
 use tempfile::NamedTempFile;
+use timelog_core::Settings;
 use timelog_core::settings::{LogPathError, log_file_issue_field};
-use timelog_core::{LogFileEntry, Settings, salvage_log_file};
 
 use crate::dto::{MessageCode as Code, MessageView, PreferenceFailure};
 
@@ -27,86 +27,33 @@ pub enum SettingsLoad {
 
 /// Reads the settings file at `path`, which is left as it is in every case.
 pub fn load(path: &Path) -> SettingsLoad {
-    load_with_log_file(path).0
+    read_document(path).0
 }
 
-/// Like [`load`], and says what the file tells about the log file, which is of
-/// use even if the file cannot be used otherwise.
-pub fn load_with_log_file(path: &Path) -> (SettingsLoad, LogFileEntry) {
-    let (load, entry, _) = read_document(path);
-    (load, entry)
-}
-
-/// Read the active configuration and its editable revision from the same bytes.
-pub(crate) fn read_document(path: &Path) -> (SettingsLoad, LogFileEntry, Option<SettingsDocument>) {
-    let invalid = |error: io::Error| {
-        SettingsLoad::Invalid(specific_issue(&error).cloned().unwrap_or_else(|| {
-            PreferenceFailure {
-                message: format!("{}: {error}", path.display()),
-                localized: MessageView::new(Code::SettingsRead)
-                    .with_path(path.display())
-                    .with_detail(error),
-            }
-        }))
-    };
-    let original = match Snapshot::read(path) {
-        Ok(original) => original,
-        Err(error) => return (invalid(error), LogFileEntry::Unreadable, None),
-    };
-    let (load, entry) = if let Some(snapshot) = &original {
-        let entry = match checked_log_entry(path, &snapshot.content) {
-            Ok(entry) => entry,
-            Err(e) => return (invalid(e), LogFileEntry::Unreadable, None),
-        };
-        match parse_settings(path, &snapshot.content) {
-            Ok(settings) => (SettingsLoad::Loaded(settings), entry),
-            Err(e) => return (invalid(e), entry, None),
-        }
-    } else {
-        (SettingsLoad::Missing, LogFileEntry::Absent)
-    };
-    (
-        load,
-        entry,
-        Some(SettingsDocument {
-            path: path.to_owned(),
-            original,
-        }),
-    )
-}
-
-fn checked_log_entry(settings: &Path, content: &str) -> io::Result<LogFileEntry> {
-    let entry = salvage_log_file(content);
-    match &entry {
-        LogFileEntry::Path(path) => {
-            timelog_core::settings::resolve_override(path, &dirs::home_dir().unwrap_or_default())
-                .map_err(|error| invalid_issue(log_path_issue(error, path, Some(settings))))?;
-        }
-        LogFileEntry::Unreadable => {
-            let message = "ambiguous or unreadable log-file (check log_file and nested keys)";
-            let localized =
-                MessageView::new(Code::SettingsLogFileUnclear).with_path(settings.display());
-            let localized = if let Some(field) = log_file_issue_field(content) {
-                localized.with_field(field)
-            } else if let Err(error) = toml_edit::Document::parse(content) {
-                let field = error
-                    .span()
-                    .and_then(|span| field_at(content, span.start))
-                    .filter(|field| matches!(field.as_str(), "log-file" | "log_file"));
-                let mut diagnostic = localized.with_detail(error);
-                diagnostic.field = field;
-                diagnostic
+/// Read the settings and the editing snapshot from the same bytes.
+pub(crate) fn read_document(path: &Path) -> (SettingsLoad, Option<SettingsDocument>) {
+    match SettingsDocument::read(path) {
+        Ok((settings, document)) => {
+            let load = if document.is_missing() {
+                SettingsLoad::Missing
             } else {
-                localized
+                SettingsLoad::Loaded(settings)
             };
-            return Err(invalid_issue(PreferenceFailure {
-                message: format!("{}: {message}", settings.display()),
-                localized,
-            }));
+            (load, Some(document))
         }
-        LogFileEntry::Absent => {}
+        Err(error) => (read_failure(path, &error), None),
     }
-    Ok(entry)
+}
+
+pub(crate) fn read_failure(path: &Path, error: &io::Error) -> SettingsLoad {
+    SettingsLoad::Invalid(specific_issue(error).cloned().unwrap_or_else(|| {
+        PreferenceFailure {
+            message: format!("{}: {error}", path.display()),
+            localized: MessageView::new(Code::SettingsRead)
+                .with_path(path.display())
+                .with_detail(error),
+        }
+    }))
 }
 
 pub(crate) fn log_path_issue(
@@ -140,46 +87,50 @@ pub(crate) fn specific_issue(error: &io::Error) -> Option<&PreferenceFailure> {
 }
 
 fn parse_settings(path: &Path, content: &str) -> io::Result<Settings> {
-    Settings::from_toml(content).map_err(|error| {
-        let field = error.span().and_then(|span| field_at(content, span.start));
-        let localized = if let Some(field) = field {
+    if let Some(field) = log_file_issue_field(content) {
+        return Err(invalid_issue(PreferenceFailure {
+            message: format!(
+                "{}: ambiguous or unreadable log setting {field}",
+                path.display()
+            ),
+            localized: MessageView::new(Code::SettingsLogFileUnclear)
+                .with_path(path.display())
+                .with_field(field),
+        }));
+    }
+    let settings = Settings::from_toml(content).map_err(|error| {
+        let span = error.span();
+        let field = span.as_ref().and_then(|span| field_at(content, span.start));
+        let mut localized = if let Some(field) = field {
             MessageView::new(Code::SettingsInvalidField).with_field(field)
         } else {
             MessageView::new(Code::SettingsInvalidDocument)
         };
+        localized.line = span.map(|span| {
+            1 + content.as_bytes()[..span.start]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count()
+        });
         invalid_issue(PreferenceFailure {
             message: format!("{}: {error}", path.display()),
             localized: localized.with_path(path.display()).with_detail(error),
         })
-    })
+    })?;
+    if let Some(log) = &settings.log_file {
+        timelog_core::settings::resolve_override(log, &dirs::home_dir().unwrap_or_default())
+            .map_err(|error| invalid_issue(log_path_issue(error, log, Some(path))))?;
+    }
+    Ok(settings)
 }
 
 fn field_at(content: &str, offset: usize) -> Option<String> {
-    if let Ok(document) = toml_edit::Document::parse(content) {
-        return document.iter().find_map(|(key, item)| {
-            let start = document.key(key)?.span()?.start;
-            let end = item.span()?.end;
-            (start <= offset && offset < end).then(|| key.to_owned())
-        });
-    }
-    // A syntax error can still identify a top-level assignment on its line if the
-    // preceding lines form complete TOML and do not open a table.
-    let before = content.get(..offset)?;
-    let (prefix, line) = before.rsplit_once('\n').unwrap_or(("", before));
-    let earlier = toml_edit::Document::parse(prefix).ok()?;
-    if earlier
-        .iter()
-        .any(|(_, item)| item.is_table() || item.is_array_of_tables())
-    {
-        return None;
-    }
-    let (key, _) = line.split_once('=')?;
-    let key = key
-        .trim()
-        .trim_start_matches('\u{feff}')
-        .parse::<toml_edit::Key>()
-        .ok()?;
-    Some(key.get().to_owned())
+    let document = toml_edit::Document::parse(content).ok()?;
+    document.iter().find_map(|(key, item)| {
+        let start = document.key(key)?.span()?.start;
+        let end = item.span()?.end;
+        (start <= offset && offset < end).then(|| key.to_owned())
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -229,15 +180,16 @@ fn parse_doc(text: &str) -> io::Result<DocumentMut> {
 
 impl SettingsDocument {
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::read(path).map(|(_, document)| document)
+    }
+
+    fn read(path: &Path) -> io::Result<(Settings, Self)> {
         let original = Snapshot::read(path)?;
-        if let Some(file) = &original {
-            checked_log_entry(path, &file.content)?;
-            parse_settings(path, &file.content)?;
-        }
-        Ok(Self {
+        let document = Self {
             path: path.to_owned(),
             original,
-        })
+        };
+        Ok((document.settings()?, document))
     }
 
     pub fn is_missing(&self) -> bool {
@@ -547,9 +499,7 @@ mod tests {
     fn relative_paths_require_manual_correction() {
         let original = b"log-file = 'relative/log'\n";
         let (_dir, path) = settings_file(original);
-        let (loaded, entry) = load_with_log_file(&path);
-        assert!(matches!(loaded, SettingsLoad::Invalid(_)));
-        assert_eq!(entry, LogFileEntry::Unreadable);
+        assert!(matches!(load(&path), SettingsLoad::Invalid(_)));
         assert!(SettingsDocument::open(&path).is_err());
         assert_eq!(fs::read(path).unwrap(), original);
     }
@@ -679,50 +629,6 @@ mod tests {
             message.message.contains(path.to_str().unwrap()),
             "{message}"
         );
-    }
-
-    #[test]
-    fn says_what_the_file_tells_about_the_log_file() {
-        let named = || LogFileEntry::Path(PathBuf::from("~/data/log.txt"));
-        for (content, usable, entry) in [
-            (&b"log-file = \"~/data/log.txt\"\n"[..], true, named()),
-            (b"hours = 5\n", true, LogFileEntry::Absent),
-            (
-                b"log-file = \"~/data/log.txt\"\nhours = 30\n",
-                false,
-                named(),
-            ),
-            (b"hours = 30\n", false, LogFileEntry::Absent),
-            (b"log-file = 5\n", false, LogFileEntry::Unreadable),
-            // A file that cannot be read as text, whatever its lines say.
-            (
-                b"log-file = \"~/data/log.txt\"\nname = \"Zo\xEB\"\n",
-                false,
-                LogFileEntry::Unreadable,
-            ),
-            // UTF-16 with a byte order mark.
-            (b"\xFF\xFEh\0", false, LogFileEntry::Unreadable),
-        ] {
-            let (_directory, path) = settings_file(content);
-            let shown = String::from_utf8_lossy(content);
-            let (loaded, found) = load_with_log_file(&path);
-            assert_eq!(matches!(loaded, SettingsLoad::Loaded(_)), usable, "{shown}");
-            assert_eq!(loaded, load(&path), "{shown}");
-            assert_eq!(found, entry, "{shown}");
-            assert_eq!(fs::read(&path).unwrap(), content);
-        }
-    }
-
-    #[test]
-    fn a_missing_file_has_no_log_file_entry_an_unreadable_one_may() {
-        let directory = TempDir::new().unwrap();
-        let path = directory.path().join("settings.toml");
-        assert_eq!(
-            load_with_log_file(&path),
-            (SettingsLoad::Missing, LogFileEntry::Absent)
-        );
-        fs::create_dir(&path).unwrap();
-        assert_eq!(load_with_log_file(&path).1, LogFileEntry::Unreadable);
     }
 
     #[test]

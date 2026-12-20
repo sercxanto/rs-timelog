@@ -4,6 +4,7 @@ import type { LanguageView } from './bindings/LanguageView'
 import type { StartupState } from './bindings/StartupState'
 import { FirstStart } from './components/FirstStart'
 import { MainWindow } from './components/MainWindow'
+import { SettingsRecovery } from './components/SettingsRecovery'
 import { catalogFor, localizedError, systemLanguage } from './i18n'
 
 /** How long the first start may take before the window says what it waits for. */
@@ -52,6 +53,9 @@ export function App() {
     const { info } = startup
     // Ask again once the settings are saved, using the known language for errors.
     return <FirstStart info={info} onDone={() => refreshStartup(info.language)} />
+  }
+  if (startup.kind === 'recovery') {
+    return <SettingsRecovery recovery={startup} onRetry={setStartup} />
   }
   return <MainWindow settings={startup.settings} />
 }

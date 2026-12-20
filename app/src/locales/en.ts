@@ -117,6 +117,12 @@ export const en = {
   entryMaybeNotAdded: (text: string) => `Maybe not added: ${text}`,
   keyboardHelp:
     'Use the arrow keys to select a suggestion and Page Up or Page Down to browse past entries.',
+  recovery: {
+    title: 'Settings could not be loaded.',
+    open: 'Open settings file',
+    retry: 'Retry',
+    quit: 'Quit',
+  },
   startupFailed: 'rs-timelog could not start.',
   lookingForGtimelogSettings: 'Looking for gtimelog settings …',
   welcome: 'Welcome to rs-timelog',
@@ -246,8 +252,6 @@ export const en = {
   messages: {
     appendArchiveInterrupted: ({ path }) =>
       `The entry was not added. Archiving was interrupted and the log file needs attention. A copy of the log file from before is at ${path}.`,
-    appendBlocked: ({ path }) =>
-      `The entry was not added because the settings file ${path} does not identify the log file. Fix the file and reload settings.`,
     appendEmptyText: () => 'There is no text to add.',
     appendLineBreak: () => 'An entry must fit on a single line.',
     appendMaybeWritten: ({ path }) =>
@@ -282,6 +286,7 @@ export const en = {
       `Nothing was archived. The entries in ${path} are out of order across months. Line numbers: ${value}. Sort them in an editor and try again.`,
     archiveRefusedUtf16: ({ path }) =>
       `Nothing was archived. ${path} is encoded as UTF-16, but archiving only works with UTF-8.`,
+    firstStartPending: () => 'Complete setup before using the log.',
     firstStartAlreadyCompleted: () => 'The first start has already been completed.',
     firstStartCreateLog: ({ path }) => `Could not create the log file ${path}.`,
     firstStartNotAbsolute: ({ path }) => `Choose an absolute path. “${path}” is relative.`,
@@ -299,6 +304,7 @@ export const en = {
     logPathNotAbsolute: ({ value }) =>
       `The log file path “${value}” must be absolute or start with ~/ and resolve against the user’s home directory.`,
     logPathNotUnicode: ({ value }) => `The log file path “${value}” contains invalid Unicode.`,
+    openSettings: () => 'Could not open the settings file.',
     openLog: ({ path }) => `Could not open ${path} in the editor.`,
     openLogPathNotUnicode: ({ path }) =>
       `Could not open ${path} because the path contains invalid Unicode.`,
@@ -326,7 +332,10 @@ export const en = {
     reportSave: ({ path }) => `Could not save ${path}.`,
     reportUseFile: () => 'Could not use the chosen file.',
     settingsInvalidDocument: ({ path }) => `The settings file ${path} is invalid.`,
-    settingsInvalidField: ({ path, field }) => `The setting “${field}” in ${path} is invalid.`,
+    settingsInvalidField: ({ path, field, line }) =>
+      line
+        ? `The setting “${field}” on line ${line} is invalid.`
+        : `The setting “${field}” in ${path} is invalid.`,
     settingsLogAlias: ({ path, value }) =>
       `The settings file ${path} and the log ${value} refer to the same file. Choose a separate log file.`,
     settingsLogFileUnclear: ({ path, field }) =>

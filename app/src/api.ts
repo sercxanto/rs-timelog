@@ -24,6 +24,14 @@ export function getStartupState(): Promise<StartupState> {
   return invoke('get_startup_state')
 }
 
+export function retrySettings(): Promise<StartupState> {
+  return invoke('retry_settings')
+}
+
+export function openSettingsFile(): Promise<void> {
+  return invoke('open_settings_file')
+}
+
 /** Saves the settings of the first start with the log file chosen. */
 export function completeFirstStart(
   choice: FirstStartChoice,

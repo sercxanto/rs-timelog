@@ -408,6 +408,12 @@ impl From<timelog_core::Language> for LanguageView {
 pub enum StartupState {
     /// There are no settings yet: the user is to choose the log file.
     FirstStart { info: FirstStartInfo },
+    /// Settings must be repaired before the log can be used.
+    Recovery {
+        path: String,
+        error: MessageView,
+        language: LanguageView,
+    },
     /// The main window.
     Ready { settings: SettingsStatusView },
 }
@@ -485,7 +491,6 @@ pub enum MessageCode {
     /// An interrupted archiving needs the user, so nothing is appended. `path`
     /// is the backup of the log file.
     AppendArchiveInterrupted,
-    AppendBlocked,
     AppendEmptyText,
     AppendLineBreak,
     AppendMaybeWritten,
@@ -523,6 +528,7 @@ pub enum MessageCode {
     /// The log file is UTF-16 text. `path` is the log file.
     ArchiveRefusedUtf16,
     FirstStartAlreadyCompleted,
+    FirstStartPending,
     FirstStartCreateLog,
     FirstStartNotAbsolute,
     FirstStartNotFile,
@@ -538,6 +544,7 @@ pub enum MessageCode {
     LogPathNotUnicode,
     OpenLog,
     OpenLogPathNotUnicode,
+    OpenSettings,
     OpenLink,
     AutostartStatusRead,
     AutostartChange,
@@ -576,6 +583,9 @@ pub struct MessageView {
     pub value: Option<String>,
     pub detail: Option<String>,
     pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<usize>,
 }
 
 impl MessageView {
@@ -586,6 +596,7 @@ impl MessageView {
             value: None,
             detail: None,
             field: None,
+            line: None,
         }
     }
 

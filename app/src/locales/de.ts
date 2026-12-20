@@ -122,6 +122,12 @@ export const de = {
   entryMaybeNotAdded: (text: string) => `Möglicherweise nicht hinzugefügt: ${text}`,
   keyboardHelp:
     'Wähle einen Vorschlag mit den Pfeiltasten. Mit Bild auf und Bild ab blätterst du durch frühere Einträge.',
+  recovery: {
+    title: 'Die Einstellungen konnten nicht geladen werden.',
+    open: 'Einstellungsdatei öffnen',
+    retry: 'Erneut laden',
+    quit: 'Beenden',
+  },
   startupFailed: 'rs-timelog konnte nicht gestartet werden.',
   lookingForGtimelogSettings: 'Einstellungen von gtimelog werden gesucht …',
   welcome: 'Willkommen bei rs-timelog',
@@ -244,7 +250,8 @@ export const de = {
     autostartApplySaved: 'Gespeicherte Einstellung beim Speichern übernehmen',
     reload: 'Einstellungen neu laden',
     file: (path: string) => `Einstellungsdatei: ${path}`,
-    unknownKeys: (keys: string) => `Beim Speichern werden diese unbekannten Einstellungen entfernt: ${keys}`,
+    unknownKeys: (keys: string) =>
+      `Beim Speichern werden diese unbekannten Einstellungen entfernt: ${keys}`,
     missingLogPath: 'Die aktive Logdatei lässt sich nicht ermitteln.',
     saved: 'Einstellungen gespeichert.',
     cancel: 'Abbrechen',
@@ -253,8 +260,6 @@ export const de = {
   messages: {
     appendArchiveInterrupted: ({ path }) =>
       `Der Eintrag wurde nicht hinzugefügt. Das Archivieren wurde unterbrochen und die Logdatei braucht Aufmerksamkeit. Eine Kopie der Logdatei von vorher liegt unter ${path}.`,
-    appendBlocked: ({ path }) =>
-      `Der Eintrag wurde nicht hinzugefügt, weil die Einstellungsdatei ${path} die Logdatei nicht eindeutig angibt. Korrigiere die Datei und lade die Einstellungen neu.`,
     appendEmptyText: () => 'Gib einen Text für den Eintrag ein.',
     appendLineBreak: () => 'Ein Eintrag darf nur eine Zeile enthalten.',
     appendMaybeWritten: ({ path }) =>
@@ -289,6 +294,7 @@ export const de = {
       `Es wurde nichts archiviert. Die Einträge in ${path} sind über Monatsgrenzen hinweg nicht sortiert. Zeilennummern: ${value}. Sortiere sie in einem Editor und versuche es erneut.`,
     archiveRefusedUtf16: ({ path }) =>
       `Es wurde nichts archiviert. ${path} ist UTF-16-kodiert, das Archivieren funktioniert aber nur mit UTF-8.`,
+    firstStartPending: () => 'Schließe die Einrichtung ab, bevor du das Log verwendest.',
     firstStartAlreadyCompleted: () => 'Die Ersteinrichtung ist bereits abgeschlossen.',
     firstStartCreateLog: ({ path }) => `Die Logdatei ${path} konnte nicht angelegt werden.`,
     firstStartNotAbsolute: ({ path }) => `Wähle einen absoluten Pfad. „${path}“ ist relativ.`,
@@ -309,6 +315,7 @@ export const de = {
       `Der Pfad der Logdatei „${value}“ muss absolut sein oder mit ~/ beginnen und sich relativ zum Benutzerordner auflösen lassen.`,
     logPathNotUnicode: ({ value }) =>
       `Der Pfad der Logdatei „${value}“ enthält ungültige Unicode-Zeichen.`,
+    openSettings: () => 'Die Einstellungsdatei konnte nicht geöffnet werden.',
     openLog: ({ path }) => `${path} konnte nicht im Editor geöffnet werden.`,
     openLogPathNotUnicode: ({ path }) =>
       `${path} konnte nicht geöffnet werden, weil der Pfad ungültige Unicode-Zeichen enthält.`,
@@ -336,8 +343,10 @@ export const de = {
     reportSave: ({ path }) => `${path} konnte nicht gespeichert werden.`,
     reportUseFile: () => 'Die gewählte Datei konnte nicht verwendet werden.',
     settingsInvalidDocument: ({ path }) => `Die Einstellungsdatei ${path} ist ungültig.`,
-    settingsInvalidField: ({ path, field }) =>
-      `Die Einstellung „${field}“ in ${path} ist ungültig.`,
+    settingsInvalidField: ({ path, field, line }) =>
+      line
+        ? `Ungültiger Wert für „${field}“ in Zeile ${line}.`
+        : `Die Einstellung „${field}“ in ${path} ist ungültig.`,
     settingsLogAlias: ({ path, value }) =>
       `Die Einstellungsdatei ${path} und die Logdatei ${value} verweisen auf dieselbe Datei. Wähle eine separate Logdatei.`,
     settingsLogFileUnclear: ({ path, field }) =>

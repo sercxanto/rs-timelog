@@ -143,7 +143,7 @@ pub(crate) fn update_menus(app: &AppHandle) {
 fn menu_state(app: &AppHandle) -> (Language, bool) {
     let state = app.state::<AppState>();
     let config = state.lock();
-    (config.language(), config.first_start.is_none())
+    (config.language(), config.is_ready())
 }
 
 struct TrayMenu {

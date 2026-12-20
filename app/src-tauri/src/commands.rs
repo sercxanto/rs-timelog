@@ -33,6 +33,28 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
     startup
 }
 
+#[tauri::command(async)]
+pub fn retry_settings(app: AppHandle, state: State<'_, AppState>) -> StartupState {
+    let startup = with_system_env(|env| retry_config(&state, env, gtimelog_env::read_gsettings));
+    watch_log_file(&app);
+    crate::desktop::update_menus(&app);
+    startup
+}
+
+pub(crate) fn retry_config(
+    state: &AppState,
+    env: &timelog_core::Env,
+    gsettings: impl FnOnce() -> Option<timelog_core::GtimelogValues>,
+) -> StartupState {
+    let mut config = state.lock();
+    if config.settings_error.is_some() {
+        let (load, _) = config.read_settings();
+        config.replace_settings(load);
+        state.clear_cache();
+    }
+    first_start::startup_state(&mut config, env, gsettings)
+}
+
 /// Saves the settings of the first start with the log file chosen.
 #[tauri::command(async)]
 pub fn complete_first_start(
@@ -67,7 +89,7 @@ pub(crate) fn log_view_at(
     let config = state.lock();
     let today = virtual_day(now, config.settings.virtual_midnight);
     let anchor = request.date.as_deref().map_or(Ok(today), parse_date)?;
-    let path = config.log_path();
+    let path = config.active_log_path()?;
     // First, as finishing an interrupted rewrite changes what is read below.
     let archive_interrupted = config
         .settings
@@ -113,15 +135,51 @@ pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<AddEntryRes
 /// that program. The watcher notices what it changes.
 #[tauri::command(async)]
 pub fn open_in_editor(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
-    open_log_file(&state.log_path(), |path| {
-        #[cfg(target_os = "linux")]
-        if let Some(result) = crate::linux_webkit::open_host_log(&path) {
-            return result;
-        }
-        app.opener()
-            .open_path(path, None::<&str>)
-            .map_err(|error| error.to_string())
-    })
+    open_active_log(&state, |path| open_path(&app, path))
+}
+
+#[tauri::command(async)]
+pub fn open_settings_file(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
+    open_recovery_settings(&state, |path| open_path(&app, path))
+}
+
+pub(crate) fn open_recovery_settings(
+    state: &AppState,
+    open: impl FnOnce(String) -> Result<(), String>,
+) -> Result<(), CommandError> {
+    let config = state.lock();
+    let path = &config.settings_path;
+    let failed = |why: String| {
+        CommandError::io(
+            format!("Could not open settings {}: {why}", path.display()),
+            MessageView::new(Code::OpenSettings)
+                .with_path(path.display())
+                .with_detail(why),
+        )
+    };
+    if config.settings_error.is_none() {
+        return Err(failed("Settings recovery is inactive".to_owned()));
+    }
+    config.check_settings_alias().map_err(|error| {
+        crate::settings_store::specific_issue(&error).map_or_else(
+            || failed(error.to_string()),
+            |issue| CommandError::io(issue.message.clone(), issue.localized.clone()),
+        )
+    })?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| failed("The path is not valid Unicode".to_owned()))?;
+    open(text.to_owned()).map_err(failed)
+}
+
+fn open_path(app: &AppHandle, path: String) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(result) = crate::linux_webkit::open_host_log(&path) {
+        return result;
+    }
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|error| error.to_string())
 }
 
 /// The version of the app, as built.
@@ -151,6 +209,14 @@ pub fn open_about_link(app: AppHandle, link: AboutLinkView) -> Result<(), Comman
                 .with_detail(why),
         )
     })
+}
+
+pub(crate) fn open_active_log(
+    state: &AppState,
+    open: impl FnOnce(String) -> Result<(), String>,
+) -> Result<(), CommandError> {
+    let config = state.lock();
+    open_log_file(&config.active_log_path()?, open)
 }
 
 /// Hands the log file at `path` to `open`, if there is one.
@@ -193,19 +259,6 @@ pub(crate) fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
-/// The failure to add an entry, or to archive, as the settings file does not
-/// tell which log file to use.
-pub(crate) fn append_blocked(config: &Config) -> CommandError {
-    CommandError::io(
-        format!(
-            "The entry was not added, because the settings file {} does not tell which log \
-             file to use. Fix that file and reload settings.",
-            config.settings_path.display()
-        ),
-        MessageView::new(Code::AppendBlocked).with_path(config.settings_path.display()),
-    )
-}
-
 /// Appends an entry ending at the time `now` gives to the log file and returns
 /// the view of the day it belongs to. What is read then, by `read`, is kept for
 /// the suggestions. Nothing is written if the settings leave open which file
@@ -224,10 +277,7 @@ pub(crate) fn add_entry_at(
     let config = state.lock();
     // Asked for only now: waiting for the lock may have taken a while.
     let now = now();
-    if config.log_file_unknown {
-        return Err(append_blocked(&config));
-    }
-    let path = config.log_path();
+    let path = config.active_log_path()?;
     crate::settings_store::ensure_distinct(&config.settings_path, &path).map_err(|error| {
         let localized = if crate::settings_store::specific_issue(&error)
             .is_some_and(|issue| issue.localized.code == Code::SettingsLogAlias)
@@ -432,7 +482,7 @@ mod tests {
     use timelog_core::Settings;
 
     use super::*;
-    use crate::dto::{LogFileStatusView, SettingsStatusView};
+    use crate::dto::LogFileStatusView;
 
     const LOG: &str = "2026-11-26 08:30: arrived\n2026-11-26 09:15: Mail\n";
 
@@ -452,7 +502,7 @@ mod tests {
             },
             settings_path: PathBuf::from("settings.toml"),
             settings_error: None,
-            log_file_unknown: false,
+            previous_log_path: None,
             first_start: None,
         }
     }
@@ -489,17 +539,6 @@ mod tests {
         let added = add_entry_at(&AppState::new(config.clone()), text, || now, read_log)?;
         assert_eq!(added.problem, None);
         Ok(added.view.expect("the entry was not read again"))
-    }
-
-    /// What the window shows about the settings at the start with `config`.
-    fn settings_of(config: &Config) -> SettingsStatusView {
-        let mut config = config.clone();
-        with_system_env(
-            |env| match crate::first_start::startup_state(&mut config, env, || None) {
-                StartupState::Ready { settings } => settings,
-                StartupState::FirstStart { .. } => panic!("a first start"),
-            },
-        )
     }
 
     /// A temporary directory with a log file containing [`LOG`].
@@ -1002,16 +1041,6 @@ mod tests {
         Config::load(path)
     }
 
-    /// The names of the files in a directory.
-    fn names(directory: &TempDir) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(directory.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-
     #[test]
     fn adding_through_a_log_alias_preserves_settings_bytes() {
         let directory = TempDir::new().unwrap();
@@ -1026,89 +1055,6 @@ mod tests {
         fs::hard_link(&config.settings_path, &alias).unwrap();
         assert!(add_to(&config, "Mail", at(26, 10, 0)).is_err());
         assert_eq!(fs::read_to_string(alias).unwrap(), settings);
-    }
-
-    #[test]
-    fn adding_is_refused_if_the_settings_file_does_not_tell_the_log_file() {
-        let directory = TempDir::new().unwrap();
-        for content in [
-            "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
-            "log-file = 5\n",
-        ] {
-            for existing in [Some(LOG), None] {
-                let mut config = loaded(&directory, content);
-                // Stands in for the default log file, which the app shows then
-                // and which these tests must not touch.
-                let path = directory.path().join("timelog.txt");
-                config.settings.log_file = Some(path.clone());
-                if let Some(content) = existing {
-                    fs::write(&path, content).unwrap();
-                }
-                let before = names(&directory);
-
-                let error = add_to(&config, "Mail", at(26, 10, 0)).unwrap_err();
-
-                assert_eq!(error.kind, CommandErrorKind::Io);
-                let settings = config.settings_path.display().to_string();
-                assert!(error.message.contains(&settings), "{}", error.message);
-                assert!(error.message.contains("not added"), "{}", error.message);
-                assert_eq!(fs::read_to_string(&path).ok().as_deref(), existing);
-                assert_eq!(names(&directory), before);
-                // The window starts with a warning, and says that adding is off.
-                let settings = settings_of(&config);
-                assert!(settings.adding_disabled);
-                assert!(settings.error.is_some());
-                assert_eq!(settings.log_path, path.to_str().unwrap());
-                assert!(view_of(&config, None, at(26, 12, 0)).is_ok());
-                if existing.is_some() {
-                    fs::remove_file(path).unwrap();
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn an_invalid_settings_file_does_not_redirect_entries() {
-        let directory = TempDir::new().unwrap();
-        let (_log_directory, path) = log_file();
-        for (content, minute) in [
-            ("hours = 30\nlog-file = 'LOG'\n", 0),
-            ("virtual-midnight = 03:00\nlog-file = 'LOG'\n", 1),
-            ("name = Max\nlog-file = 'LOG'\n", 2),
-        ] {
-            let content = content.replace("LOG", path.to_str().unwrap());
-            let config = loaded(&directory, &content);
-            // Checked first: writing anywhere else must not even be tried.
-            assert_eq!(config.log_path(), path, "{content:?}");
-
-            let view = add_to(&config, "Review", at(26, 10, minute)).unwrap();
-
-            let settings = settings_of(&config);
-            assert!(!settings.adding_disabled);
-            assert!(settings.error.is_some());
-            assert_eq!(settings.log_path, path.to_str().unwrap());
-            assert_eq!(view.log_path, path.to_str().unwrap());
-            let line = format!("2026-11-26 10:{minute:02}: Review\n");
-            assert!(fs::read_to_string(&path).unwrap().ends_with(&line));
-        }
-    }
-
-    #[test]
-    fn an_invalid_settings_file_without_a_log_file_entry_allows_adding() {
-        let directory = TempDir::new().unwrap();
-        let mut config = loaded(&directory, "hours = 30\n# log-file = \"C:\\x\"\n");
-        assert_eq!(config.settings.log_file, None);
-        // Stands in for the default log file.
-        let path = directory.path().join("timelog.txt");
-        config.settings.log_file = Some(path.clone());
-
-        let view = add_to(&config, "arrived", at(26, 10, 0)).unwrap();
-
-        let settings = settings_of(&config);
-        assert!(!settings.adding_disabled);
-        assert!(settings.error.is_some());
-        assert_eq!(view.entries.len(), 1);
-        assert!(path.is_file());
     }
 
     #[test]

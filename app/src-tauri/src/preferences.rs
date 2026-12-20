@@ -243,7 +243,7 @@ fn save_config(
     let Some(document) = session
         .document
         .as_ref()
-        .filter(|_| session.revision == revision)
+        .filter(|_| config.is_ready() && session.revision == revision)
     else {
         return Err(PreferenceError::Conflict(Box::new(PreferenceFailure {
             message: format!("Reload {} before saving", config.settings_path.display()),
@@ -259,7 +259,7 @@ fn save_config(
         with_system_env(|env| {
             crate::settings_store::ensure_distinct(
                 &config.settings_path,
-                &config.log_path_in(env),
+                &resolve_log_path(&config.settings, env),
             )?;
             SettingsDocument::save_open(&mut session.document, &settings, env)
         })
@@ -306,7 +306,6 @@ fn save_config(
     }
     config.settings = settings;
     config.settings_error = None;
-    config.log_file_unknown = false;
     config.first_start = None;
     state.clear_cache();
     Ok(inspect(
@@ -333,7 +332,7 @@ fn check_unrelated_log(
         return Ok(());
     }
     if confirm_unrelated
-        || path == config.log_path_in(env)
+        || path == resolve_log_path(&config.settings, env)
         || !timelog_file::is_unrelated_log(&path).unwrap_or(false)
     {
         return Ok(());
@@ -346,9 +345,8 @@ fn check_unrelated_log(
 
 fn reload_config(state: &AppState) -> Preferences {
     let mut config = state.lock();
-    let path = config.settings_path.clone();
-    let (load, entry, document) = crate::settings_store::read_document(&path);
-    *config = Config::from_load(path, load, entry);
+    let (load, document) = config.read_settings();
+    config.replace_settings(load);
     state.clear_cache();
     inspect(
         &mut state
@@ -785,74 +783,74 @@ mod tests {
     }
 
     #[test]
-    fn settings_diagnostics_reach_startup_and_the_dialog_with_the_known_key() {
+    fn settings_diagnostics_identify_the_known_key() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("settings.toml");
         let valid_root_and_nested = format!(
             "{}[legacy]\nlog_file = 'other.txt'\n",
             config_for(&dir.path().join("example.txt"))
         );
-        for (contents, field, code, blocked) in [
+        for (contents, field, code, line) in [
             (
-                "virtual-midnight = 03:00\n",
+                "virtual-midnight = '25:00'\n",
                 "virtual-midnight",
                 "settingsInvalidField",
-                false,
+                Some(1),
             ),
-            ("hours = 'bad'\n", "hours", "settingsInvalidField", false),
+            ("hours = 'bad'\n", "hours", "settingsInvalidField", Some(1)),
             (
                 "log_file = 'other.txt'\n",
                 "log_file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 valid_root_and_nested.as_str(),
                 "legacy.log_file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "[legacy]\nlog-file = 'other.txt'\n",
                 "legacy.log-file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "[\"legacy.tools\"]\nlog_file = 'other.txt'\n",
                 "\"legacy.tools\".log_file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "legacy = [{ profiles = [{ log_file = 'other.txt' }] }]\n",
                 "legacy[0].profiles[0].log_file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "[[legacy]]\nname = 'default'\n[[legacy]]\nlog_file = 'other.txt'\n",
                 "legacy[1].log_file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "log-file = []\n",
                 "log-file",
                 "settingsLogFileUnclear",
-                true,
+                None,
             ),
             (
                 "log-file = 'relative.txt'\n",
                 "log-file",
                 "logPathNotAbsolute",
-                true,
+                None,
             ),
             (
                 "log-file = \"bad\\u0000path\"\n",
                 "log-file",
-                "logPathControl",
-                true,
+                "settingsInvalidField",
+                Some(1),
             ),
         ] {
             fs::write(&path, contents).unwrap();
@@ -862,12 +860,12 @@ mod tests {
                 crate::first_start::startup_state(&mut app.lock(), env, || None)
             });
             let startup = serde_json::to_value(startup).unwrap();
-            let detail = &startup["settings"]["errorMessage"];
+            let detail = &startup["error"];
             assert_eq!(detail["code"], code, "{contents}");
             assert_eq!(detail["path"], path.to_str().unwrap());
             assert_eq!(detail["field"], field);
             assert_eq!(detail, &opened["documentErrorMessage"]);
-            assert_eq!(opened["status"]["addingDisabled"], blocked);
+            assert_eq!(detail["line"].as_u64(), line);
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         }
     }
@@ -979,7 +977,7 @@ mod tests {
         let prefs = open(&state);
         assert!(prefs.document_error.is_some());
         assert!(save_config(&state, prefs.revision, prefs.values).is_err());
-        assert!(state.lock().log_file_unknown);
+        assert!(state.lock().active_log_path().is_err());
         assert!(reload_config(&state).document_error.is_none());
     }
 

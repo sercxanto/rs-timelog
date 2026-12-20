@@ -54,10 +54,10 @@ pub(crate) fn suggestions(
     text: &str,
 ) -> Result<Vec<SuggestionView>, CommandError> {
     let config = state.lock();
+    let path = config.active_log_path()?;
     if !config.settings.completion {
         return Ok(Vec::new());
     }
-    let path = config.log_path();
     let found = state
         .with_log(&path, |cache| {
             cache.completion.suggest(text, SUGGESTION_LIMIT)
@@ -80,7 +80,7 @@ pub(crate) fn history_step(
     delta: i32,
 ) -> Result<HistoryStepView, CommandError> {
     let config = state.lock();
-    let path = config.log_path();
+    let path = config.active_log_path()?;
     // Both fit, as `usize` and `isize` have at least 32 bits on the systems
     // supported.
     let position = usize::try_from(position).unwrap_or(usize::MAX);
@@ -105,16 +105,12 @@ pub(crate) fn footer_at(
     now: NaiveDateTime,
 ) -> Result<FooterView, CommandError> {
     let date = parse_date(date)?;
-    let (path, settings) = {
-        let config = state.lock();
-        (
-            config.log_path(),
-            FooterSettings {
-                hours: config.settings.hours,
-                office_hours: config.settings.office_hours,
-                vm: config.settings.virtual_midnight,
-            },
-        )
+    let config = state.lock();
+    let path = config.active_log_path()?;
+    let settings = FooterSettings {
+        hours: config.settings.hours,
+        office_hours: config.settings.office_hours,
+        vm: config.settings.virtual_midnight,
     };
     let values = state
         .with_log(&path, |cache| footer(&cache.log, date, now, text, settings))
@@ -178,6 +174,7 @@ mod tests {
     /// State whose settings name `path` as the log file.
     fn state_for(path: &Path) -> AppState {
         let mut config = Config::load(path.with_extension("no-settings"));
+        config.first_start = None;
         config.settings.log_file = Some(path.to_path_buf());
         AppState::new(config)
     }

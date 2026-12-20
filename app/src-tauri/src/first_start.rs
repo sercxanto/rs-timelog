@@ -21,13 +21,6 @@ use crate::dto::{
 use crate::settings_store::{self, SettingsLoad};
 use crate::state::Config;
 
-/// How the app starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StartupKind {
-    FirstStart,
-    Ready,
-}
-
 /// Where the settings of the first start come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportSource {
@@ -37,15 +30,6 @@ pub enum ImportSource {
     Gtimelogrc(PathBuf),
     /// Nothing of gtimelog was found.
     Defaults,
-}
-
-/// How the app starts after reading the settings file gave `load`.
-pub fn startup_state_for(load: &SettingsLoad) -> StartupKind {
-    match load {
-        SettingsLoad::Missing => StartupKind::FirstStart,
-        // An invalid file is the user's to repair, not to be replaced.
-        SettingsLoad::Loaded(_) | SettingsLoad::Invalid(_) => StartupKind::Ready,
-    }
 }
 
 /// The settings of gtimelog: those of `gsettings` if there are any, else those
@@ -113,7 +97,15 @@ pub fn startup_state(
 ) -> StartupState {
     if config.first_start.is_some() {
         // A settings file may have appeared meanwhile.
-        *config = Config::load(config.settings_path.clone());
+        let (load, _) = config.read_settings();
+        config.replace_settings(load);
+    }
+    if let Some(error) = &config.settings_error {
+        return StartupState::Recovery {
+            path: config.settings_path.display().to_string(),
+            error: error.localized.clone(),
+            language: config.language().into(),
+        };
     }
     if config.first_start.is_none() {
         return StartupState::Ready {
@@ -149,8 +141,11 @@ pub(crate) fn settings_status(config: &Config, env: &Env) -> SettingsStatusView 
             .settings_error
             .as_ref()
             .map(|issue| issue.localized.clone()),
-        adding_disabled: config.log_file_unknown,
-        log_path: config.log_path_in(env).display().to_string(),
+        adding_disabled: !config.is_ready(),
+        log_path: config
+            .active_log_path_in(env)
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
     }
 }
 
@@ -176,7 +171,7 @@ pub fn complete(
     };
     let settings_path = &config.settings_path;
     // It may have appeared since the dialog opened.
-    if startup_state_for(&settings_store::load(settings_path)) == StartupKind::Ready {
+    if !matches!(config.read_settings().0, SettingsLoad::Missing) {
         return Err(CommandError::io(
             format!(
                 "There is a settings file now, which is left as it is: {} \
@@ -436,7 +431,9 @@ mod tests {
         ) -> FirstStartInfo {
             match self.env_with(vars, |env| startup_state(config, env, || gsettings)) {
                 StartupState::FirstStart { info } => info,
-                StartupState::Ready { .. } => panic!("not a first start"),
+                StartupState::Ready { .. } | StartupState::Recovery { .. } => {
+                    panic!("not a first start")
+                }
             }
         }
 
@@ -548,23 +545,6 @@ mod tests {
         );
         assert_eq!(error.localized.detail, None);
         assert!(!config.settings_path.exists());
-    }
-
-    #[test]
-    fn invalid_settings_is_not_first_start() {
-        let invalid = SettingsLoad::Invalid(crate::dto::PreferenceFailure {
-            message: "broken".to_owned(),
-            localized: MessageView::new(Code::SettingsInvalidDocument),
-        });
-        assert_eq!(startup_state_for(&invalid), StartupKind::Ready);
-        assert_eq!(
-            startup_state_for(&SettingsLoad::Missing),
-            StartupKind::FirstStart
-        );
-        assert_eq!(
-            startup_state_for(&SettingsLoad::Loaded(Settings::default())),
-            StartupKind::Ready
-        );
     }
 
     #[test]
@@ -791,53 +771,20 @@ mod tests {
     }
 
     #[test]
-    fn the_state_of_the_settings_is_part_of_the_ready_state() {
+    fn valid_partial_settings_use_the_default_log_unless_one_is_named() {
         let system = System::new();
         let elsewhere = system.path("elsewhere/timelog.txt");
-        let named = format!("log-file = '{}'\n", elsewhere.display());
-        // What the settings file says, and what the state then says.
-        for (content, error, adding_disabled, log_path) in [
-            (
-                "hours = 5\n".to_string(),
-                false,
-                false,
-                system.default_log(),
-            ),
-            (named.clone(), false, false, elsewhere.clone()),
-            (
-                format!("hours = 30\n{named}"),
-                true,
-                false,
-                elsewhere.clone(),
-            ),
-            (
-                "hours = 30\nlog-file = 5\n".to_string(),
-                true,
-                true,
-                system.default_log(),
-            ),
+        for (contents, log_path) in [
+            ("hours = 5\n".to_string(), system.default_log()),
+            (format!("log-file = '{}'\n", elsewhere.display()), elsewhere),
         ] {
-            system.write("config/settings.toml", &content);
+            system.write("config/settings.toml", &contents);
             let mut config = system.config();
             let StartupState::Ready { settings } = system.state_without_gsettings(&mut config)
             else {
-                panic!("not ready: {content:?}")
+                panic!("expected ready for {contents:?}");
             };
-            assert_eq!(settings.error.is_some(), error, "{content:?}");
-            assert_eq!(
-                settings.error.as_deref(),
-                config
-                    .settings_error
-                    .as_ref()
-                    .map(|issue| issue.message.as_str()),
-                "{content:?}"
-            );
-            assert_eq!(settings.adding_disabled, adding_disabled, "{content:?}");
-            assert_eq!(
-                settings.log_path,
-                log_path.display().to_string(),
-                "{content:?}"
-            );
+            assert_eq!(settings.log_path, log_path.display().to_string());
         }
     }
 
@@ -869,7 +816,7 @@ mod tests {
             assert!(
                 matches!(
                     system.state_without_gsettings(&mut config),
-                    StartupState::Ready { .. }
+                    StartupState::Ready { .. } | StartupState::Recovery { .. }
                 ),
                 "{content:?}"
             );
@@ -912,7 +859,7 @@ mod tests {
         assert_eq!(saved(&config), expected);
         // The app goes on with them.
         assert_eq!(config.settings, expected);
-        assert_eq!(config.log_path(), log);
+        assert_eq!(config.active_log_path().unwrap(), log);
         assert_eq!(
             system.state_without_gsettings(&mut config),
             StartupState::Ready {

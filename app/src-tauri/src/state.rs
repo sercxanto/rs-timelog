@@ -7,12 +7,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use timelog_core::settings::{LogPathError, resolve_override};
 use timelog_core::{
-    ARCHIVE_FOLDER_NAME, Env, GtimelogValues, LOG_FILE_NAME, Language, LogFileEntry, ParsedLog,
-    Settings, expand_tilde, gtimelog_dirs,
+    ARCHIVE_FOLDER_NAME, Env, GtimelogValues, LOG_FILE_NAME, Language, ParsedLog, Settings,
+    expand_tilde, gtimelog_dirs,
 };
 use timelog_file::read_log;
 
-use crate::first_start::{StartupKind, startup_state_for};
+use crate::dto::{CommandError, MessageCode, MessageView};
 use crate::log_cache::LogCache;
 use crate::settings_store::{self, SettingsLoad};
 use crate::watch::{self, LogWatcher};
@@ -25,52 +25,67 @@ pub struct Config {
     pub settings_path: PathBuf,
     /// Why the settings file cannot be used, if it cannot.
     pub settings_error: Option<crate::dto::PreferenceFailure>,
-    /// Set if the settings file cannot be used and may name a log file which
-    /// cannot be told from it. The default one is shown then, but nothing must
-    /// be appended.
-    pub log_file_unknown: bool,
+    /// The last active log path, retained during recovery for alias checks only.
+    pub(crate) previous_log_path: Option<PathBuf>,
     /// Set while the first start has not been completed: the settings taken
     /// from gtimelog, which are saved then.
     pub first_start: Option<GtimelogValues>,
 }
 
 impl Config {
-    /// Reads the settings file at `settings_path`, which is never written here.
-    /// Without a usable file the default settings are used, except for a log
-    /// file which an unusable one still names.
+    /// Reads the settings file without modifying it.
     pub fn load(settings_path: PathBuf) -> Self {
-        let (load, log_file) = settings_store::load_with_log_file(&settings_path);
-        Self::from_load(settings_path, load, log_file)
+        let load = settings_store::load(&settings_path);
+        Self::from_load(settings_path, load)
     }
 
-    pub(crate) fn from_load(
-        settings_path: PathBuf,
-        load: SettingsLoad,
-        log_file: LogFileEntry,
-    ) -> Self {
-        let first_start =
-            (startup_state_for(&load) == StartupKind::FirstStart).then(GtimelogValues::default);
-        let mut log_file_unknown = false;
+    fn from_load(settings_path: PathBuf, load: SettingsLoad) -> Self {
+        let first_start = matches!(load, SettingsLoad::Missing).then(GtimelogValues::default);
         let (settings, settings_error) = match load {
             SettingsLoad::Loaded(settings) => (settings, None),
             SettingsLoad::Missing => (Settings::default(), None),
-            SettingsLoad::Invalid(why) => {
-                let mut settings = Settings::default();
-                match log_file {
-                    LogFileEntry::Path(path) => settings.log_file = Some(path),
-                    LogFileEntry::Absent => {}
-                    LogFileEntry::Unreadable => log_file_unknown = true,
-                }
-                (settings, Some(why))
-            }
+            SettingsLoad::Invalid(why) => (Settings::default(), Some(why)),
         };
         Self {
             settings,
             settings_path,
             settings_error,
-            log_file_unknown,
+            previous_log_path: None,
             first_start,
         }
+    }
+
+    pub(crate) fn read_settings(&self) -> (SettingsLoad, Option<settings_store::SettingsDocument>) {
+        if let Err(error) = self.check_settings_alias() {
+            return (
+                settings_store::read_failure(&self.settings_path, &error),
+                None,
+            );
+        }
+        settings_store::read_document(&self.settings_path)
+    }
+
+    pub(crate) fn check_settings_alias(&self) -> io::Result<()> {
+        let active = self.active_log_path().ok();
+        match active.as_ref().or(self.previous_log_path.as_ref()) {
+            Some(log) => settings_store::ensure_distinct(&self.settings_path, log),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn replace_settings(&mut self, load: SettingsLoad) {
+        let mut next = Self::from_load(self.settings_path.clone(), load);
+        if !next.is_ready() {
+            next.previous_log_path = self
+                .active_log_path()
+                .ok()
+                .or_else(|| self.previous_log_path.take());
+        }
+        *self = next;
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.settings_error.is_none() && self.first_start.is_none()
     }
 
     /// The language used for the current settings, including during first start.
@@ -84,14 +99,25 @@ impl Config {
         Language::resolve(self.settings.language.as_deref(), locale.as_deref())
     }
 
-    /// The log file: the one of the settings, or else the one gtimelog uses.
-    pub fn log_path(&self) -> PathBuf {
-        with_system_env(|env| self.log_path_in(env))
+    /// The log file when settings permit normal operation.
+    pub fn active_log_path(&self) -> Result<PathBuf, CommandError> {
+        with_system_env(|env| self.active_log_path_in(env))
     }
 
-    /// [`Self::log_path`] as seen in `env`.
-    pub fn log_path_in(&self, env: &Env) -> PathBuf {
-        resolve_log_path(&self.settings, env)
+    pub(crate) fn active_log_path_in(&self, env: &Env) -> Result<PathBuf, CommandError> {
+        if let Some(error) = &self.settings_error {
+            return Err(CommandError::io(
+                error.message.clone(),
+                error.localized.clone(),
+            ));
+        }
+        if self.first_start.is_some() {
+            return Err(CommandError::io(
+                "Complete setup before using the log",
+                MessageView::new(MessageCode::FirstStartPending),
+            ));
+        }
+        Ok(resolve_log_path(&self.settings, env))
     }
 }
 
@@ -180,9 +206,9 @@ impl AppState {
         self.config.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The log file in use.
-    pub fn log_path(&self) -> PathBuf {
-        self.lock().log_path()
+    #[cfg(test)]
+    pub(crate) fn log_path(&self) -> PathBuf {
+        self.lock().active_log_path().unwrap()
     }
 
     /// Keeps `log`, just read from `path`, in place of what was kept before.
@@ -221,11 +247,12 @@ impl AppState {
     pub fn watch_log(&self, on_change: impl Fn() + Send + 'static) {
         // Held throughout, so that of two calls the later one wins.
         let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
-        // The lock on the settings is released again right here.
-        let path = self.log_path();
-        *watcher = watch::watch_log(&path, on_change)
-            .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
-            .ok();
+        let config = self.lock();
+        *watcher = config.active_log_path().ok().and_then(|path| {
+            watch::watch_log(&path, on_change)
+                .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
+                .ok()
+        });
     }
 }
 
@@ -361,7 +388,7 @@ mod tests {
         assert_eq!(config.settings_path, path);
         assert_eq!(config.settings_error, None);
         assert_eq!(
-            config.log_path(),
+            config.active_log_path().unwrap(),
             dirs::home_dir().unwrap().join("data/log.txt")
         );
         // The shared state answers alike.
@@ -383,6 +410,7 @@ mod tests {
     /// State naming `log_file` in its settings.
     fn state_for(log_file: &Path) -> AppState {
         let mut config = Config::load(log_file.with_extension("no-settings"));
+        config.first_start = None;
         config.settings.log_file = Some(log_file.to_path_buf());
         AppState::new(config)
     }
@@ -551,115 +579,129 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// The configuration from a settings file with `content`, which cannot be
-    /// used and must stay as it is.
-    fn invalid(content: &str) -> Config {
+    #[test]
+    fn invalid_settings_block_all_log_access() {
+        use crate::{archive, commands, dto::*, first_start, input, report};
+
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("settings.toml");
-        fs::write(&path, content).unwrap();
-        let config = Config::load(path.clone());
-        assert!(config.settings_error.is_some(), "{content:?}");
-        assert_eq!(config.first_start, None, "{content:?}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), content);
-        config
-    }
-
-    /// The log file in use without any settings.
-    fn default_log() -> PathBuf {
-        with_system_env(|env| resolve_log_path(&Settings::default(), env))
-    }
-
-    #[test]
-    fn an_invalid_settings_file_gives_the_defaults_except_for_the_log_file() {
-        let config = invalid("log-file = \"~/data/log.txt\"\nname = \"Max\"\nhours = \"x\"\n");
-        assert_eq!(
-            config.settings,
-            Settings {
-                log_file: Some(PathBuf::from("~/data/log.txt")),
-                ..Settings::default()
+        let explicit = directory.path().join("explicit.txt");
+        let default = directory.path().join(LOG_FILE_NAME);
+        let explicit_hours = format!(
+            "log-file = '{}'\n# one\n# two\nhours = 25\n",
+            explicit.display()
+        );
+        let log_bytes = b"2026-11-26 08:30: arrived\n";
+        for log in [&explicit, &default] {
+            fs::write(log, log_bytes).unwrap();
+        }
+        let env = Env {
+            home: directory.path(),
+            var: &|name| (name == "GTIMELOG_HOME").then(|| directory.path().as_os_str().into()),
+            is_dir: &Path::is_dir,
+        };
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 26)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap();
+        for bytes in [
+            Some(explicit_hours.as_bytes()),
+            Some(&b"hours = 25\n"[..]),
+            Some(&b"name = [\n"[..]),
+            Some(&b"name = '\xff'\n"[..]),
+            Some(&b"log_file = '~/entries'\n"[..]),
+            Some(&b"[extra]\nlog-file = '~/entries'\n"[..]),
+            None,
+        ] {
+            if let Some(bytes) = bytes {
+                fs::write(&path, bytes).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
             }
-        );
-        assert!(
-            config
-                .settings_error
-                .is_some_and(|error| error.message.contains("hours"))
-        );
-    }
-
-    #[test]
-    fn the_log_file_that_can_still_be_read_is_used() {
-        for content in [
-            "log-file = \"~/data/log.txt\"\nhours = 30\n",
-            "log-file = \"~/data/log.txt\"\nvirtual-midnight = 03:00\n",
-            "virtual-midnight = 3 a.m.\nlog-file = \"~/data/log.txt\"\n",
-            "name = Max\nlog-file = '~/data/log.txt'\n",
-        ] {
-            let config = invalid(content);
-            assert_eq!(
-                config.log_path(),
-                dirs::home_dir().unwrap().join("data/log.txt"),
-                "{content:?}"
-            );
-            assert!(!config.log_file_unknown, "{content:?}");
+            let state = AppState::new(Config::load(path.clone()));
+            let startup = first_start::startup_state(&mut state.lock(), &env, || {
+                panic!("attempted first-run import")
+            });
+            let StartupState::Recovery { error, .. } = startup else {
+                panic!("expected recovery for {bytes:?}: {startup:?}")
+            };
+            if bytes == Some(explicit_hours.as_bytes()) {
+                assert_eq!(error.field.as_deref(), Some("hours"));
+                assert_eq!(error.line, Some(4));
+            }
+            assert!(state.lock().active_log_path().is_err());
+            state.watch_log(|| panic!("blocked watcher emitted an event"));
+            assert!(state.watcher.lock().unwrap().is_none());
+            let errors = [
+                commands::log_view_at(&state, &LogViewRequest::default(), now).unwrap_err(),
+                commands::add_entry_at(
+                    &state,
+                    "Review",
+                    || now,
+                    |_| panic!("read before append while blocked"),
+                )
+                .unwrap_err(),
+                input::suggestions(&state, "Review").unwrap_err(),
+                input::history_step(&state, "", 0, 1).unwrap_err(),
+                input::footer_at(&state, "2026-11-26", "", now).unwrap_err(),
+                report::report_at(
+                    &state,
+                    ReportRequest {
+                        range: ReportRangeView::Period {
+                            period: PeriodView::Day,
+                            date: None,
+                        },
+                        style: None,
+                    },
+                    now,
+                )
+                .unwrap_err(),
+                report::export_report(&state, Some(directory.path().join("report.txt")), "report")
+                    .unwrap_err(),
+                archive::archive_preview_at(&state, now).unwrap_err(),
+                archive::archive_old_entries_at(&state, now).unwrap_err(),
+                archive::dismiss_interruption(&state).unwrap_err(),
+                commands::open_active_log(&state, |_| panic!("opened a log while blocked"))
+                    .unwrap_err(),
+            ];
+            for rejected in errors {
+                assert_eq!(*rejected.localized, error);
+            }
+            assert!(state.lock_cache().is_none());
+            assert!(!directory.path().join("report.txt").exists());
+            for log in [&explicit, &default] {
+                assert_eq!(fs::read(log).unwrap(), log_bytes);
+            }
+            if let Some(bytes) = bytes {
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+            }
         }
     }
 
     #[test]
-    fn a_salvaged_log_file_gets_the_usual_handling() {
-        let config = invalid("log-file = \"~/logs/t.txt\"\nhours = 30\n");
-        let home = with_system_env(|env| env.home.to_path_buf());
-        assert_eq!(config.log_path(), home.join("logs/t.txt"));
-        assert!(!config.log_file_unknown);
+    fn retry_revalidates_settings() {
+        use crate::{commands, dto::StartupState, first_start};
 
-        let config = invalid("log-file = \"\"\nhours = 30\n");
-        assert_eq!(config.log_path(), default_log());
-        assert!(!config.log_file_unknown);
-    }
-
-    #[test]
-    fn with_a_log_file_entry_that_cannot_be_read_it_is_unknown() {
-        for content in [
-            "log-file = \"C:\\Users\\you\\timelog.txt\"\n",
-            "log-file = 5\n",
-            "log-file = ~/data/log.txt\n",
-        ] {
-            let config = invalid(content);
-            assert!(config.log_file_unknown, "{content:?}");
-            // The default one is shown.
-            assert_eq!(config.settings, Settings::default(), "{content:?}");
-            assert_eq!(config.log_path(), default_log());
-        }
-    }
-
-    #[test]
-    fn with_a_settings_file_that_cannot_be_read_the_log_file_is_unknown() {
-        // A directory where the file should be cannot be read as a file.
-        let directory = TempDir::new().unwrap();
-        let config = Config::load(directory.path().to_path_buf());
-        assert!(config.settings_error.is_some());
-        assert!(config.log_file_unknown);
-        assert_eq!(config.log_path(), default_log());
-    }
-
-    #[test]
-    fn without_a_log_file_entry_the_default_log_is_the_configured_one() {
-        for content in [
-            "hours = 30\n",
-            "name = Max\n# log-file = \"~/data/log.txt\"\n",
-            "# log-file = \"C:\\x\"\nhours = 30\n",
-        ] {
-            let config = invalid(content);
-            assert!(!config.log_file_unknown, "{content:?}");
-            assert_eq!(config.settings, Settings::default(), "{content:?}");
-        }
-    }
-
-    #[test]
-    fn a_usable_or_missing_settings_file_leaves_no_doubt_about_the_log_file() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("settings.toml");
-        assert!(!Config::load(path.clone()).log_file_unknown);
-        fs::write(&path, "hours = 5\n").unwrap();
-        assert!(!Config::load(path).log_file_unknown);
+        fs::write(&path, "hours = 25\n").unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+        with_system_env(|env| {
+            let first = first_start::startup_state(&mut state.lock(), env, || panic!("import"));
+            assert!(matches!(first, StartupState::Recovery { .. }));
+            fs::write(&path, "office-hours = 25\n").unwrap();
+            let second = commands::retry_config(&state, env, || panic!("import"));
+            let StartupState::Recovery { error, .. } = second else {
+                panic!("expected the new settings error")
+            };
+            assert_eq!(error.field.as_deref(), Some("office-hours"));
+            fs::write(&path, "hours = 6.5\n").unwrap();
+            assert!(matches!(
+                commands::retry_config(&state, env, || panic!("import")),
+                StartupState::Ready { .. }
+            ));
+            assert_eq!(state.lock().settings.hours, 6.5);
+        });
     }
 }

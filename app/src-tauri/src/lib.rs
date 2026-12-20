@@ -90,6 +90,8 @@ pub fn run() {
             desktop::desktop_platform,
             desktop::quit_app,
             commands::get_startup_state,
+            commands::retry_settings,
+            commands::open_settings_file,
             commands::complete_first_start,
             commands::get_log_view,
             commands::add_entry,
