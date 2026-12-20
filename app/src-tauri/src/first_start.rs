@@ -155,32 +155,26 @@ pub fn complete(
     confirm_unrelated: bool,
 ) -> Result<(), CommandError> {
     let Some(import) = &config.first_start else {
-        return Err(CommandError::io(
-            "The first start has already been completed",
-            MessageView::new(Code::FirstStartAlreadyCompleted),
-        ));
+        return Err(CommandError::failed(MessageView::new(
+            Code::FirstStartAlreadyCompleted,
+        )));
     };
     let settings_path = &config.settings_path;
     // It may have appeared since the dialog opened.
     if !matches!(config.read_settings().0, SettingsLoad::Missing) {
-        return Err(CommandError::io(
-            format!(
-                "There is a settings file now, which is left as it is: {} \
-             (restart rs-timelog to use it)",
-                settings_path.display()
-            ),
+        return Err(CommandError::failed(
             MessageView::new(Code::FirstStartSettingsAppeared).with_path(settings_path.display()),
         ));
     }
     let document = settings_store::SettingsDocument::open(settings_path).map_err(|e| {
-        CommandError::io(
-            e.to_string(),
-            settings_command_message(&e, Code::FirstStartOpenSettings, settings_path),
-        )
+        CommandError::failed(settings_command_message(
+            &e,
+            Code::FirstStartOpenSettings,
+            settings_path,
+        ))
     })?;
     if !document.is_missing() {
-        return Err(CommandError::io(
-            "Settings appeared; reload settings",
+        return Err(CommandError::failed(
             MessageView::new(Code::FirstStartSettingsAppeared).with_path(settings_path.display()),
         ));
     }
@@ -189,8 +183,7 @@ pub fn complete(
             let path = chosen_path(path, env)?;
             require_file(&path)?;
             if !confirm_unrelated && is_unrelated(&path)? {
-                return Err(CommandError::io(
-                    format!("{} contains no log entries", path.display()),
+                return Err(CommandError::failed(
                     MessageView::new(Code::UnrelatedLogFile).with_path(path.display()),
                 ));
             }
@@ -199,10 +192,11 @@ pub fn complete(
         FirstStartChoice::CreateNew { path } => {
             let path = chosen_path(path, env)?;
             settings_store::ensure_distinct(settings_path, &path).map_err(|e| {
-                CommandError::io(
-                    format!("Could not create log file {}: {e}", path.display()),
-                    settings_command_message(&e, Code::FirstStartCreateLog, &path),
-                )
+                CommandError::failed(settings_command_message(
+                    &e,
+                    Code::FirstStartCreateLog,
+                    &path,
+                ))
             })?;
             create_unless_there(&path)?;
             path
@@ -212,13 +206,11 @@ pub fn complete(
     import.apply_to(&mut settings);
     settings.log_file = Some(log_file);
     document.save(&settings, env).map_err(|error| {
-        CommandError::io(
-            format!(
-                "Could not save the settings to {}: {error}",
-                settings_path.display()
-            ),
-            settings_command_message(&error, Code::FirstStartSaveSettings, settings_path),
-        )
+        CommandError::failed(settings_command_message(
+            &error,
+            Code::FirstStartSaveSettings,
+            settings_path,
+        ))
     })?;
     config.settings = settings;
     config.first_start = None;
@@ -253,8 +245,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
         .iter()
         .any(|path| path.to_str().is_none() && path.to_string_lossy() == chosen)
     {
-        return Err(CommandError::io(
-            format!("The path of the log file is not valid Unicode and cannot be saved: {chosen}"),
+        return Err(CommandError::failed(
             MessageView::new(Code::FirstStartPathNotUnicode)
                 .with_field("log-file")
                 .with_path(chosen),
@@ -263,8 +254,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     let path = PathBuf::from(chosen);
     // A relative path would depend on where the app is started from.
     if !path.is_absolute() {
-        return Err(CommandError::io(
-            format!("Not an absolute path: {chosen:?}"),
+        return Err(CommandError::failed(
             MessageView::new(Code::FirstStartNotAbsolute)
                 .with_field("log-file")
                 .with_path(chosen),
@@ -272,7 +262,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     }
     timelog_core::settings::resolve_override(&path, env.home).map_err(|error| {
         let issue = settings_store::log_path_issue(error, &path, None);
-        CommandError::io(issue.message, issue.localized)
+        CommandError::failed(issue.localized)
     })?;
     Ok(path)
 }
@@ -281,8 +271,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
 /// [`timelog_file::is_unrelated_log`].
 fn is_unrelated(path: &Path) -> Result<bool, CommandError> {
     timelog_file::is_unrelated_log(path).map_err(|error| {
-        CommandError::io(
-            format!("Could not use log file {}: {error}", path.display()),
+        CommandError::failed(
             MessageView::new(Code::FirstStartUseLog)
                 .with_path(path.display())
                 .with_detail(error),
@@ -293,12 +282,10 @@ fn is_unrelated(path: &Path) -> Result<bool, CommandError> {
 fn require_file(path: &Path) -> Result<(), CommandError> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(()),
-        Ok(_) => Err(CommandError::io(
-            format!("Could not use log file {}: not a file", path.display()),
+        Ok(_) => Err(CommandError::failed(
             MessageView::new(Code::FirstStartNotFile).with_path(path.display()),
         )),
-        Err(error) => Err(CommandError::io(
-            format!("Could not use log file {}: {error}", path.display()),
+        Err(error) => Err(CommandError::failed(
             MessageView::new(Code::FirstStartUseLog)
                 .with_path(path.display())
                 .with_detail(error),
@@ -311,8 +298,7 @@ fn create_unless_there(path: &Path) -> Result<(), CommandError> {
     match create_log_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
-        Err(error) => Err(CommandError::io(
-            format!("Could not create log file {}: {error}", path.display()),
+        Err(error) => Err(CommandError::failed(
             MessageView::new(Code::FirstStartCreateLog)
                 .with_path(path.display())
                 .with_detail(error),
@@ -502,12 +488,12 @@ mod tests {
     }
 
     /// The message of a refusal, after which nothing has appeared.
-    fn refused(system: &System, config: &mut Config, choice: &FirstStartChoice) -> String {
+    fn refused(system: &System, config: &mut Config, choice: &FirstStartChoice) -> MessageView {
         let before = system.tree();
         let error = system.complete(config, choice).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
         assert_eq!(system.tree(), before);
-        error.message
+        *error.message
     }
 
     #[test]
@@ -516,17 +502,17 @@ mod tests {
         let mut config = system.config();
         let bad = config.settings_path.with_file_name("bad\nlog.txt");
         let error = system.complete(&mut config, &create_new(&bad)).unwrap_err();
-        assert_eq!(error.localized.code, Code::LogPathControl);
-        assert_eq!(error.localized.field.as_deref(), Some("log-file"));
+        assert_eq!(error.message.code, Code::LogPathControl);
+        assert_eq!(error.message.field.as_deref(), Some("log-file"));
         assert!(
             error
-                .localized
+                .message
                 .value
                 .as_deref()
                 .unwrap()
                 .contains("bad\\nlog.txt")
         );
-        assert_eq!(error.localized.detail, None);
+        assert_eq!(error.message.detail, None);
         assert!(!config.settings_path.exists());
     }
 
@@ -726,7 +712,8 @@ mod tests {
         let error = system
             .env_with(&vars, |env| complete(&mut config, env, &choice, false))
             .unwrap_err();
-        assert_eq!(error.message, format!("Not an absolute path: {relative:?}"));
+        assert_eq!(error.message.code, Code::FirstStartNotAbsolute);
+        assert_eq!(error.message.path, Some(relative));
         assert_eq!(system.tree(), before);
         // Nor below the working directory.
         assert!(!Path::new("relative-gtimelog-home").exists());
@@ -867,8 +854,8 @@ mod tests {
             .complete_with(&mut config, &use_existing(&file), false)
             .unwrap_err();
 
-        assert_eq!(error.localized.code, Code::UnrelatedLogFile);
-        assert_eq!(error.localized.path, Some(file.display().to_string()));
+        assert_eq!(error.message.code, Code::UnrelatedLogFile);
+        assert_eq!(error.message.path, Some(file.display().to_string()));
         assert!(config.first_start.is_some());
         assert_eq!(system.tree(), before);
         assert_eq!(fs::read_to_string(&file).unwrap(), "milk\n");
@@ -943,8 +930,8 @@ mod tests {
         system.first_start(&mut config, None);
         let log = system.path("gone/timelog.txt");
         let message = refused(&system, &mut config, &use_existing(&log));
-        let start = format!("Could not use log file {}: ", log.display());
-        assert!(message.starts_with(&start), "{message}");
+        assert_eq!(message.code, Code::FirstStartUseLog);
+        assert_eq!(message.path.as_deref(), log.to_str());
         assert!(config.first_start.is_some());
     }
 
@@ -955,9 +942,13 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let mut config = system.config();
         system.first_start(&mut config, None);
-        for choice in [use_existing(&directory), create_new(&directory)] {
+        for (choice, code) in [
+            (use_existing(&directory), Code::FirstStartNotFile),
+            (create_new(&directory), Code::FirstStartCreateLog),
+        ] {
             let message = refused(&system, &mut config, &choice);
-            assert!(message.contains(&text(&directory)), "{message}");
+            assert_eq!(message.code, code);
+            assert_eq!(message.path.as_deref(), directory.to_str());
         }
     }
 
@@ -972,7 +963,8 @@ mod tests {
                 path: path.to_string(),
             };
             let message = refused(&system, &mut config, &choice);
-            assert_eq!(message, format!("Not an absolute path: {path:?}"));
+            assert_eq!(message.code, Code::FirstStartNotAbsolute);
+            assert_eq!(message.path.as_deref(), Some(path));
         }
     }
 
@@ -986,8 +978,8 @@ mod tests {
         system.first_start(&mut config, Some(from_gsettings()));
 
         let message = refused(&system, &mut config, &create_new(&log));
-        let start = format!("Could not create log file {}: ", log.display());
-        assert!(message.starts_with(&start), "{message}");
+        assert_eq!(message.code, Code::FirstStartCreateLog);
+        assert_eq!(message.path.as_deref(), log.to_str());
 
         fs::remove_file(&blocker).unwrap();
         system.complete(&mut config, &create_new(&log)).unwrap();
@@ -1016,11 +1008,8 @@ mod tests {
         }
 
         let message = refused(&system, &mut config, &use_existing(&log));
-        let start = format!(
-            "Could not save the settings to {}: ",
-            config.settings_path.display()
-        );
-        assert!(message.starts_with(&start), "{message}");
+        assert_eq!(message.code, Code::FirstStartSaveSettings);
+        assert_eq!(message.path.as_deref(), config.settings_path.to_str());
         assert_eq!(config.settings, Settings::default());
         assert_eq!(config.first_start, Some(from_gsettings()));
 
@@ -1041,8 +1030,8 @@ mod tests {
             // Not even the log file is created then.
             let choice = create_new(&system.default_log());
             let message = refused(&system, &mut config, &choice);
-            assert!(message.contains(&text(&path)), "{message}");
-            assert!(message.contains("restart"), "{message}");
+            assert_eq!(message.code, Code::FirstStartSettingsAppeared);
+            assert_eq!(message.path.as_deref(), path.to_str());
             assert_eq!(fs::read_to_string(path).unwrap(), content);
         }
     }
@@ -1056,7 +1045,7 @@ mod tests {
         fs::remove_file(path).unwrap();
         let choice = create_new(&system.default_log());
         let message = refused(&system, &mut config, &choice);
-        assert_eq!(message, "The first start has already been completed");
+        assert_eq!(message.code, Code::FirstStartAlreadyCompleted);
     }
 
     #[test]
@@ -1107,12 +1096,9 @@ mod tests {
         let before = system.tree();
         for choice in choices {
             let error = complete(&mut config, &env, &choice, false).unwrap_err();
-            assert_eq!(error.kind, CommandErrorKind::Io);
-            assert!(
-                error.message.contains("not valid Unicode"),
-                "{}",
-                error.message
-            );
+            assert_eq!(error.kind, CommandErrorKind::Failed);
+            assert_eq!(error.message.code, Code::FirstStartPathNotUnicode);
+            assert_eq!(error.message.field.as_deref(), Some("log-file"));
         }
         assert_eq!(system.tree(), before);
     }

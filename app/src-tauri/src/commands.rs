@@ -10,8 +10,8 @@ use timelog_core::{AppendError, ParsedLog, virtual_day};
 use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
 
 use crate::dto::{
-    AboutLinkView, AddEntryResult, CommandError, CommandErrorKind, DayView, FirstStartChoice,
-    LogView, LogViewRequest, MessageCode as Code, MessageView, StartupState,
+    AboutLinkView, AddEntryResult, CommandError, DayView, FirstStartChoice, LogView,
+    LogViewRequest, MessageCode as Code, MessageView, StartupState,
 };
 use crate::state::{AppState, Config, with_system_env};
 use crate::view::{Source, build_day_view, build_log_view};
@@ -150,8 +150,7 @@ pub(crate) fn open_recovery_settings(
     let config = state.lock();
     let path = &config.settings_path;
     let failed = |why: String| {
-        CommandError::io(
-            format!("Could not open settings {}: {why}", path.display()),
+        CommandError::failed(
             MessageView::new(Code::OpenSettings)
                 .with_path(path.display())
                 .with_detail(why),
@@ -161,11 +160,13 @@ pub(crate) fn open_recovery_settings(
         return Err(failed("Settings recovery is inactive".to_owned()));
     }
     if let Some(issue) = config.settings_alias() {
-        return Err(CommandError::io(issue.message, issue.localized));
+        return Err(CommandError::failed(issue.localized));
     }
-    let text = path
-        .to_str()
-        .ok_or_else(|| failed("The path is not valid Unicode".to_owned()))?;
+    let text = path.to_str().ok_or_else(|| {
+        CommandError::failed(
+            MessageView::new(Code::OpenLogPathNotUnicode).with_path(path.display()),
+        )
+    })?;
     open(text.to_owned()).map_err(failed)
 }
 
@@ -199,8 +200,7 @@ pub fn open_about_link(app: AppHandle, link: AboutLinkView) -> Result<(), Comman
     let url = about_url(link);
     app.opener().open_url(url, None::<&str>).map_err(|error| {
         let why = error.to_string();
-        CommandError::io(
-            format!("Could not open {url}: {why}"),
+        CommandError::failed(
             MessageView::new(Code::OpenLink)
                 .with_path(url)
                 .with_detail(why),
@@ -222,8 +222,7 @@ pub(crate) fn open_log_file(
     open: impl FnOnce(String) -> Result<(), String>,
 ) -> Result<(), CommandError> {
     let failed = |why: String| {
-        CommandError::io(
-            format!("Could not open {}: {why}", path.display()),
+        CommandError::failed(
             MessageView::new(Code::OpenLog)
                 .with_path(path.display())
                 .with_detail(why),
@@ -233,18 +232,13 @@ pub(crate) fn open_log_file(
         .try_exists()
         .map_err(|error| failed(error.to_string()))?
     {
-        return Err(CommandError::io(
-            format!("Log file does not exist: {}", path.display()),
+        return Err(CommandError::failed(
             MessageView::new(Code::LogMissing).with_path(path.display()),
         ));
     }
     // The opener takes text, which must not stand for another file.
     let text = path.to_str().ok_or_else(|| {
-        CommandError::io(
-            format!(
-                "Could not open {}: the path is not valid Unicode",
-                path.display()
-            ),
+        CommandError::failed(
             MessageView::new(Code::OpenLogPathNotUnicode).with_path(path.display()),
         )
     })?;
@@ -262,9 +256,9 @@ pub(crate) fn now() -> NaiveDateTime {
 /// that is.
 ///
 /// An entry that is in the file counts as added, whatever goes wrong
-/// afterwards: this is `Ok` then, with the `problem` and without the view if it
+/// afterwards: this is `Ok` then, with warnings and without the view if it
 /// could not be had. An error says that nothing was added, or, with
-/// [`CommandErrorKind::MaybeWritten`], that this is not known.
+/// [`crate::dto::CommandErrorKind::MaybeWritten`], that this is not known.
 pub(crate) fn add_entry_at(
     state: &AppState,
     text: &str,
@@ -289,7 +283,7 @@ pub(crate) fn add_entry_at(
                 .with_value(config.settings_path.display().to_string())
                 .with_detail(&error)
         };
-        CommandError::io(error.to_string(), localized)
+        CommandError::failed(localized)
     })?;
     // Nothing may be appended to a log file that archiving has left in a state
     // only the user can judge. Only while archiving is on: without it, appending
@@ -305,13 +299,10 @@ pub(crate) fn add_entry_at(
     };
     let today = virtual_day(now, vm);
     let mut warnings = Vec::new();
-    let (view, problem) = match read_view(&config, &path, today, today, read) {
+    let view = match read_view(&config, &path, today, today, read) {
         Ok((view, log)) => {
             state.store_log(path, log);
-            (
-                Some(view),
-                not_synced.as_ref().map(|warning| warning.0.clone()),
-            )
+            Some(view)
         }
         Err(error) => {
             warnings.push(
@@ -319,38 +310,17 @@ pub(crate) fn add_entry_at(
                     .with_path(path.display())
                     .with_detail(&error),
             );
-            let unread = format!(
-                "The entry was added, but {} could not be read again: {error}",
-                path.display()
-            );
-            // Both are to be told.
-            (
-                None,
-                Some(join_problems(
-                    unread,
-                    not_synced.as_ref().map(|warning| warning.0.clone()),
-                )),
-            )
+            None
         }
     };
-    if let Some((_, warning)) = not_synced {
+    if let Some(warning) = not_synced {
         warnings.push(warning);
     }
     Ok(AddEntryResult {
         view,
-        problem,
+        problem: None,
         warnings,
     })
-}
-
-/// The problem to show when the entry was added but could not be read again
-/// (`unread`), and perhaps could not be confirmed to be on disk (`not_synced`).
-/// Neither text ends with a full stop.
-fn join_problems(unread: String, not_synced: Option<String>) -> String {
-    match not_synced {
-        Some(not_synced) => format!("{unread}. {not_synced}"),
-        None => unread,
-    }
 }
 
 /// Reads the log file at `path` with `read` and builds the view of `date`.
@@ -380,8 +350,7 @@ fn read_view(
 
 /// The failure to read the log file at `path`.
 pub(crate) fn read_error(path: &Path, error: &io::Error) -> CommandError {
-    CommandError::io(
-        format!("Could not read {}: {error}", path.display()),
+    CommandError::failed(
         MessageView::new(Code::ReadLog)
             .with_path(path.display())
             .with_detail(error),
@@ -395,82 +364,42 @@ pub(crate) fn parse_date(text: &str) -> Result<NaiveDate, CommandError> {
         // The years a log file can name. Near chrono's own limits, building
         // the view would panic.
         .filter(|date| (1..=9999).contains(&date.year()) && date.to_string() == text)
-        .ok_or_else(|| {
-            CommandError::io(
-                format!("not a date: {text:?}"),
-                MessageView::new(Code::InvalidDate).with_value(text),
-            )
-        })
+        .ok_or_else(|| CommandError::failed(MessageView::new(Code::InvalidDate).with_value(text)))
 }
 
-/// What a failure to append `error` means. An entry that is in the file, though
-/// the system could not confirm that it is safely on disk, is no failure: this
-/// is the `Ok` text to show then.
-fn append_error(
-    path: &Path,
-    error: AppendFileError,
-) -> Result<(String, MessageView), CommandError> {
-    let path = path.display();
-    let not_saved = |error: &io::Error, kind, code, rest| CommandError {
-        kind,
-        message: format!("Could not save the entry to {path}: {error}. {rest}"),
-        localized: Box::new(MessageView::new(code).with_path(&path).with_detail(error)),
-    };
-    let nothing_written = |error: &io::Error| {
-        not_saved(
-            error,
-            CommandErrorKind::Io,
-            Code::AppendNotWritten,
-            "Nothing was written, so you can try again.",
-        )
+/// A sync failure leaves the entry in the file and only warrants a warning.
+fn append_error(path: &Path, error: AppendFileError) -> Result<MessageView, CommandError> {
+    let message = |code, error: io::Error| {
+        MessageView::new(code)
+            .with_path(path.display())
+            .with_detail(error)
     };
     Err(match error {
-        AppendFileError::Utf16 => CommandError::io(
-            format!("Nothing was added to {path}: {error}"),
-            MessageView::new(Code::AppendUtf16).with_path(path),
-        ),
-        AppendFileError::Text(error) => CommandError {
-            kind: match error {
-                AppendError::EmptyText => CommandErrorKind::EmptyText,
-                AppendError::ContainsLineBreak => CommandErrorKind::ContainsLineBreak,
-            },
-            message: error.to_string(),
-            localized: Box::new(MessageView::new(match error {
-                AppendError::EmptyText => Code::AppendEmptyText,
-                AppendError::ContainsLineBreak => Code::AppendLineBreak,
-            })),
-        },
+        AppendFileError::Utf16 => {
+            CommandError::failed(MessageView::new(Code::AppendUtf16).with_path(path.display()))
+        }
+        AppendFileError::Text(error) => CommandError::failed(MessageView::new(match error {
+            AppendError::EmptyText => Code::AppendEmptyText,
+            AppendError::ContainsLineBreak => Code::AppendLineBreak,
+        })),
         AppendFileError::Io(error)
         | AppendFileError::Write {
             error,
             outcome: WriteOutcome::NothingWritten,
-        } => nothing_written(&error),
-        // The file may have grown by a part of the entry, or by all of it.
+        } => CommandError::failed(message(Code::AppendNotWritten, error)),
         AppendFileError::Write {
             error,
             outcome: WriteOutcome::Partial | WriteOutcome::Unknown,
-        } => not_saved(
-            &error,
-            CommandErrorKind::MaybeWritten,
-            Code::AppendMaybeWritten,
-            "Part of it may be in the file now: look at its end before trying again.",
-        ),
+        } => CommandError::maybe_written(message(Code::AppendMaybeWritten, error)),
         AppendFileError::NotSynced(error) => {
-            return Ok((
-                format!(
-                    "The entry was added to {path}, but the system could not confirm that it is \
-                 safely on disk: {error}"
-                ),
-                MessageView::new(Code::AppendWrittenNotSynced)
-                    .with_path(path)
-                    .with_detail(error),
-            ));
+            return Ok(message(Code::AppendWrittenNotSynced, error));
         }
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::dto::CommandErrorKind;
     use std::fs;
     use std::path::PathBuf;
 
@@ -557,9 +486,9 @@ mod tests {
         let app = AppState::new(config);
         let error = add_entry_at(&app, "Review", || at(26, 12, 0), read_log).unwrap_err();
         let sent = serde_json::to_value(error).unwrap();
-        assert_eq!(sent["localized"]["code"], "appendVerifyLogPath");
-        assert_eq!(sent["localized"]["path"], log.to_str().unwrap());
-        assert!(sent["localized"]["detail"].is_string());
+        assert_eq!(sent["message"]["code"], "appendVerifyLogPath");
+        assert_eq!(sent["message"]["path"], log.to_str().unwrap());
+        assert!(sent["message"]["detail"].is_string());
         assert_eq!(fs::read_to_string(log).unwrap(), LOG);
     }
 
@@ -692,7 +621,8 @@ mod tests {
         fs::create_dir(&path).unwrap();
         request.refresh = true;
         let error = log_view_at(&state, &request, at(26, 10, 0)).unwrap_err();
-        assert!(error.message.contains(&path.display().to_string()));
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
     }
 
     #[test]
@@ -816,11 +746,10 @@ mod tests {
 
         let error = add_entry_at(&state, "Review", || at(26, 10, 0), read_log).unwrap_err();
 
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        assert_eq!(error.localized.code, Code::AppendArchiveInterrupted);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::AppendArchiveInterrupted);
         let backup = archive.join(timelog_file::ARCHIVE_BACKUP_NAME);
-        assert_eq!(error.localized.path.as_deref(), backup.to_str());
-        assert!(error.message.contains("not added"), "{}", error.message);
+        assert_eq!(error.message.path.as_deref(), backup.to_str());
         // Nothing was appended, and nothing of the evidence was touched.
         assert_eq!(fs::read(&path).unwrap(), b"");
         assert!(archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
@@ -936,12 +865,12 @@ mod tests {
 
         let error = add_to(&archiving(path.clone()), "Review", at(26, 10, 0)).unwrap_err();
 
-        assert_eq!(error.localized.code, Code::ReadLog);
+        assert_eq!(error.message.code, Code::ReadLog);
         assert_eq!(
-            error.localized.path.as_deref(),
+            error.message.path.as_deref(),
             directory.path().join("archive").to_str()
         );
-        assert!(error.message.contains("not added"), "{}", error.message);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
         assert_eq!(fs::read_to_string(&path).unwrap(), LOG);
         // Showing the log goes on.
         assert_eq!(
@@ -989,8 +918,9 @@ mod tests {
             "+262142-12-31",
         ] {
             let error = view_of(&config, Some(date), at(26, 12, 0)).unwrap_err();
-            assert_eq!(error.kind, CommandErrorKind::Io, "{date:?}");
-            assert_eq!(error.message, format!("not a date: {date:?}"));
+            assert_eq!(error.kind, CommandErrorKind::Failed, "{date:?}");
+            assert_eq!(error.message.code, Code::InvalidDate);
+            assert_eq!(error.message.value.as_deref(), Some(date));
         }
         // The neighbours of the extreme days can still be computed.
         for date in ["0001-01-01", "9999-12-31"] {
@@ -1062,10 +992,9 @@ mod tests {
 
         let error = add_to(&config(path.clone()), "Mail", at(26, 10, 0)).unwrap_err();
 
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        let start = format!("Nothing was added to {}: ", path.display());
-        assert!(error.message.starts_with(&start), "{}", error.message);
-        assert!(error.message.contains("UTF-16"), "{}", error.message);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::AppendUtf16);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
         assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0");
     }
 
@@ -1075,9 +1004,9 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = directory.path().to_path_buf();
         let error = view_of(&config(path.clone()), None, at(26, 12, 0)).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        let start = format!("Could not read {}: ", path.display());
-        assert!(error.message.starts_with(&start), "{}", error.message);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
     }
 
     #[test]
@@ -1107,13 +1036,13 @@ mod tests {
     #[test]
     fn text_that_cannot_be_an_entry_is_refused_and_nothing_written() {
         let (_directory, path) = log_file();
-        for (text, kind) in [
-            ("   ", CommandErrorKind::EmptyText),
-            ("a\nb", CommandErrorKind::ContainsLineBreak),
+        for (text, code) in [
+            ("   ", Code::AppendEmptyText),
+            ("a\nb", Code::AppendLineBreak),
         ] {
             let error = add_to(&config(path.clone()), text, at(26, 10, 0)).unwrap_err();
-            assert_eq!(error.kind, kind, "{text:?}");
-            assert!(!error.message.is_empty());
+            assert_eq!(error.kind, CommandErrorKind::Failed, "{text:?}");
+            assert_eq!(error.message.code, code);
             assert_eq!(fs::read_to_string(&path).unwrap(), LOG);
         }
     }
@@ -1124,9 +1053,9 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("none/timelog.txt");
         let error = add_to(&config(path.clone()), "a", at(26, 10, 0)).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        let start = format!("Could not save the entry to {}: ", path.display());
-        assert!(error.message.starts_with(&start), "{}", error.message);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::AppendNotWritten);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
         assert!(!path.exists());
     }
 
@@ -1160,11 +1089,9 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("timelog.txt");
         let error = open_log_file(&path, |_| panic!("asked to open it")).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        assert_eq!(
-            error.message,
-            format!("Log file does not exist: {}", path.display())
-        );
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::LogMissing);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
         assert!(!path.exists());
     }
 
@@ -1172,11 +1099,10 @@ mod tests {
     fn a_log_file_that_cannot_be_opened_is_named_in_the_error() {
         let (_directory, path) = log_file();
         let error = open_log_file(&path, |_| Err("no program".to_string())).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        assert_eq!(
-            error.message,
-            format!("Could not open {}: no program", path.display())
-        );
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::OpenLog);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
+        assert_eq!(error.message.detail.as_deref(), Some("no program"));
     }
 
     #[cfg(target_os = "linux")]
@@ -1190,9 +1116,9 @@ mod tests {
         fs::write(&path, LOG).unwrap();
         // As text, the path would name another file.
         let error = open_log_file(&path, |_| panic!("asked to open it")).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        let start = format!("Could not open {}: ", path.display());
-        assert!(error.message.starts_with(&start), "{}", error.message);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::OpenLogPathNotUnicode);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
     }
 
     #[test]
@@ -1216,21 +1142,19 @@ mod tests {
         assert_eq!(rows[0]["durationMinutes"], serde_json::Value::Null);
         assert_eq!(rows[1]["kind"], "work");
         let error = add_to(&config, "", at(26, 12, 0)).unwrap_err();
-        assert_eq!(serde_json::to_value(error).unwrap()["kind"], "emptyText");
-        let maybe = CommandError {
-            kind: CommandErrorKind::MaybeWritten,
-            message: "m".to_string(),
-            localized: Box::new(MessageView::new(Code::AppendMaybeWritten)),
-        };
+        let sent = serde_json::to_value(error).unwrap();
+        assert_eq!(sent["kind"], "failed");
+        assert_eq!(sent["message"]["code"], "appendEmptyText");
+        let maybe = CommandError::maybe_written(MessageView::new(Code::AppendMaybeWritten));
         assert_eq!(serde_json::to_value(maybe).unwrap()["kind"], "maybeWritten");
         let added = AddEntryResult {
             view: None,
-            problem: Some("p".to_string()),
+            problem: None,
             warnings: vec![],
         };
         assert_eq!(
             serde_json::to_value(added).unwrap(),
-            serde_json::json!({ "view": null, "problem": "p", "warnings": [] })
+            serde_json::json!({ "view": null, "problem": null, "warnings": [] })
         );
     }
 
@@ -1241,11 +1165,6 @@ mod tests {
     #[test]
     fn every_way_to_fail_at_appending_is_told_apart() {
         let path = Path::new("/logs/timelog.txt");
-        let start = format!("Could not save the entry to {}: denied. ", path.display());
-        let nothing = format!("{start}Nothing was written, so you can try again.");
-        let maybe = format!(
-            "{start}Part of it may be in the file now: look at its end before trying again."
-        );
         let failure = |error| append_error(path, error).unwrap_err();
 
         for error in [
@@ -1256,9 +1175,10 @@ mod tests {
             },
         ] {
             let error = failure(error);
-            assert_eq!(error.kind, CommandErrorKind::Io);
-            assert_eq!(error.message, nothing);
-            assert_eq!(error.localized.code, Code::AppendNotWritten);
+            assert_eq!(error.kind, CommandErrorKind::Failed);
+            assert_eq!(error.message.path.as_deref(), path.to_str());
+            assert_eq!(error.message.detail.as_deref(), Some("denied"));
+            assert_eq!(error.message.code, Code::AppendNotWritten);
         }
         for outcome in [WriteOutcome::Partial, WriteOutcome::Unknown] {
             let error = failure(AppendFileError::Write {
@@ -1266,45 +1186,19 @@ mod tests {
                 outcome,
             });
             assert_eq!(error.kind, CommandErrorKind::MaybeWritten);
-            assert_eq!(error.message, maybe);
-            assert_eq!(error.localized.code, Code::AppendMaybeWritten);
-            assert_eq!(error.localized.path.as_deref(), path.to_str());
-            assert_eq!(error.localized.detail.as_deref(), Some("denied"));
+            assert_eq!(error.message.code, Code::AppendMaybeWritten);
+            assert_eq!(error.message.path.as_deref(), path.to_str());
+            assert_eq!(error.message.detail.as_deref(), Some("denied"));
         }
         // All of it is in the file, which is no failure to add the entry.
-        let (english, warning) = append_error(path, AppendFileError::NotSynced(denied())).unwrap();
+        let warning = append_error(path, AppendFileError::NotSynced(denied())).unwrap();
         assert_eq!(warning.code, Code::AppendWrittenNotSynced);
         assert_eq!(warning.path.as_deref(), path.to_str());
-        assert_eq!(
-            english,
-            format!(
-                "The entry was added to {}, but the system could not confirm that it is \
-                 safely on disk: denied",
-                path.display()
-            )
-        );
-        let error = failure(AppendFileError::Text(AppendError::EmptyText));
-        assert_eq!(error.kind, CommandErrorKind::EmptyText);
+        assert_eq!(warning.detail.as_deref(), Some("denied"));
         let error = failure(AppendFileError::Utf16);
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        assert!(error.message.starts_with("Nothing was added to /logs"));
-    }
-
-    #[test]
-    fn both_problems_of_an_added_entry_are_told_as_two_sentences() {
-        // `add_entry_at` appends with the real file system, which cannot be
-        // made to fail at the sync only: the composition is tested directly.
-        let path = Path::new("/logs/timelog.txt");
-        let unread = "The entry was added, but /logs/timelog.txt could not be read again: denied";
-        let not_synced = append_error(path, AppendFileError::NotSynced(denied()))
-            .unwrap()
-            .0;
-        assert!(!unread.ends_with('.') && !not_synced.ends_with('.'));
-        assert_eq!(
-            join_problems(unread.to_string(), Some(not_synced.clone())),
-            format!("{unread}. {not_synced}")
-        );
-        assert_eq!(join_problems(unread.to_string(), None), unread);
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::AppendUtf16);
+        assert_eq!(error.message.path, Some(path.display().to_string()));
     }
 
     #[test]
@@ -1316,14 +1210,9 @@ mod tests {
 
         assert_eq!(added.view, None);
         assert_eq!(added.warnings[0].code, Code::AppendWrittenNotReread);
-        let problem = added.problem.unwrap();
-        assert_eq!(
-            problem,
-            format!(
-                "The entry was added, but {} could not be read again: denied",
-                path.display()
-            )
-        );
+        assert_eq!(added.warnings[0].path.as_deref(), path.to_str());
+        assert_eq!(added.warnings[0].detail.as_deref(), Some("denied"));
+        assert_eq!(added.problem, None);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("{LOG}2026-11-26 10:00: Review\n")

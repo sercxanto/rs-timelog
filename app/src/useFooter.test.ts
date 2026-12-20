@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getFooter } from './api'
-import { deferred, footerView } from './testData'
+import { commandError, deferred, footerView } from './testData'
 import { useFooter } from './useFooter'
 
 vi.mock('./api')
@@ -106,7 +106,9 @@ describe('useFooter', () => {
   })
 
   it('is_null_when_the_footer_cannot_be_had_and_recovers', async () => {
-    vi.mocked(getFooter).mockRejectedValueOnce({ kind: 'io', message: 'Could not read' })
+    vi.mocked(getFooter).mockRejectedValueOnce(
+      commandError('readLog', { path: '/logs/timelog.txt' }),
+    )
     const { result } = await setup()
     expect(result.current).toBeNull()
     await wait(5000)

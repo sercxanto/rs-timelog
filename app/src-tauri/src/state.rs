@@ -101,16 +101,12 @@ impl Config {
 
     pub(crate) fn active_log_path_in(&self, env: &Env) -> Result<PathBuf, CommandError> {
         if let Some(error) = &self.settings_error {
-            return Err(CommandError::io(
-                error.message.clone(),
-                error.localized.clone(),
-            ));
+            return Err(CommandError::failed(error.localized.clone()));
         }
         if self.first_start.is_some() {
-            return Err(CommandError::io(
-                "Complete setup before using the log",
-                MessageView::new(MessageCode::FirstStartPending),
-            ));
+            return Err(CommandError::failed(MessageView::new(
+                MessageCode::FirstStartPending,
+            )));
         }
         Ok(resolve_log_path(&self.settings, env))
     }
@@ -669,7 +665,7 @@ mod tests {
                     .unwrap_err(),
             ];
             for rejected in errors {
-                assert_eq!(*rejected.localized, error);
+                assert_eq!(*rejected.message, error);
             }
             assert!(state.lock_cache().is_none());
             assert!(!directory.path().join("report.txt").exists());

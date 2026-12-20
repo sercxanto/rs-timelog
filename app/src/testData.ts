@@ -1,5 +1,7 @@
 /** Views as the Rust side sends them, for tests. */
 
+import type { CommandError } from './bindings/CommandError'
+import type { MessageView } from './bindings/MessageView'
 import type { DayView } from './bindings/DayView'
 import type { FirstStartInfo } from './bindings/FirstStartInfo'
 import type { FooterView } from './bindings/FooterView'
@@ -8,6 +10,14 @@ import type { LogView } from './bindings/LogView'
 import type { SettingsStatusView } from './bindings/SettingsStatusView'
 import type { Preferences } from './bindings/Preferences'
 import type { PreferenceValues } from './bindings/PreferenceValues'
+
+export function commandError(
+  code: MessageView['code'],
+  changes: Partial<MessageView> = {},
+  kind: CommandError['kind'] = 'failed',
+): CommandError {
+  return { kind, message: { code, path: null, value: null, detail: null, field: null, ...changes } }
+}
 
 /** The view of a day without entries, which is today, changed by `changes`. */
 export function dayView(changes: Partial<DayView> = {}): DayView {

@@ -621,18 +621,28 @@ impl MessageView {
 #[ts(export)]
 pub struct CommandError {
     pub kind: CommandErrorKind,
-    /// Says what happened, ready to be shown.
-    pub message: String,
-    pub localized: Box<MessageView>,
+    pub message: Box<MessageView>,
 }
 
 impl CommandError {
-    /// A failure of the sort [`CommandErrorKind::Io`].
-    pub fn io(message: impl Into<String>, localized: MessageView) -> Self {
+    pub fn failed(message: MessageView) -> Self {
         Self {
-            kind: CommandErrorKind::Io,
-            message: message.into(),
-            localized: Box::new(localized),
+            kind: CommandErrorKind::Failed,
+            message: Box::new(message),
+        }
+    }
+
+    pub fn maybe_written(message: MessageView) -> Self {
+        Self {
+            kind: CommandErrorKind::MaybeWritten,
+            message: Box::new(message),
+        }
+    }
+
+    pub fn conflict(message: MessageView) -> Self {
+        Self {
+            kind: CommandErrorKind::Conflict,
+            message: Box::new(message),
         }
     }
 }
@@ -642,16 +652,12 @@ impl CommandError {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum CommandErrorKind {
-    /// There is nothing but whitespace to enter.
-    EmptyText,
-    /// The text to enter does not fit on one line.
-    ContainsLineBreak,
-    /// A file could not be read or written, or another failure outside the
-    /// entry text. When an entry was being added, nothing of it was written.
-    Io,
-    /// Adding the entry failed while writing, and some or all of it may be in
-    /// the file.
+    /// The command failed. For an entry being added, nothing of it was written.
+    Failed,
+    /// Adding the entry failed while writing. Some or all of it may be in the file.
     MaybeWritten,
+    /// Settings changed since the dialog read them. Reload before saving.
+    Conflict,
 }
 
 /// One entry of the list of suggestions for what is typed.

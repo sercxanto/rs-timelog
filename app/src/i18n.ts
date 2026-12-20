@@ -1,5 +1,4 @@
 import { createContext, useContext, useLayoutEffect } from 'react'
-import { errorMessage } from './format'
 import type { LanguageView } from './bindings/LanguageView'
 import type { MessageView } from './bindings/MessageView'
 import { de } from './locales/de'
@@ -39,17 +38,20 @@ export function useDocumentLanguage(language: LanguageView) {
   }, [language])
 }
 
-/** Both ordinary Tauri errors and preference failures have a structured message. */
-export function localizedError(error: unknown, language: LanguageView): string {
-  const failure =
-    typeof error === 'object' && error !== null && 'failure' in error ? error.failure : error
-  if (
-    typeof failure === 'object' &&
-    failure !== null &&
-    'localized' in failure &&
-    failure.localized
-  ) {
-    return localizeMessage(failure.localized as MessageView, language)
+export function commandMessage(error: unknown): MessageView | null {
+  if (typeof error !== 'object' || error === null) return null
+  if ('failure' in error) {
+    return (error.failure as { localized?: MessageView } | null)?.localized ?? null
   }
-  return errorMessage(failure)
+  if (!('message' in error)) return null
+  const message = error.message
+  return typeof message === 'object' && message !== null && 'code' in message
+    ? (message as MessageView)
+    : null
+}
+
+export function localizedError(error: unknown, language: LanguageView): string {
+  const message = commandMessage(error)
+  if (message) return localizeMessage(message, language)
+  return error instanceof Error ? error.message : String(error)
 }

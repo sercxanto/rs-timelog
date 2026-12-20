@@ -28,6 +28,7 @@ import type { LogView } from '../bindings/LogView'
 import type { LogViewRequest } from '../bindings/LogViewRequest'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import {
+  commandError,
   chronologicalRows,
   dayView,
   deferred,
@@ -348,7 +349,7 @@ describe('MainWindow', () => {
   })
 
   it('shows_no_footer_when_it_cannot_be_had', async () => {
-    vi.mocked(getFooter).mockRejectedValue({ kind: 'io', message: 'Could not read' })
+    vi.mocked(getFooter).mockRejectedValue(commandError('readLog', { path: '/logs/timelog.txt' }))
     await setup()
     expect(screen.queryByRole('contentinfo')).toBeNull()
     // The day view reports read errors, the footer does not.
@@ -466,8 +467,15 @@ describe('MainWindow', () => {
 
   it('keeps the text of a refused entry', async () => {
     const { user } = await setup()
-    const message = 'The entry was not added, because of /config/settings.toml'
-    vi.mocked(addEntry).mockRejectedValue({ kind: 'io', message })
+    const message =
+      'The entry was not added. The log /log and the settings file /config/settings.toml refer to the same file.'
+    vi.mocked(addEntry).mockRejectedValue(
+      commandError('appendSettingsConflict', {
+        path: '/log',
+        value: '/config/settings.toml',
+        field: 'log-file',
+      }),
+    )
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
@@ -570,13 +578,12 @@ describe('MainWindow', () => {
   })
 
   it('says why the log file cannot be shown', async () => {
-    vi.mocked(getLogView).mockRejectedValue({
-      kind: 'io',
-      message: 'Could not read /logs/timelog.txt: denied',
-    })
+    vi.mocked(getLogView).mockRejectedValue(
+      commandError('readLog', { path: '/logs/timelog.txt', detail: 'denied' }),
+    )
     render(<TestWindow settings={settingsStatus()} />)
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Could not read /logs/timelog.txt: denied',
+      'Could not read /logs/timelog.txt. denied',
     )
     // Asking for today again is still possible.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Today' }).disabled).toBe(false)
@@ -734,8 +741,10 @@ describe('MainWindow', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     const cancel = await within(dialog).findByRole('button', { name: 'Cancel' })
     cancel.focus()
-    const message = 'Could not open /logs/timelog.txt'
-    vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
+    const message = 'Could not open /logs/timelog.txt in the editor.'
+    vi.mocked(openInEditor).mockRejectedValueOnce(
+      commandError('openLog', { path: '/logs/timelog.txt' }),
+    )
     const [[choose]] = vi.mocked(onMenuAction).mock.calls
     await act(async () => choose('tray-editor'))
     expect(openInEditor).toHaveBeenCalledOnce()
@@ -929,7 +938,7 @@ describe('MainWindow', () => {
   })
 
   it('says_when_changes_cannot_be_noticed', async () => {
-    vi.mocked(onLogChanged).mockRejectedValue({ kind: 'io', message: 'no event channel' })
+    vi.mocked(onLogChanged).mockRejectedValue(new Error('no event channel'))
     await setup()
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(
@@ -963,8 +972,10 @@ describe('MainWindow', () => {
 
   it('says_why_the_log_file_cannot_be_opened_until_the_next_attempt', async () => {
     const { user } = await setup()
-    const message = 'Log file does not exist: /logs/timelog.txt'
-    vi.mocked(openInEditor).mockRejectedValueOnce({ kind: 'io', message })
+    const message = 'Log file does not exist: /logs/timelog.txt.'
+    vi.mocked(openInEditor).mockRejectedValueOnce(
+      commandError('logMissing', { path: '/logs/timelog.txt' }),
+    )
     await chooseMenu(user, 'Open in editor')
     expect(screen.getByRole('alert').textContent).toBe(message)
     // The window may get the focus again soon after, which must not hide it.
@@ -981,7 +992,9 @@ describe('MainWindow', () => {
 
   it('removes_the_editor_error_on_reload_log', async () => {
     const { user } = await setup()
-    vi.mocked(openInEditor).mockRejectedValue({ kind: 'io', message: 'no such file' })
+    vi.mocked(openInEditor).mockRejectedValue(
+      commandError('logMissing', { path: '/logs/timelog.txt' }),
+    )
     await chooseMenu(user, 'Open in editor')
     expect(screen.getByRole('alert')).toBeTruthy()
     await chooseMenu(user, 'Reload log')
@@ -1101,10 +1114,10 @@ describe('MainWindow', () => {
       window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
     )
     await act(() =>
-      waiting.reject({ kind: 'maybeWritten', message: 'Check the log before retrying.' }),
+      waiting.reject(commandError('appendMaybeWritten', { path: '/log' }, 'maybeWritten')),
     )
     expect(field().value).toBe('unfinished')
-    expect(await screen.findByText('Check the log before retrying.')).toBeTruthy()
+    expect(await screen.findByText(/Check the end of the file before trying again/)).toBeTruthy()
     expect(addEntry).toHaveBeenCalledTimes(1)
   })
   it('ignores a history result from the previous log while retaining the shared draft', async () => {
@@ -1356,19 +1369,20 @@ describe('MainWindow archiving', () => {
   })
 
   it('shows failures of the notice actions in the error area and keeps the notice', async () => {
-    vi.mocked(openArchiveFolder).mockRejectedValue({ kind: 'io', message: 'no file manager' })
-    vi.mocked(dismissArchiveInterruption).mockRejectedValue({
-      kind: 'io',
-      message: 'cannot remove the note',
-    })
+    vi.mocked(openArchiveFolder).mockRejectedValue(
+      commandError('archiveIo', { path: '/logs/archive', detail: 'no file manager' }),
+    )
+    vi.mocked(dismissArchiveInterruption).mockRejectedValue(
+      commandError('archiveIo', { path: '/logs/archive', detail: 'cannot remove the note' }),
+    )
     const { user } = await setup(
       logView({ archiveEnabled: true, archiveInterrupted: '/logs/archive/timelog-backup.txt' }),
     )
     await user.click(screen.getByRole('button', { name: 'Open archive folder' }))
-    expect((await screen.findByText('no file manager')).getAttribute('role')).toBe('alert')
+    expect((await screen.findByText(/no file manager/)).getAttribute('role')).toBe('alert')
     await user.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(await screen.findByText('cannot remove the note')).toBeTruthy()
-    expect(screen.queryByText('no file manager')).toBeNull()
+    expect(await screen.findByText(/cannot remove the note/)).toBeTruthy()
+    expect(screen.queryByText(/no file manager/)).toBeNull()
     expect(screen.getByText(/Archiving was interrupted/)).toBeTruthy()
   })
 

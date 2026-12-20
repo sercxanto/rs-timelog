@@ -56,9 +56,8 @@ describe('AboutDialog', () => {
 
   it('shows_a_failure_to_open_a_link', async () => {
     const error: CommandError = {
-      kind: 'io',
-      message: 'Could not open',
-      localized: {
+      kind: 'failed',
+      message: {
         code: 'openLink',
         path: 'https://github.com/gtimelog/gtimelog',
         value: null,

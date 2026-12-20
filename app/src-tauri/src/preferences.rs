@@ -773,7 +773,7 @@ mod tests {
             panic!("opened the log through the settings alias")
         })
         .unwrap_err();
-        assert_eq!(error.localized.code, Code::SettingsLogAlias);
+        assert_eq!(error.message.code, Code::SettingsLogAlias);
 
         with_system_env(|env| {
             let retry = crate::commands::retry_config(&state, env, || panic!("import"));
@@ -786,7 +786,7 @@ mod tests {
             panic!("opened the log through the settings alias after retry")
         })
         .unwrap_err();
-        assert_eq!(error.localized.code, Code::SettingsLogAlias);
+        assert_eq!(error.message.code, Code::SettingsLogAlias);
         assert_eq!(fs::read_to_string(log).unwrap(), log_bytes);
         assert_eq!(fs::read_to_string(path).unwrap(), log_bytes);
     }
@@ -1012,12 +1012,9 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(
-            report::export_report(&state, Some(b.clone()), "export")
-                .unwrap_err()
-                .message
-                .contains("log file")
-        );
+        let error = report::export_report(&state, Some(b.clone()), "export").unwrap_err();
+        assert_eq!(error.message.code, Code::ReportPathIsLog);
+        assert_eq!(error.message.path.as_deref(), b.to_str());
 
         writeln!(
             fs::OpenOptions::new().append(true).open(&b).unwrap(),

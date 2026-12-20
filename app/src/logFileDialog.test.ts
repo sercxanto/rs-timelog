@@ -53,9 +53,8 @@ describe('unrelatedLogPath', () => {
 
   it('finds_the_path_of_a_command_error', () => {
     const error: CommandError = {
-      kind: 'io',
-      message: 'contains no log entries',
-      localized: message('unrelatedLogFile'),
+      kind: 'failed',
+      message: message('unrelatedLogFile'),
     }
     expect(unrelatedLogPath(error)).toBe('/home/u/shopping.txt')
   })
@@ -69,7 +68,7 @@ describe('unrelatedLogPath', () => {
   })
 
   it('ignores_other_failures', () => {
-    const error: CommandError = { kind: 'io', message: 'x', localized: message('readLog') }
+    const error: CommandError = { kind: 'failed', message: message('readLog') }
     expect(unrelatedLogPath(error)).toBeNull()
     expect(unrelatedLogPath(new Error('x'))).toBeNull()
     expect(unrelatedLogPath(null)).toBeNull()

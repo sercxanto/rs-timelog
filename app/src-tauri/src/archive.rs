@@ -44,28 +44,22 @@ struct Target {
 fn target(config: &Config) -> Result<Target, CommandError> {
     let log = config.active_log_path()?;
     if !config.settings.archive {
-        return Err(CommandError::io(
-            "Archiving is not turned on in the settings.",
-            MessageView::new(Code::ArchiveDisabled),
-        ));
+        return Err(CommandError::failed(MessageView::new(
+            Code::ArchiveDisabled,
+        )));
     }
-    let dir = with_system_env(|env| resolve_archive_dir(&config.settings, &log, env)).map_err(
-        |error| {
+    let dir =
+        with_system_env(|env| resolve_archive_dir(&config.settings, &log, env)).map_err(|_| {
             let configured = config
                 .settings
                 .archive_folder
                 .as_ref()
                 .map(|folder| folder.display().to_string())
                 .unwrap_or_default();
-            let why = folder_problem(error);
-            CommandError::io(
-                format!("The archive folder {configured:?} cannot be used: {why}"),
-                // The cause is in the English message only: the localized text
-                // names the rules for a folder.
+            CommandError::failed(
                 MessageView::new(Code::ArchiveFolderInvalid).with_value(configured),
             )
-        },
-    )?;
+        })?;
     Ok(Target { log, dir })
 }
 
@@ -150,8 +144,7 @@ pub(crate) fn archive_old_entries_at(
 /// The failure to archive.
 fn archive_error(target: &Target, error: ArchiveFileError) -> CommandError {
     let log = &target.log;
-    let message = format!("Could not archive {}: {error}", log.display());
-    let localized = match error {
+    let message = match error {
         ArchiveFileError::Refused(ArchiveRefusal::Utf16) => {
             MessageView::new(Code::ArchiveRefusedUtf16).with_path(log.display())
         }
@@ -188,7 +181,7 @@ fn archive_error(target: &Target, error: ArchiveFileError) -> CommandError {
         }
         ArchiveFileError::Io(error) => io_error(&target.dir, &error),
     };
-    CommandError::io(message, localized)
+    CommandError::failed(message)
 }
 
 /// The line numbers as one text: the first ones, then an ellipsis if there are
@@ -222,15 +215,7 @@ pub fn dismiss_archive_interruption(state: State<'_, AppState>) -> Result<(), Co
 pub(crate) fn dismiss_interruption(state: &AppState) -> Result<(), CommandError> {
     let config = state.lock();
     let target = target(&config)?;
-    let failed = |error: io::Error| {
-        CommandError::io(
-            format!(
-                "Could not dismiss the interrupted archiving in {}: {error}",
-                target.dir.display()
-            ),
-            io_error(&target.dir, &error),
-        )
-    };
+    let failed = |error: io::Error| CommandError::failed(io_error(&target.dir, &error));
     // Only a note that needs the user is removed. Looking first also settles
     // what can be settled, and leaves the note of another log file alone.
     match recover_archiving(&target.log, &target.dir) {
@@ -264,12 +249,7 @@ pub(crate) fn open_folder(
     dir: &Path,
     open: impl FnOnce(String) -> Result<(), String>,
 ) -> Result<(), CommandError> {
-    let failed = |why: String| {
-        CommandError::io(
-            format!("Could not open {}: {why}", dir.display()),
-            io_error(dir, &why),
-        )
-    };
+    let failed = |why: String| CommandError::failed(io_error(dir, &why));
     if !dir.is_dir() {
         return Err(failed("the folder does not exist".to_owned()));
     }
@@ -319,20 +299,11 @@ pub(crate) fn settle(config: &Config, log: &Path) -> Result<Recovery, (PathBuf, 
 /// into or an interruption needs the user.
 pub(crate) fn guard_append(config: &Config, log: &Path) -> Result<(), CommandError> {
     match settle(config, log) {
-        Ok(Recovery::NeedsUser { backup }) => Err(CommandError::io(
-            format!(
-                "The entry was not added, because archiving was interrupted and the log file \
-                 needs attention. A copy of it from before is at {}",
-                backup.display()
-            ),
+        Ok(Recovery::NeedsUser { backup }) => Err(CommandError::failed(
             MessageView::new(Code::AppendArchiveInterrupted).with_path(backup.display()),
         )),
         Ok(_) => Ok(()),
-        Err((dir, error)) => {
-            let mut failure = read_error(&dir, &error);
-            failure.message = format!("The entry was not added. {}", failure.message);
-            Err(failure)
-        }
+        Err((dir, error)) => Err(read_error(&dir, &error)),
     }
 }
 
@@ -617,8 +588,8 @@ mod tests {
             archive_old_entries_at(&state, dec_8()).unwrap_err(),
             dismiss_interruption(&state).unwrap_err(),
         ] {
-            assert_eq!(error.localized.code, Code::ArchiveDisabled);
-            assert_eq!(error.kind, CommandErrorKind::Io);
+            assert_eq!(error.message.code, Code::ArchiveDisabled);
+            assert_eq!(error.kind, CommandErrorKind::Failed);
         }
         assert_eq!(fs::read_to_string(log).unwrap(), LOG);
         assert!(!directory.path().join("archive").exists());
@@ -627,20 +598,16 @@ mod tests {
     #[test]
     fn an_unusable_folder_is_named_with_the_value_of_the_settings() {
         let (directory, log, state) = setup();
-        for (folder, why) in [
-            ("relative/folder", "absolute"),
-            ("/a\tb", "control characters"),
-        ] {
+        for folder in ["relative/folder", "/a\tb"] {
             state.lock().settings.archive_folder = Some(folder.into());
             for error in [
                 archive_preview_at(&state, dec_8()).unwrap_err(),
                 archive_old_entries_at(&state, dec_8()).unwrap_err(),
                 dismiss_interruption(&state).unwrap_err(),
             ] {
-                assert_eq!(error.localized.code, Code::ArchiveFolderInvalid);
-                assert_eq!(error.localized.value.as_deref(), Some(folder));
-                assert!(error.message.contains(why), "{}", error.message);
-                assert_eq!(error.localized.detail, None);
+                assert_eq!(error.message.code, Code::ArchiveFolderInvalid);
+                assert_eq!(error.message.value.as_deref(), Some(folder));
+                assert_eq!(error.message.detail, None);
             }
         }
         assert_eq!(fs::read_to_string(log).unwrap(), LOG);
@@ -657,17 +624,12 @@ mod tests {
         fs::create_dir_all(existing.parent().unwrap()).unwrap();
         fs::write(&existing, "2026-09-20 10:00: late\n").unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.kind, CommandErrorKind::Io);
-        assert_eq!(error.localized.code, Code::ArchiveOverlap);
-        assert_eq!(error.localized.path.as_deref(), existing.to_str());
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::ArchiveOverlap);
+        assert_eq!(error.message.path.as_deref(), existing.to_str());
         assert_eq!(
-            error.localized.value.as_deref(),
+            error.message.value.as_deref(),
             Some("2026-09-20 10:00 / 2026-09-01 08:00")
-        );
-        assert!(
-            error.message.contains("timelog_2026-09.txt"),
-            "{}",
-            error.message
         );
         assert_eq!(fs::read_to_string(&log).unwrap(), LOG);
         assert_eq!(
@@ -683,21 +645,21 @@ mod tests {
         )
         .unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveRefusedUnsorted);
-        assert_eq!(error.localized.path.as_deref(), log.to_str());
-        assert_eq!(error.localized.value.as_deref(), Some("3"));
+        assert_eq!(error.message.code, Code::ArchiveRefusedUnsorted);
+        assert_eq!(error.message.path.as_deref(), log.to_str());
+        assert_eq!(error.message.value.as_deref(), Some("3"));
 
         // A line that is no entry among those to archive.
         fs::write(&log, "2026-09-01 08:00: a\nnonsense\n2026-09-02 08:00: b\n").unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveRefusedInvalid);
-        assert_eq!(error.localized.value.as_deref(), Some("2"));
+        assert_eq!(error.message.code, Code::ArchiveRefusedInvalid);
+        assert_eq!(error.message.value.as_deref(), Some("2"));
 
         // UTF-16 text.
         fs::write(&log, b"\xFF\xFEa\0").unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveRefusedUtf16);
-        assert_eq!(error.localized.path.as_deref(), log.to_str());
+        assert_eq!(error.message.code, Code::ArchiveRefusedUtf16);
+        assert_eq!(error.message.path.as_deref(), log.to_str());
         assert_eq!(fs::read(&log).unwrap(), b"\xFF\xFEa\0");
         assert!(!archive.exists());
     }
@@ -709,28 +671,22 @@ mod tests {
             dir: PathBuf::from("/l/archive"),
         };
         let error = archive_error(&target, ArchiveFileError::Changed);
-        assert_eq!(error.localized.code, Code::ArchiveChanged);
-        assert_eq!(error.localized.path.as_deref(), Some("/l/timelog.txt"));
+        assert_eq!(error.message.code, Code::ArchiveChanged);
+        assert_eq!(error.message.path.as_deref(), Some("/l/timelog.txt"));
 
         let backup = PathBuf::from("/l/archive/timelog-backup.txt");
         let error = archive_error(&target, ArchiveFileError::Interrupted { backup });
-        assert_eq!(error.localized.code, Code::ArchiveInterrupted);
+        assert_eq!(error.message.code, Code::ArchiveInterrupted);
         assert_eq!(
-            error.localized.path.as_deref(),
+            error.message.path.as_deref(),
             Some("/l/archive/timelog-backup.txt")
-        );
-        assert!(
-            error.message.contains("timelog-backup.txt"),
-            "{}",
-            error.message
         );
 
         let denied = io::Error::new(io::ErrorKind::PermissionDenied, "denied");
         let error = archive_error(&target, ArchiveFileError::Io(denied));
-        assert_eq!(error.localized.code, Code::ArchiveIo);
-        assert_eq!(error.localized.path.as_deref(), Some("/l/archive"));
-        assert_eq!(error.localized.detail.as_deref(), Some("denied"));
-        assert!(error.message.contains("denied"), "{}", error.message);
+        assert_eq!(error.message.code, Code::ArchiveIo);
+        assert_eq!(error.message.path.as_deref(), Some("/l/archive"));
+        assert_eq!(error.message.detail.as_deref(), Some("denied"));
     }
 
     #[test]
@@ -749,8 +705,8 @@ mod tests {
         let archive = directory.path().join("archive");
         leave_interrupted(&archive, Path::new("/elsewhere/timelog.txt"), b"x\n", 0..1);
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveIo);
-        assert!(error.localized.detail.unwrap().contains("another log file"));
+        assert_eq!(error.message.code, Code::ArchiveIo);
+        assert!(error.message.detail.unwrap().contains("another log file"));
         assert_eq!(fs::read_to_string(log).unwrap(), LOG);
         assert!(archive.join(ARCHIVE_MARKER_NAME).exists());
         assert!(archive.join(ARCHIVE_BACKUP_NAME).exists());
@@ -764,9 +720,9 @@ mod tests {
         leave_interrupted(&archive, &log, LOG.as_bytes(), 0..august());
         fs::write(&log, "").unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveInterrupted);
+        assert_eq!(error.message.code, Code::ArchiveInterrupted);
         assert_eq!(
-            error.localized.path.as_deref(),
+            error.message.path.as_deref(),
             archive.join(ARCHIVE_BACKUP_NAME).to_str()
         );
         assert_eq!(fs::read_to_string(log).unwrap(), "");
@@ -830,11 +786,11 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let dir = directory.path().join("archive");
         let error = open_folder(&dir, |_| panic!("asked to open it")).unwrap_err();
-        assert_eq!(error.localized.code, Code::ArchiveIo);
-        assert_eq!(error.localized.path.as_deref(), dir.to_str());
+        assert_eq!(error.message.code, Code::ArchiveIo);
+        assert_eq!(error.message.path.as_deref(), dir.to_str());
         assert!(!dir.exists());
 
         let error = open_folder(directory.path(), |_| Err("no program".into())).unwrap_err();
-        assert_eq!(error.localized.detail.as_deref(), Some("no program"));
+        assert_eq!(error.message.detail.as_deref(), Some("no program"));
     }
 }

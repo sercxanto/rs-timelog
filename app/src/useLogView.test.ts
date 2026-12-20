@@ -5,7 +5,7 @@ import { addEntry, getLogView } from './api'
 import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
-import { dayView, deferred, logView } from './testData'
+import { commandError, dayView, deferred, logView } from './testData'
 import { type AppendProblem, useLogView } from './useLogView'
 
 vi.mock('./api')
@@ -143,7 +143,7 @@ describe('useLogView', () => {
     vi.mocked(getLogView).mockReturnValueOnce(slow.promise)
     act(() => void result.current.select({ date: yesterday.anchorDate }))
     await act(() => result.current.select({ date: null }))
-    await act(async () => slow.reject({ kind: 'io', message: 'too late' }))
+    await act(async () => slow.reject(commandError('readLog', { path: '/l', detail: 'too late' })))
     expect(result.current.error).toBeNull()
   })
 
@@ -189,7 +189,10 @@ describe('useLogView', () => {
 
   it('passes the failure to add an entry on and keeps the view', async () => {
     const result = await setup()
-    const failure = { kind: 'io', message: 'disk full' }
+    const failure = commandError('appendNotWritten', {
+      path: '/logs/timelog.txt',
+      detail: 'disk full',
+    })
     vi.mocked(addEntry).mockRejectedValue(failure)
     await act(() => expect(result.current.add('Mail')).rejects.toBe(failure))
     expect(result.current.view).toEqual(today)
@@ -239,7 +242,10 @@ describe('useLogView', () => {
     vi.mocked(addEntry).mockResolvedValueOnce({ view: addedDay, warnings: [], problem })
     await act(() => result.current.add('Again'))
     expect(result.current.addProblem).toBe(problem)
-    const failure = { kind: 'io', message: 'disk full' }
+    const failure = commandError('appendNotWritten', {
+      path: '/logs/timelog.txt',
+      detail: 'disk full',
+    })
     vi.mocked(addEntry).mockRejectedValueOnce(failure)
     await act(() => expect(result.current.add('Last')).rejects.toBe(failure))
     expect(result.current.addProblem).toBeNull()
@@ -263,9 +269,9 @@ describe('useLogView', () => {
 
   it('keeps the view and tells why a reload failed until one succeeds', async () => {
     const result = await setup()
-    vi.mocked(getLogView).mockRejectedValueOnce({ kind: 'io', message: 'unreadable' })
+    vi.mocked(getLogView).mockRejectedValueOnce(commandError('readLog', { path: '/l' }))
     await act(() => result.current.reload())
-    expect(result.current.error).toBe('unreadable')
+    expect(result.current.error).toBe('Could not read /l.')
     expect(result.current.view).toEqual(today)
     await act(() => result.current.reload())
     expect(result.current.error).toBeNull()
