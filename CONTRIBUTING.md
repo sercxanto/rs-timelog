@@ -3,6 +3,16 @@
 Start here for repository work, whether you are a coding agent or a person.
 The [README](README.md) introduces the application to users.
 
+## Agent workflow
+
+At the start of every agent session, including reviews and investigations, check for
+`.agents/skills/using-superpowers/SKILL.md`. If present, invoke `using-superpowers`
+before responding, asking clarifying questions or starting repository work. If native
+skill invocation is unavailable, read that file directly and follow it. Apply the
+relevant skills and project rules throughout the session.
+
+See [project-local agent skills](docs/development.md#project-local-agent-skills) for setup.
+
 ## Project authority
 
 Write design documents and implementation plans in English. Use the actual localized

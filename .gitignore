@@ -9,3 +9,5 @@ mise.*.local.toml
 mise.*.local.lock
 .mise/locks/mise.local/
 .mise/locks/mise.*.local/
+/.agents/skills/
+/.claude/skills/

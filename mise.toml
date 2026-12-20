@@ -57,3 +57,19 @@ run = [{ task = "check:rust" }, { task = "check:frontend" }]
 [tasks.changelog]
 description = "Prepend a draft changelog section for the workspace version"
 run = 'git cliff --unreleased --tag "v$(.github/scripts/workspace-version.sh)" --prepend CHANGELOG.md'
+
+[tasks."skills:install"]
+description = "Restore the locked Superpowers skills for Codex and Claude Code"
+run = "npx --yes skills@1.11.0 install --frozen-lockfile --agent codex claude-code"
+
+[tasks."skills:check"]
+description = "Verify locked Superpowers content and Claude Code symlinks"
+run = "node .devcontainer/check-skills.mjs"
+
+[tasks."skills:update"]
+description = "Update this project's Superpowers skills and lockfile"
+run = [
+  "npx --yes skills@1.11.0 update --project --source obra/superpowers --yes",
+  { task = "skills:install" },
+  { task = "skills:check" },
+]

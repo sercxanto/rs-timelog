@@ -50,6 +50,40 @@ compare its logs with `mise exec -- rustup show active-toolchain` and
 
 macOS packages cannot be built in the dev container; use the CI or a Mac.
 
+## Project-local agent skills
+
+To use [Superpowers](https://github.com/obra/superpowers) with Codex and Claude Code,
+run these commands at the repository root after setting up mise:
+
+```sh
+mise run skills:install
+mise run skills:check
+```
+
+Restart your agent session so it discovers the skills. The installer uses the pinned
+[Vercel Skills CLI](https://github.com/vercel-labs/skills) to restore `skills-lock.json`
+into `.agents/skills/` and expose the same skills under `.claude/skills/`. Both directories
+are ignored by Git. The check requires both directories to contain exactly the locked skills.
+It verifies skill names, folder hashes and Claude Code symlink targets. Platforms that
+install copies instead of symlinks will fail this check. When upgrading the CLI, verify
+that the folder hash in `.devcontainer/check-skills.mjs` still matches the CLI.
+The shared [agent workflow](../CONTRIBUTING.md#agent-workflow) provides the startup
+instructions. This setup omits plugin hooks. Disable any duplicate Superpowers plugin
+in this repository to avoid loading two versions.
+
+Installation is optional. To install on container creation, merge the following object into the
+existing `containerEnv` object in `.devcontainer/devcontainer.json` before rebuilding:
+
+```json
+{ "INSTALL_SUPERPOWERS": "1" }
+```
+
+With this option enabled, a failed installation or check stops the post-create script.
+
+Run `mise run skills:update` to update the project's existing Superpowers skills.
+Review the upstream changes and commit the updated `skills-lock.json`. After pulling
+a lockfile change, repeat the install and check commands.
+
 ## Running the app
 
 The app uses the settings and the log file of the user who runs it. To try changes without
