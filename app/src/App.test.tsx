@@ -6,6 +6,7 @@ import {
   completeFirstStart,
   getDesktopPlatform,
   getLogView,
+  getAutostartStatus,
   getPreferences,
   getSuggestions,
   reloadPreferences,
@@ -50,6 +51,7 @@ const recoveryState = {
 describe('App', () => {
   // What the main window listens to.
   beforeEach(() => {
+    vi.mocked(getAutostartStatus).mockResolvedValue({ kind: 'disabled' })
     vi.mocked(onMenuAction).mockResolvedValue(() => {})
     vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
     vi.mocked(onLogChanged).mockResolvedValue(() => {})

@@ -11,6 +11,7 @@ import {
   getLogView,
   getDesktopPlatform,
   getReport,
+  getAutostartStatus,
   getPreferences,
   savePreferences,
   getFooter,
@@ -41,6 +42,7 @@ import { MainWindow } from './MainWindow'
 vi.mock('../api')
 
 beforeEach(() => {
+  vi.mocked(getAutostartStatus).mockResolvedValue({ kind: 'disabled' })
   vi.mocked(onMenuAction).mockResolvedValue(() => {})
   vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
   vi.mocked(getAppVersion).mockResolvedValue('0.1.0-rc.1')

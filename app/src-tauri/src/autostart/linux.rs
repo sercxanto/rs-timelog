@@ -1,6 +1,6 @@
 //! XDG login registration. The plugin's Linux backend assumes ~/.config,
 //! tests for file existence, and writes the executable path unquoted.
-use super::{Backend, Restore, registration_file};
+use super::{Backend, registration_file};
 use nix::{
     errno::Errno,
     unistd::{AccessFlags, access},
@@ -35,12 +35,6 @@ impl Backend for Native {
             environments.as_deref(),
             path.as_deref(),
         )
-    }
-
-    fn capture(&self) -> io::Result<Restore<'_>> {
-        let path = entry_path()?;
-        let previous = registration_file::Snapshot::read(&path)?;
-        Ok(Box::new(move || previous.restore(&path)))
     }
 
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -86,7 +80,7 @@ fn disable(entry: &Path, system_dirs: &[PathBuf]) -> io::Result<()> {
             if error.kind() == io::ErrorKind::NotFound)
     });
     if may_have_system_entry {
-        registration_file::write(entry, DISABLED_OVERRIDE, 0o600)
+        registration_file::write(entry, DISABLED_OVERRIDE)
     } else {
         registration_file::remove(entry)
     }
@@ -298,7 +292,7 @@ fn register(entry: &Path, target: &Path) -> io::Result<()> {
     let data = format!(
         "[Desktop Entry]\nType=Application\nName=rs-timelog\nExec={command}\nTerminal=false\n"
     );
-    registration_file::write(entry, data.as_bytes(), 0o600)
+    registration_file::write(entry, data.as_bytes())
 }
 
 #[cfg(test)]
@@ -322,6 +316,10 @@ mod tests {
         )
         .unwrap();
         assert!(status(&entry, &[], None, None).unwrap());
+        assert_eq!(
+            fs::metadata(&entry).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let desktop = fs::read_to_string(&entry).unwrap();
         assert!(desktop.contains(&format!(
             "\nExec=\"{}/rs timelog %% stable.AppImage\"\n",
@@ -364,9 +362,9 @@ mod tests {
         let first = system[0].join(ENTRY);
         let second = system[1].join(ENTRY);
         let active = b"[Desktop Entry]\nType=Application\nExec=/usr/bin/rs-timelog\n";
-        registration_file::write(&second, active, 0o600).unwrap();
+        registration_file::write(&second, active).unwrap();
         assert!(status(&user, &system, None, None).unwrap());
-        registration_file::write(&first, DISABLED_OVERRIDE, 0o600).unwrap();
+        registration_file::write(&first, DISABLED_OVERRIDE).unwrap();
         assert!(!status(&user, &system, None, None).unwrap());
         registration_file::remove(&first).unwrap();
         disable(&user, &system).unwrap();
@@ -382,11 +380,10 @@ mod tests {
         let systems = [home.path().join("system")];
         let system = systems[0].join(ENTRY);
         let malformed = [0xff];
-        registration_file::write(&system, &malformed, 0o600).unwrap();
+        registration_file::write(&system, &malformed).unwrap();
         registration_file::write(
             &user,
             b"[Desktop Entry]\nType=Application\nExec=/usr/bin/rs-timelog\n",
-            0o600,
         )
         .unwrap();
         assert!(status(&user, &systems, None, None).unwrap());
@@ -401,35 +398,6 @@ mod tests {
         assert!(desktop_entry_enabled(data, Some("KDE"), None).unwrap());
         assert!(desktop_entry_enabled(data, Some("GNOME"), None).is_err());
         assert!(desktop_entry_enabled(data, None, None).is_err());
-    }
-
-    #[test]
-    fn rollback_restores_disabled_entry_content_and_mode_or_symlink() {
-        let home = tempfile::tempdir().unwrap();
-        let user = home.path().join(ENTRY);
-        let old = b"[Desktop Entry]\nHidden=true\n# Keep this exact user state.\n";
-        let executable = home.path().join("executable");
-        fs::write(&executable, b"synthetic command").unwrap();
-        registration_file::write(&user, old, 0o640).unwrap();
-        let saved = registration_file::Snapshot::read(&user).unwrap();
-        register(&user, &executable).unwrap();
-        assert!(status(&user, &[], None, None).unwrap());
-        saved.restore(&user).unwrap();
-        assert_eq!(fs::read(&user).unwrap(), old);
-        assert_eq!(
-            fs::metadata(&user).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
-        assert!(!status(&user, &[], None, None).unwrap());
-
-        let target = home.path().join("disabled.desktop");
-        fs::rename(&user, &target).unwrap();
-        std::os::unix::fs::symlink(&target, &user).unwrap();
-        let saved = registration_file::Snapshot::read(&user).unwrap();
-        register(&user, &executable).unwrap();
-        saved.restore(&user).unwrap();
-        assert_eq!(fs::read_link(&user).unwrap(), target);
-        assert_eq!(fs::read(target).unwrap(), old);
     }
 
     #[test]

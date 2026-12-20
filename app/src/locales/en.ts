@@ -231,11 +231,8 @@ export const en = {
     closeToTray: 'Keep running in the system tray when the window closes',
     macClose: 'On macOS, closing the window keeps rs-timelog available in the Dock.',
     autostart: 'Start rs-timelog when I log in',
-    autostartStatus: (value: string) => `System login startup: ${value}`,
-    autostartStatusForWindowsUser: (value: string) => `Windows account login startup: ${value}`,
-    autostartSaved: (value: string) => `Saved preference: ${value}`,
+    autostartHint: 'Changes take effect immediately, even if you select Cancel.',
     autostartUnknown: 'Unknown',
-    autostartApplySaved: 'Apply the saved preference on Save',
     reload: 'Reload settings',
     file: (path: string) => `Settings file: ${path}`,
     unknownKeys: (keys: string) => `Saving removes these unknown settings: ${keys}`,
@@ -309,10 +306,6 @@ export const en = {
     autostartChange: () => 'System login startup could not be changed.',
     autostartTemporaryMac: () =>
       'Move rs-timelog to Applications or another permanent location and reopen it before enabling login startup.',
-    autostartChangeRollback: () =>
-      'Changing system login startup failed and the previous registration could not be restored.',
-    autostartRollback: () =>
-      'Saving failed and the previous system login startup could not be restored.',
     preferenceIo: () => 'The settings could not be saved.',
     preferenceValidation: () => 'One or more settings are invalid.',
     readLog: ({ path }) => `Could not read ${path}.`,

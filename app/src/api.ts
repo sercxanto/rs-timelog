@@ -7,6 +7,8 @@ import type { AboutLinkView } from './bindings/AboutLinkView'
 import type { AddEntryResult } from './bindings/AddEntryResult'
 import type { ArchivePreviewView } from './bindings/ArchivePreviewView'
 import type { ArchiveResultView } from './bindings/ArchiveResultView'
+import type { AutostartChange } from './bindings/AutostartChange'
+import type { AutostartStatus } from './bindings/AutostartStatus'
 import type { FirstStartChoice } from './bindings/FirstStartChoice'
 import type { FooterView } from './bindings/FooterView'
 import type { HistoryStepView } from './bindings/HistoryStepView'
@@ -152,6 +154,24 @@ export function onWindowFocus(cb: () => void): Promise<() => void> {
   })
 }
 
+// A newly opened dialog must not race a change from the previous one.
+let pendingChange: Promise<AutostartChange> | null = null
+
+export async function getAutostartStatus(): Promise<AutostartStatus> {
+  if (pendingChange) await pendingChange.catch(() => {})
+  return invoke('get_autostart_status')
+}
+
+export async function setAutostart(enabled: boolean): Promise<AutostartChange> {
+  const change = invoke<AutostartChange>('set_autostart', { enabled })
+  pendingChange = change
+  try {
+    return await change
+  } finally {
+    if (pendingChange === change) pendingChange = null
+  }
+}
+
 export function getPreferences(): Promise<Preferences | null> {
   return invoke('get_preferences')
 }
@@ -169,13 +189,11 @@ function applyPreferences(applied: Preferences) {
 export function savePreferences(
   expectedRevision: number,
   changes: PreferenceValues,
-  applySavedAutostart?: boolean,
   confirmUnrelated?: boolean,
 ): Promise<Preferences> {
   return invoke<Preferences>('save_preferences', {
     expectedRevision,
     changes,
-    applySavedAutostart,
     confirmUnrelated,
   }).then(applyPreferences)
 }

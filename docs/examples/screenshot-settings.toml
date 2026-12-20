@@ -7,5 +7,4 @@ report-style = "categorized"
 hours = 8.0
 office-hours = 9.0
 completion = true
-autostart = false
 close-to-tray = false

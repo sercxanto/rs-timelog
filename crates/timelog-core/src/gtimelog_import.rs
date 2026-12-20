@@ -724,7 +724,6 @@ mod tests {
         let own = Settings {
             log_file: Some("/tmp/log.txt".into()),
             language: Some("de".to_string()),
-            autostart: true,
             close_to_tray: true,
             ..Settings::default()
         };

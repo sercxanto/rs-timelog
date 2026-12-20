@@ -237,12 +237,8 @@ export const de = {
     closeToTray: 'Beim Schließen des Fensters im Infobereich weiterlaufen',
     macClose: 'Unter macOS bleibt rs-timelog nach dem Schließen des Fensters im Dock verfügbar.',
     autostart: 'rs-timelog bei der Anmeldung starten',
-    autostartStatus: (value: string) => `Systemautostart bei Anmeldung: ${value}`,
-    autostartStatusForWindowsUser: (value: string) =>
-      `Autostart für dieses Windows-Konto: ${value}`,
-    autostartSaved: (value: string) => `Gespeicherte Einstellung: ${value}`,
+    autostartHint: 'Änderungen gelten sofort, auch wenn du „Abbrechen“ wählst.',
     autostartUnknown: 'Unbekannt',
-    autostartApplySaved: 'Gespeicherte Einstellung beim Speichern übernehmen',
     reload: 'Einstellungen neu laden',
     file: (path: string) => `Einstellungsdatei: ${path}`,
     unknownKeys: (keys: string) =>
@@ -320,10 +316,6 @@ export const de = {
     autostartChange: () => 'Der Systemautostart konnte nicht geändert werden.',
     autostartTemporaryMac: () =>
       'Verschieben Sie rs-timelog in den Ordner „Programme“ oder an einen anderen dauerhaften Speicherort und öffnen Sie die App erneut, bevor Sie den Autostart aktivieren.',
-    autostartChangeRollback: () =>
-      'Der Systemautostart konnte nicht geändert und die vorherige Registrierung nicht wiederhergestellt werden.',
-    autostartRollback: () =>
-      'Das Speichern ist fehlgeschlagen und der vorherige Systemautostart konnte nicht wiederhergestellt werden.',
     preferenceIo: () => 'Die Einstellungen konnten nicht gespeichert werden.',
     preferenceValidation: () => 'Mindestens eine Einstellung ist ungültig.',
     readLog: ({ path }) => `${path} konnte nicht gelesen werden.`,

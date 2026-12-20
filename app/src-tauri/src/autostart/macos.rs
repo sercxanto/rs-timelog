@@ -1,6 +1,6 @@
 //! Manage the application's user Launch Agent without changing launchd's
 //! separately persisted user or administrator disable override.
-use super::{Backend, Restore, launch_agent, registration_file};
+use super::{Backend, launch_agent, registration_file};
 use nix::{
     errno::Errno,
     unistd::{AccessFlags, access, getuid},
@@ -54,12 +54,6 @@ impl Backend for Native {
         }
     }
 
-    fn capture(&self) -> io::Result<Restore<'_>> {
-        let path = agent_path()?;
-        let previous = registration_file::Snapshot::read(&path)?;
-        Ok(Box::new(move || previous.restore(&path)))
-    }
-
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
         let path = agent_path()?;
         if !enabled {
@@ -78,7 +72,7 @@ impl Backend for Native {
             .to_str()
             .ok_or_else(|| io::Error::other("Launch agent executable path is not Unicode"))?;
         let data = launch_agent::serialize(program, &self.0)?;
-        registration_file::write(&path, &data, 0o600)
+        registration_file::write(&path, &data)
     }
 }
 
