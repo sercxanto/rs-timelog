@@ -7,29 +7,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Everything the main window shows about one virtual day.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DayView {
-    /// The day shown, as `YYYY-MM-DD`.
-    pub date: String,
-    /// The day before, as `YYYY-MM-DD`.
-    pub prev_date: String,
-    /// The day after, as `YYYY-MM-DD`.
-    pub next_date: String,
-    /// Whether the day shown is the current virtual day.
-    pub is_today: bool,
-    /// The log file the view was read from.
-    pub log_path: String,
-    /// Whether that file is there.
-    pub log_file_status: LogFileStatusView,
-    /// The entries of the day in the order of time.
-    pub entries: Vec<DayEntryView>,
-    /// Findings about the whole log file, not only about this day.
-    pub diagnostics: Vec<DiagnosticView>,
-}
-
 /// The requested selection in the main window.
 #[derive(Debug, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -290,11 +267,7 @@ impl From<ReportStyleView> for timelog_core::ReportStyle {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AddEntryResult {
-    /// The view of the day the entry belongs to. `None` if the entry was added
-    /// but the log file could not be read again afterwards.
-    pub view: Option<DayView>,
-    /// What is wrong although the entry is in the file, ready to be shown.
-    pub problem: Option<String>,
+    /// What is wrong although the entry is in the file, ready to be localized.
     pub warnings: Vec<MessageView>,
 }
 

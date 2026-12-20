@@ -8,12 +8,12 @@ import type { MessageView } from './bindings/MessageView'
 import { localizedError } from './i18n'
 
 type Selection = Omit<LogViewRequest, 'refresh'>
-export type AppendProblem = string | MessageView[]
+export type AppendProblem = MessageView[]
 const initialSelection: Selection = { date: null, period: 'day', detail: null, query: '' }
 
 /** The requested log view and the last successful response. */
 export function useLogView(
-  setAddProblem: (problem: AppendProblem | null) => void,
+  setAddProblem: (warnings: AppendProblem | null) => void,
   initialQuery = '',
   language: LanguageView = 'en',
 ) {
@@ -84,17 +84,10 @@ export function useLogView(
     async (text: string) => {
       const choicesBefore = choices.current
       setAddProblem(null)
-      const { view: today, problem, warnings } = await addEntry(text)
-      setAddProblem(warnings.length > 0 ? warnings : problem)
-      if (choices.current !== choicesBefore) {
-        // The selection changed after the write started. Project it again from
-        // the updated cache, or retry the read if the append did not update it.
-        void load(!today)
-      } else if (today) {
-        // A successful read after the append populated the cache for this view.
-        choose({ date: null })
-        void load(false)
-      }
+      const { warnings } = await addEntry(text)
+      setAddProblem(warnings.length > 0 ? warnings : null)
+      if (choices.current === choicesBefore) choose({ date: null })
+      void load(false)
     },
     [choose, load, setAddProblem],
   )

@@ -10,11 +10,11 @@ use timelog_core::{AppendError, ParsedLog, virtual_day};
 use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
 
 use crate::dto::{
-    AboutLinkView, AddEntryResult, CommandError, DayView, FirstStartChoice, LogView,
-    LogViewRequest, MessageCode as Code, MessageView, StartupState,
+    AboutLinkView, AddEntryResult, CommandError, FirstStartChoice, LogView, LogViewRequest,
+    MessageCode as Code, MessageView, StartupState,
 };
-use crate::state::{AppState, Config, with_system_env};
-use crate::view::{Source, build_day_view, build_log_view};
+use crate::state::{AppState, with_system_env};
+use crate::view::{Source, build_log_view};
 use crate::{archive, first_start, gtimelog_env, watch_log_file};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
@@ -124,8 +124,7 @@ pub(crate) fn log_view_at(
         .map_err(|error| read_error(&path, &error))
 }
 
-/// Appends an entry ending now and returns the view of today, or what is wrong
-/// although the entry was added.
+/// Appends an entry and returns any warnings about the completed write.
 #[tauri::command(async)]
 pub fn add_entry(state: State<'_, AppState>, text: String) -> Result<AddEntryResult, CommandError> {
     add_entry_at(&state, &text, now, read_log)
@@ -250,15 +249,8 @@ pub(crate) fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
-/// Appends an entry ending at the time `now` gives to the log file and returns
-/// the view of the day it belongs to. What is read then, by `read`, is kept for
-/// the suggestions. Nothing is written if the settings leave open which file
-/// that is.
-///
-/// An entry that is in the file counts as added, whatever goes wrong
-/// afterwards: this is `Ok` then, with warnings and without the view if it
-/// could not be had. An error says that nothing was added, or, with
-/// [`crate::dto::CommandErrorKind::MaybeWritten`], that this is not known.
+/// Once the entry is in the file, sync and read-back failures are warnings.
+/// Only a write failure can leave it uncertain whether the entry was added.
 pub(crate) fn add_entry_at(
     state: &AppState,
     text: &str,
@@ -297,55 +289,23 @@ pub(crate) fn add_entry_at(
         Ok(()) => None,
         Err(error) => Some(append_error(&path, error)?),
     };
-    let today = virtual_day(now, vm);
     let mut warnings = Vec::new();
-    let view = match read_view(&config, &path, today, today, read) {
-        Ok((view, log)) => {
-            state.store_log(path, log);
-            Some(view)
-        }
+    match read(&path) {
+        Ok(log) => state.store_log(path, log),
         Err(error) => {
+            // The next view must read again instead of showing the pre-append log.
+            state.clear_cache();
             warnings.push(
                 MessageView::new(Code::AppendWrittenNotReread)
                     .with_path(path.display())
-                    .with_detail(&error),
+                    .with_detail(error),
             );
-            None
         }
-    };
+    }
     if let Some(warning) = not_synced {
         warnings.push(warning);
     }
-    Ok(AddEntryResult {
-        view,
-        problem: None,
-        warnings,
-    })
-}
-
-/// Reads the log file at `path` with `read` and builds the view of `date`.
-/// Returns what was read along with it.
-fn read_view(
-    config: &Config,
-    path: &Path,
-    date: NaiveDate,
-    today: NaiveDate,
-    read: impl Fn(&Path) -> io::Result<ParsedLog>,
-) -> io::Result<(DayView, ParsedLog)> {
-    let log = read(path)?;
-    // After reading: a file that cannot be read is an error, whatever its status.
-    let status = log_file_status(path)?;
-    let view = build_day_view(
-        &log,
-        date,
-        today,
-        config.settings.virtual_midnight,
-        Source {
-            log_path: path,
-            log_file_status: status,
-        },
-    );
-    Ok((view, log))
+    Ok(AddEntryResult { warnings })
 }
 
 /// The failure to read the log file at `path`.
@@ -409,6 +369,7 @@ mod tests {
 
     use super::*;
     use crate::dto::LogFileStatusView;
+    use crate::state::Config;
 
     const LOG: &str = "2026-11-26 08:30: arrived\n2026-11-26 09:15: Mail\n";
 
@@ -459,12 +420,12 @@ mod tests {
             .collect()
     }
 
-    /// What [`add_entry_at`] gives with the settings `config`, at `now`, if the
-    /// entry was added and read again without a problem: the view.
-    fn add_to(config: &Config, text: &str, now: NaiveDateTime) -> Result<DayView, CommandError> {
-        let added = add_entry_at(&AppState::new(config.clone()), text, || now, read_log)?;
-        assert_eq!(added.problem, None);
-        Ok(added.view.expect("the entry was not read again"))
+    /// Add an entry without warnings and load the resulting log view.
+    fn add_to(config: &Config, text: &str, now: NaiveDateTime) -> Result<LogView, CommandError> {
+        let state = AppState::new(config.clone());
+        let added = add_entry_at(&state, text, || now, read_log)?;
+        assert!(added.warnings.is_empty());
+        log_view_at(&state, &LogViewRequest::default(), now)
     }
 
     /// A temporary directory with a log file containing [`LOG`].
@@ -805,7 +766,7 @@ mod tests {
                 format!("{log}2026-11-26 10:00: Review\n"),
                 "rewritten: {rewritten}"
             );
-            assert_eq!(view.entries.last().unwrap().text, "Review");
+            assert_eq!(entries(&view).last().unwrap().text, "Review");
             assert!(!archive.join(timelog_file::ARCHIVE_MARKER_NAME).exists());
             assert!(!archive.join(timelog_file::ARCHIVE_BACKUP_NAME).exists());
         }
@@ -1010,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_is_appended_and_the_view_of_today_returned() {
+    fn an_appended_entry_is_shown_in_the_view_of_today() {
         let (_directory, path) = log_file();
         let view = add_to(&config(path.clone()), "  Review ", at(26, 10, 0)).unwrap();
         // The file has LF line endings, which the new line follows on any system.
@@ -1018,19 +979,19 @@ mod tests {
             fs::read_to_string(path).unwrap(),
             format!("{LOG}2026-11-26 10:00: Review\n")
         );
-        assert_eq!(view.date, "2026-11-26");
-        assert!(view.is_today);
-        assert_eq!(view.entries.len(), 3);
-        assert_eq!(view.entries[2].text, "Review");
-        assert_eq!(view.entries[2].duration_minutes, Some(45));
+        assert_eq!(view.anchor_date, "2026-11-26");
+        assert!(view.follows_today);
+        assert_eq!(entries(&view).len(), 3);
+        assert_eq!(entries(&view)[2].text, "Review");
+        assert_eq!(entries(&view)[2].duration_minutes, Some(45));
     }
 
     #[test]
     fn today_is_the_virtual_day_of_the_new_entry() {
         let (_directory, path) = log_file();
         let view = add_to(&config(path), "late", at(27, 1, 0)).unwrap();
-        assert_eq!(view.date, "2026-11-26");
-        assert_eq!(view.entries.last().unwrap().time, "01:00");
+        assert_eq!(view.anchor_date, "2026-11-26");
+        assert_eq!(entries(&view).last().unwrap().time, "01:00");
     }
 
     #[test]
@@ -1147,14 +1108,11 @@ mod tests {
         assert_eq!(sent["message"]["code"], "appendEmptyText");
         let maybe = CommandError::maybe_written(MessageView::new(Code::AppendMaybeWritten));
         assert_eq!(serde_json::to_value(maybe).unwrap()["kind"], "maybeWritten");
-        let added = AddEntryResult {
-            view: None,
-            problem: None,
-            warnings: vec![],
-        };
+        let added =
+            add_entry_at(&AppState::new(config), "Review", || at(26, 12, 0), read_log).unwrap();
         assert_eq!(
             serde_json::to_value(added).unwrap(),
-            serde_json::json!({ "view": null, "problem": null, "warnings": [] })
+            serde_json::json!({ "warnings": [] })
         );
     }
 
@@ -1205,17 +1163,31 @@ mod tests {
     fn an_entry_that_was_added_but_not_read_again_is_reported_as_added() {
         let (_directory, path) = log_file();
         let state = AppState::new(config(path.clone()));
-
+        state.with_log(&path, |_| ()).unwrap();
+        assert!(state.has_log_cache());
         let added = add_entry_at(&state, "Review", || at(26, 10, 0), |_| Err(denied())).unwrap();
 
-        assert_eq!(added.view, None);
+        assert!(!state.has_log_cache());
         assert_eq!(added.warnings[0].code, Code::AppendWrittenNotReread);
         assert_eq!(added.warnings[0].path.as_deref(), path.to_str());
         assert_eq!(added.warnings[0].detail.as_deref(), Some("denied"));
-        assert_eq!(added.problem, None);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("{LOG}2026-11-26 10:00: Review\n")
         );
+    }
+
+    #[test]
+    fn a_failed_read_back_is_read_again_by_the_next_view() {
+        let (_directory, path) = log_file();
+        let state = AppState::new(config(path));
+        let now = at(26, 10, 0);
+        let request = LogViewRequest::default();
+        let before = log_view_at(&state, &request, now).unwrap();
+        assert_eq!(entries(&before).last().unwrap().text, "Mail");
+        add_entry_at(&state, "Review", || now, |_| Err(denied())).unwrap();
+
+        let view = log_view_at(&state, &request, now).unwrap();
+        assert_eq!(entries(&view).last().unwrap().text, "Review");
     }
 }

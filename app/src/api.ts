@@ -48,8 +48,7 @@ export function getLogView(request: LogViewRequest): Promise<LogView> {
 }
 
 /**
- * Appends an entry ending now to the log file and returns the view of today, or
- * what is wrong although the entry was added. Rejects if it was not added, or
+ * Returns warnings after adding the entry. Rejects if it was not added or
  * may not have been (`maybeWritten`).
  */
 export function addEntry(text: string): Promise<AddEntryResult> {

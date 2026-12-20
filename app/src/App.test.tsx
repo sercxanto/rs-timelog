@@ -192,8 +192,6 @@ describe('App', () => {
 
     await act(async () =>
       writing.resolve({
-        view: null,
-        problem: null,
         warnings: [
           {
             code: 'appendWrittenNotSynced',

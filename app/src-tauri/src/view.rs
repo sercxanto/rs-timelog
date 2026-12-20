@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{Datelike, Days, NaiveDate, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use timelog_core::{
     ActivityRows, Diagnostic, DiagnosticKind, Direction, EntryKind, Language, ParsedLog, Period,
     Settings, TimedEntry, Totals, Window, activity_view, format_hhmm, timed_entries, virtual_day,
@@ -10,7 +10,7 @@ use timelog_core::{
 use timelog_file::LogFileStatus;
 
 use crate::dto::{
-    ActivityGroupView, DayEntryView, DayView, DiagnosticKindView, DiagnosticView, EntryKindView,
+    ActivityGroupView, DayEntryView, DiagnosticKindView, DiagnosticView, EntryKindView,
     LogDaySectionView, LogFileStatusView, LogRowsView, LogView, LogViewRequest, SearchTotalsView,
     TotalsView,
 };
@@ -22,30 +22,6 @@ const DIAGNOSTIC_TEXT_LIMIT: usize = 200;
 pub struct Source<'a> {
     pub log_path: &'a Path,
     pub log_file_status: LogFileStatus,
-}
-
-/// The view of the virtual day `date`, `today` being the current one and `vm`
-/// the virtual midnight.
-///
-/// `date` must not be the first or the last day [`NaiveDate`] can hold.
-pub fn build_day_view(
-    log: &ParsedLog,
-    date: NaiveDate,
-    today: NaiveDate,
-    vm: NaiveTime,
-    source: Source,
-) -> DayView {
-    let entries = timed_entries(&log.entries, Window::day(date, vm), vm);
-    DayView {
-        date: date.to_string(),
-        prev_date: (date - Days::new(1)).to_string(),
-        next_date: (date + Days::new(1)).to_string(),
-        is_today: date == today,
-        log_path: source.log_path.display().to_string(),
-        log_file_status: file_status_view(source.log_file_status),
-        entries: entries.into_iter().map(entry_view).collect(),
-        diagnostics: log.diagnostics.iter().map(diagnostic_view).collect(),
-    }
 }
 
 /// Builds the selected view from complete, timed entries in the period.
@@ -319,16 +295,27 @@ mod tests {
         }
     }
 
-    /// The view of `log` for `date` as seen on the 26th, with the default
-    /// virtual midnight.
-    fn view_of(log: &str, date: NaiveDate) -> DayView {
-        build_day_view(
+    fn view_of(log: &str, date: NaiveDate) -> LogView {
+        build_log_view(
             &parse_log(log.as_bytes()),
             date,
             d(2026, 11, 26),
-            NaiveTime::from_hms_opt(2, 0, 0).unwrap(),
+            &Settings::default(),
+            Language::En,
+            &LogViewRequest::default(),
             source(),
         )
+    }
+
+    fn day_entries(view: &LogView) -> &[DayEntryView] {
+        let LogRowsView::Chronological { sections } = &view.rows else {
+            panic!("expected chronological rows");
+        };
+        match sections.as_slice() {
+            [] => &[],
+            [day] => &day.entries,
+            _ => panic!("expected only one day"),
+        }
     }
 
     #[test]
@@ -408,9 +395,10 @@ mod tests {
     fn intervals_survive_search_and_virtual_midnight() {
         let log = parse_log(b"2026-06-03 23:50: Begin\n2026-06-04 00:15: Sketch\n");
         let first = view_of("2026-06-03 23:50: Begin\n", d(2026, 6, 3));
-        assert_eq!(first.entries[0].start_time, "23:50");
-        assert_eq!(first.entries[0].time, "23:50");
-        assert_eq!(first.entries[0].duration_minutes, None);
+        let entry = &day_entries(&first)[0];
+        assert_eq!(entry.start_time, "23:50");
+        assert_eq!(entry.time, "23:50");
+        assert_eq!(entry.duration_minutes, None);
         for period in [
             crate::dto::PeriodView::Day,
             crate::dto::PeriodView::Week,
@@ -466,31 +454,20 @@ mod tests {
     }
 
     #[test]
-    fn names_the_day_its_neighbours_and_the_file() {
-        let view = view_of(SAMPLE, d(2026, 11, 26));
-        assert_eq!(view.date, "2026-11-26");
-        assert_eq!(view.prev_date, "2026-11-25");
-        assert_eq!(view.next_date, "2026-11-27");
-        assert!(view.is_today);
-        assert_eq!(view.log_path, "/logs/timelog.txt");
-    }
-
-    #[test]
-    fn another_day_is_not_today_and_neighbours_cross_month_and_year() {
-        let view = view_of(SAMPLE, d(2026, 12, 31));
-        assert!(!view.is_today);
+    fn day_navigation_crosses_month_and_year_boundaries() {
+        let view = view_of(SAMPLE, d(2025, 12, 31));
+        assert_eq!(view.previous_date.as_deref(), Some("2025-12-30"));
+        assert_eq!(view.next_date.as_deref(), Some("2026-01-01"));
         assert_eq!(
-            (view.prev_date.as_str(), view.next_date.as_str()),
-            ("2026-12-30", "2027-01-01")
+            view_of(SAMPLE, d(2026, 3, 1)).previous_date.as_deref(),
+            Some("2026-02-28")
         );
-        assert_eq!(view_of(SAMPLE, d(2027, 3, 1)).prev_date, "2027-02-28");
     }
 
     #[test]
     fn lists_the_entries_of_the_day_with_end_time_and_duration() {
         let view = view_of(SAMPLE, d(2026, 11, 26));
-        let rows: Vec<_> = view
-            .entries
+        let rows: Vec<_> = day_entries(&view)
             .iter()
             .map(|e| (e.line, e.time.as_str(), e.duration_minutes, e.text.as_str()))
             .collect();
@@ -513,7 +490,10 @@ mod tests {
 
         let view = view_of(SAMPLE, d(2026, 11, 26));
         assert_eq!(
-            view.entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            day_entries(&view)
+                .iter()
+                .map(|e| e.kind)
+                .collect::<Vec<_>>(),
             [Work, Work, Work, Slack, Ignored, Work]
         );
     }
@@ -522,26 +502,31 @@ mod tests {
     fn the_virtual_midnight_decides_what_belongs_to_the_day() {
         let view = view_of(SAMPLE, d(2026, 11, 25));
         assert_eq!(
-            view.entries
+            day_entries(&view)
                 .iter()
                 .map(|e| e.time.as_str())
                 .collect::<Vec<_>>(),
             ["17:00", "01:30"]
         );
-        let midnight = build_day_view(
+        let midnight = build_log_view(
             &parse_log(SAMPLE.as_bytes()),
             d(2026, 11, 25),
             d(2026, 11, 26),
-            NaiveTime::MIN,
+            &Settings {
+                virtual_midnight: NaiveTime::MIN,
+                ..Default::default()
+            },
+            Language::En,
+            &LogViewRequest::default(),
             source(),
         );
-        assert_eq!(midnight.entries.len(), 1);
+        assert_eq!(day_entries(&midnight).len(), 1);
     }
 
     #[test]
     fn an_empty_day_has_no_entries() {
         let view = view_of(SAMPLE, d(2026, 11, 1));
-        assert!(view.entries.is_empty());
+        assert!(day_entries(&view).is_empty());
     }
 
     #[test]
@@ -553,11 +538,13 @@ mod tests {
         let log = parse_log(
             b"\xEF\xBB\xBF2026-11-26 09:00: a\nnonsense\n2026-11-26 08:00: b\n# caf\xE9\n# a\0b\n",
         );
-        let view = build_day_view(
+        let view = build_log_view(
             &log,
             d(2026, 1, 1),
             d(2026, 11, 26),
-            NaiveTime::MIN,
+            &Settings::default(),
+            Language::En,
+            &LogViewRequest::default(),
             source(),
         );
         let found: Vec<_> = view.diagnostics.iter().map(|d| (d.line, d.kind)).collect();
@@ -591,17 +578,6 @@ mod tests {
         assert_eq!(view_of(&short, d(2026, 11, 26)).diagnostics[0].text, short);
     }
 
-    /// The view of an empty log from `source`.
-    fn view_from(source: Source) -> DayView {
-        build_day_view(
-            &parse_log(b""),
-            d(2026, 11, 26),
-            d(2026, 11, 26),
-            NaiveTime::MIN,
-            source,
-        )
-    }
-
     #[test]
     fn says_whether_the_log_file_is_there() {
         for (log_file_status, shown) in [
@@ -612,10 +588,18 @@ mod tests {
                 LogFileStatusView::FolderMissing,
             ),
         ] {
-            let view = view_from(Source {
-                log_file_status,
-                ..source()
-            });
+            let view = build_log_view(
+                &parse_log(b""),
+                d(2026, 11, 26),
+                d(2026, 11, 26),
+                &Settings::default(),
+                Language::En,
+                &LogViewRequest::default(),
+                Source {
+                    log_file_status,
+                    ..source()
+                },
+            );
             assert_eq!(view.log_file_status, shown);
         }
     }

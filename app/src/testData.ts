@@ -2,7 +2,6 @@
 
 import type { CommandError } from './bindings/CommandError'
 import type { MessageView } from './bindings/MessageView'
-import type { DayView } from './bindings/DayView'
 import type { FirstStartInfo } from './bindings/FirstStartInfo'
 import type { FooterView } from './bindings/FooterView'
 import type { DayEntryView } from './bindings/DayEntryView'
@@ -17,21 +16,6 @@ export function commandError(
   kind: CommandError['kind'] = 'failed',
 ): CommandError {
   return { kind, message: { code, path: null, value: null, detail: null, field: null, ...changes } }
-}
-
-/** The view of a day without entries, which is today, changed by `changes`. */
-export function dayView(changes: Partial<DayView> = {}): DayView {
-  return {
-    date: '2026-11-26',
-    prevDate: '2026-11-25',
-    nextDate: '2026-11-27',
-    isToday: true,
-    logPath: '/logs/timelog.txt',
-    logFileStatus: 'exists',
-    entries: [],
-    diagnostics: [],
-    ...changes,
-  }
 }
 
 /** A chronological view of the current day, changed by `changes`. */

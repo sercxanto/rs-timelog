@@ -30,7 +30,6 @@ import type { SettingsStatusView } from '../bindings/SettingsStatusView'
 import {
   commandError,
   chronologicalRows,
-  dayView,
   deferred,
   footerView,
   logView,
@@ -331,7 +330,7 @@ describe('MainWindow', () => {
     const { user } = await setup(logView({ entries: [] }))
     await screen.findByRole('contentinfo')
     expect(screen.queryByLabelText('Time since the last entry')).toBeNull()
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
+    vi.mocked(addEntry).mockResolvedValue({ warnings: [] })
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Begin sketch')
     await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -501,7 +500,7 @@ describe('MainWindow', () => {
 
   it('removes the notice once the first entry has created the log file', async () => {
     const { user } = await setup(logView({ logFileStatus: 'missing' }))
-    vi.mocked(addEntry).mockResolvedValue({ view: dayView(), warnings: [], problem: null })
+    vi.mocked(addEntry).mockResolvedValue({ warnings: [] })
     vi.mocked(getLogView).mockResolvedValue(logView())
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'arrived{Enter}')
     expect(screen.queryByRole('status')).toBeNull()
@@ -566,11 +565,7 @@ describe('MainWindow', () => {
         kind: 'work',
       },
     ]
-    vi.mocked(addEntry).mockResolvedValue({
-      view: dayView({ entries }),
-      warnings: [],
-      problem: null,
-    })
+    vi.mocked(addEntry).mockResolvedValue({ warnings: [] })
     vi.mocked(getLogView).mockResolvedValue(logView({ entries }))
     await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Mail{Enter}')
     expect(addEntry).toHaveBeenCalledExactlyOnceWith('Mail')
@@ -591,13 +586,29 @@ describe('MainWindow', () => {
 
   it('removes_the_text_of_an_entry_that_was_added_but_not_read_again', async () => {
     const { user } = await setup()
-    const problem = 'The entry was added, but /logs/timelog.txt could not be read again: denied'
-    vi.mocked(addEntry).mockResolvedValue({ view: null, warnings: [], problem })
+    const problem = 'The entry was added, but /logs/timelog.txt could not be read again. denied'
+    vi.mocked(addEntry).mockResolvedValue({
+      warnings: [
+        {
+          code: 'appendWrittenNotReread',
+          path: '/logs/timelog.txt',
+          value: null,
+          field: null,
+          detail: 'denied',
+        },
+      ],
+    })
+    vi.mocked(getLogView).mockRejectedValueOnce(
+      commandError('readLog', { path: '/logs/timelog.txt', detail: 'denied' }),
+    )
     const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field, 'Mail{Enter}')
     expect(field.value).toBe('')
     expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
-    // The day shown before stays.
+    expect(screen.getByText('Could not read /logs/timelog.txt. denied').getAttribute('role')).toBe(
+      'alert',
+    )
+    // The day shown before stays until the read succeeds.
     expect(rows()).toHaveLength(3)
     // The watcher notices the new entry and the day is read again: the problem
     // stays all the same.
@@ -605,11 +616,7 @@ describe('MainWindow', () => {
     expect(screen.getByText(problem).getAttribute('role')).toBe('alert')
     expect(rows()).toHaveLength(3)
     // The next entry removes it.
-    vi.mocked(addEntry).mockResolvedValue({
-      view: dayView({ entries: sampleEntries }),
-      warnings: [],
-      problem: null,
-    })
+    vi.mocked(addEntry).mockResolvedValue({ warnings: [] })
     await user.type(field, 'Next{Enter}')
     expect(screen.queryByText(problem)).toBeNull()
   })
@@ -1171,13 +1178,19 @@ describe('MainWindow', () => {
     expect(addEntry).toHaveBeenCalledTimes(1)
     await act(() =>
       writing.resolve({
-        view: null,
-        warnings: [],
-        problem: 'Added but could not confirm the write.',
+        warnings: [
+          {
+            code: 'appendWrittenNotSynced',
+            path: '/logs/timelog.txt',
+            value: null,
+            field: null,
+            detail: null,
+          },
+        ],
       }),
     )
     expect(field().value).toBe('second')
-    expect(screen.getByText('Added but could not confirm the write.')).toBeTruthy()
+    expect(screen.getByText(/could not confirm that it is safely on disk/)).toBeTruthy()
   })
 })
 
