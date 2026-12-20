@@ -120,6 +120,12 @@ portable executable or AppImage in a fixed location.
 Older files may contain `autostart`. The app ignores either value, lists the key
 among the unknown settings and removes it the next time you save successfully.
 
+On Linux, rs-timelog manages only `autostart/rs-timelog.desktop` in your XDG
+configuration folder. Turning startup off removes that file. A system-wide entry
+may still launch the app, including when removal reveals a previously hidden
+entry. The checkbox treats `Hidden=true` or `X-GNOME-Autostart-enabled=false`
+as off on every desktop. It ignores `OnlyShowIn`, `NotShowIn` and `TryExec`.
+
 On macOS, move rs-timelog to Applications or another permanent folder before registering it.
 
 ## TOML settings file
