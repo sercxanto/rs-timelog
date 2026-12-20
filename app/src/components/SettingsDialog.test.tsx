@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -178,6 +178,13 @@ it('preserves an empty legacy language until the user chooses a supported option
 })
 
 const startup = { name: 'Start rs-timelog when I log in' }
+
+async function readyStartup() {
+  const box = screen.getByRole<HTMLInputElement>('checkbox', startup)
+  await waitFor(() => expect(box.disabled).toBe(false))
+  return box
+}
+
 const readError = {
   code: 'autostartStatusRead',
   path: null,
@@ -194,7 +201,7 @@ it.each([true, false])(
     vi.mocked(getAutostartStatus).mockResolvedValue({ kind: legacy ? 'disabled' : 'enabled' })
     const { user, dialog } = await setup()
     expect(dialog.getByText('Saving removes these unknown settings: autostart')).toBeTruthy()
-    expect(dialog.getByRole<HTMLInputElement>('checkbox', startup).checked).toBe(!legacy)
+    expect((await readyStartup()).checked).toBe(!legacy)
     await user.click(dialog.getByRole('button', { name: 'Cancel' }))
     expect(savePreferences).not.toHaveBeenCalled()
     expect(setAutostart).not.toHaveBeenCalled()
@@ -231,7 +238,7 @@ it('changes startup immediately by keyboard and preserves an invalid draft until
   await user.type(name, 'draft')
   const hours = dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Work per day (hours)' })
   await user.clear(hours)
-  const box = dialog.getByRole<HTMLInputElement>('checkbox', startup)
+  const box = await readyStartup()
   expect(
     dialog.getByText('Changes take effect immediately, even if you select Cancel.'),
   ).toBeTruthy()
@@ -254,7 +261,7 @@ it('shows the changed registration even on failure and permits a retry', async (
     .mockResolvedValueOnce({ status: { kind: 'enabled' }, error: writeError })
     .mockResolvedValueOnce({ status: { kind: 'disabled' }, error: null })
   const { user, dialog } = await setup()
-  const box = dialog.getByRole<HTMLInputElement>('checkbox', startup)
+  const box = await readyStartup()
   await user.click(box)
   expect(box.checked).toBe(true)
   expect(box.disabled).toBe(false)
@@ -275,7 +282,7 @@ it.each([true, false])(
         error: writeError,
       })
     const { user, dialog } = await setup()
-    const box = dialog.getByRole<HTMLInputElement>('checkbox', startup)
+    const box = await readyStartup()
     await user.click(box)
     expect(box.disabled).toBe(true)
     expect(dialog.getByText(/Unknown/)).toBeTruthy()
@@ -288,12 +295,13 @@ it('ignores a late result after closing and reopening during a write', async () 
   const pending = deferred<AutostartChange>()
   vi.mocked(setAutostart).mockReturnValueOnce(pending.promise)
   const first = await setup()
-  await first.user.click(first.dialog.getByRole('checkbox', startup))
+  await first.user.click(await readyStartup())
+  expect(setAutostart).toHaveBeenCalledExactlyOnceWith(true)
   await first.user.click(first.dialog.getByRole('button', { name: 'Cancel' }))
   expect(first.onClose).toHaveBeenCalledOnce()
   first.unmount()
-  const { dialog } = await setup()
-  const box = dialog.getByRole<HTMLInputElement>('checkbox', startup)
+  await setup()
+  const box = await readyStartup()
   expect(getAutostartStatus).toHaveBeenCalledTimes(2)
   await act(async () => pending.resolve({ status: { kind: 'enabled' }, error: null }))
   expect(box.checked).toBe(false)
