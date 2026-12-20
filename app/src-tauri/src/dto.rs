@@ -542,9 +542,9 @@ pub enum MessageCode {
     OpenLink,
     AutostartStatusRead,
     AutostartChange,
+    AutostartApprovalWindows,
+    AutostartApprovalMac,
     AutostartTemporaryMac,
-    AutostartChangeRollback,
-    AutostartRollback,
     PreferenceConflict,
     PreferenceInvalidMidnight,
     PreferenceIo,
@@ -735,6 +735,7 @@ pub enum AtOfficeView {
     Overtime { present_minutes: i64, minutes: i64 },
 }
 
+/// Editable settings. A missing archive folder selects the folder next to the log.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -749,26 +750,22 @@ pub struct PreferenceValues {
     pub completion: bool,
     pub log_file: Option<String>,
     pub language: Option<String>,
-    pub autostart: bool,
     pub close_to_tray: bool,
     pub archive: bool,
-    /// The folder for archived months, `None` for the one next to the log file.
     pub archive_folder: Option<String>,
     pub archive_months: u32,
 }
 
+/// The default archive folder is derived from the saved log path.
 #[derive(Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Preferences {
-    pub autostart_status: AutostartStatus,
     pub unsupported_language: Option<String>,
     pub revision: u32,
     pub values: PreferenceValues,
     pub settings_path: String,
     pub default_log_path: String,
-    /// The archive folder used when `archive_folder` is not set, for the log
-    /// file in the saved settings.
     pub default_archive_folder: String,
     pub status: SettingsStatusView,
     pub unknown_keys: Vec<String>,
@@ -781,7 +778,6 @@ pub enum PreferenceError {
     Validation(Box<PreferenceFailure>),
     Conflict(Box<PreferenceFailure>),
     Io(Box<PreferenceFailure>),
-    Autostart(Box<AutostartFailure>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -812,10 +808,7 @@ pub enum AutostartStatus {
 #[derive(Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct AutostartFailure {
-    pub localized: MessageView,
-    pub message: String,
+pub struct AutostartChange {
     pub status: AutostartStatus,
-    pub saved: Option<bool>,
-    pub reload_required: bool,
+    pub error: Option<MessageView>,
 }

@@ -27,41 +27,52 @@ pub(super) fn serialize(program: &str, bundle_id: &str) -> io::Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Returns the launch target and plist disable default for our agent.
-pub(super) fn registration(data: &[u8]) -> io::Result<Option<(String, bool)>> {
-    let Ok(Value::Dictionary(agent)) = Value::from_reader(io::Cursor::new(data)) else {
-        return Ok(None);
-    };
+/// Read the Disabled default without probing the registered executable.
+pub(super) fn registration(data: &[u8]) -> io::Result<bool> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid login launch agent");
+    let agent = Value::from_reader(io::Cursor::new(data)).map_err(|_| invalid())?;
+    let agent = agent.as_dictionary().ok_or_else(invalid)?;
     if agent.get("Label").and_then(Value::as_string) != Some(LABEL)
         || agent.get("RunAtLoad").and_then(Value::as_boolean) != Some(true)
     {
-        return Ok(None);
+        return Err(invalid());
     }
-    let arguments = agent.get("ProgramArguments").and_then(Value::as_array);
-    let program = match agent.get("Program") {
-        Some(value) => value.as_string(),
-        None => arguments
-            .and_then(|arguments| arguments.first())
-            .and_then(Value::as_string),
-    };
-    // This is a macOS path even when a test host uses Windows path semantics.
-    let Some(program) = program.filter(|program| program.starts_with('/')) else {
-        return Ok(None);
-    };
-    if arguments.is_some_and(|arguments| arguments.iter().any(|arg| arg.as_string().is_none())) {
-        return Ok(None);
+    let arguments = agent
+        .get("ProgramArguments")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    // These are macOS paths even when tests run on Windows.
+    if !arguments
+        .first()
+        .and_then(Value::as_string)
+        .is_some_and(|path| path.starts_with('/'))
+        || arguments.iter().any(|arg| arg.as_string().is_none())
+    {
+        return Err(invalid());
     }
-    if agent.contains_key("LimitLoadToSessionType") || agent.contains_key("LimitLoadToHosts") {
-        return Err(io::Error::other(
-            "Cannot verify the launch agent's session or host restriction",
-        ));
+    match agent.get("Disabled") {
+        Some(Value::Boolean(disabled)) => Ok(*disabled),
+        None => Ok(false),
+        _ => Err(invalid()),
     }
-    let disabled = match agent.get("Disabled") {
-        Some(Value::Boolean(disabled)) => *disabled,
-        None => false,
-        _ => return Ok(None),
-    };
-    Ok(Some((program.to_owned(), disabled)))
+}
+
+#[derive(Debug)]
+pub(super) struct ApprovalBlocked;
+
+impl std::fmt::Display for ApprovalBlocked {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("macOS has disabled this launch agent")
+    }
+}
+
+impl std::error::Error for ApprovalBlocked {}
+
+pub(super) fn ensure_allowed(disabled: Option<bool>) -> io::Result<()> {
+    if disabled == Some(true) {
+        return Err(io::Error::other(ApprovalBlocked));
+    }
+    Ok(())
 }
 
 pub(super) fn durable_location(program: &Path, image_mounts: &[PathBuf]) -> bool {
@@ -192,14 +203,66 @@ mod tests {
     fn round_trips_executable_paths_with_xml_special_characters() {
         let path = "/Applications/Time & Reports <2026>.app/Contents/MacOS/rs-timelog";
         let data = serialize(path, "io.github.sercxanto.rs-timelog").unwrap();
-        assert_eq!(registration(&data).unwrap(), Some((path.into(), false)));
+        assert!(!registration(&data).unwrap());
         let xml = String::from_utf8(data).unwrap();
         assert!(xml.contains("Time &amp; Reports &lt;2026&gt;.app"));
-        assert!(
-            registration(xml.replace("&amp;", "&").as_bytes())
-                .unwrap()
-                .is_none()
+        assert!(registration(xml.replace("&amp;", "&").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn moved_target_is_registered() {
+        let data = serialize("/missing/rs-timelog", "io.github.sercxanto.rs-timelog").unwrap();
+        assert!(!registration(&data).unwrap());
+        let mut agent: Dictionary = plist::from_bytes(&data).unwrap();
+        agent.insert("Disabled".into(), true.into());
+        agent.insert("LimitLoadToSessionType".into(), "Aqua".into());
+        agent.insert(
+            "LimitLoadToHosts".into(),
+            Value::Array(vec!["example".into()]),
         );
+        let mut bytes = vec![];
+        Value::Dictionary(agent)
+            .to_writer_binary(&mut bytes)
+            .unwrap();
+        assert!(registration(&bytes).unwrap());
+    }
+
+    #[test]
+    fn rejects_malformed_agents_and_program_without_arguments() {
+        assert!(registration(b"broken").is_err());
+        let data = serialize("/app", "io.github.sercxanto.rs-timelog").unwrap();
+        let original: Dictionary = plist::from_bytes(&data).unwrap();
+        for (key, value) in [
+            ("Program", Value::from("/app")),
+            ("ProgramArguments", Value::Array(vec!["relative".into()])),
+            (
+                "ProgramArguments",
+                Value::Array(vec!["/app".into(), true.into()]),
+            ),
+            ("Label", "other".into()),
+            ("RunAtLoad", false.into()),
+            ("Disabled", "true".into()),
+        ] {
+            let mut agent = original.clone();
+            if key == "Program" {
+                agent.remove("ProgramArguments");
+            }
+            agent.insert(key.into(), value);
+            let mut bytes = vec![];
+            Value::Dictionary(agent).to_writer_xml(&mut bytes).unwrap();
+            assert!(registration(&bytes).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn veto_prevents_creation() {
+        let error = ensure_allowed(Some(true)).unwrap_err();
+        assert!(matches!(
+            super::super::change_message(&error).code,
+            crate::dto::MessageCode::AutostartApprovalMac
+        ));
+        assert!(ensure_allowed(Some(false)).is_ok());
+        assert!(ensure_allowed(None).is_ok());
     }
 
     #[test]

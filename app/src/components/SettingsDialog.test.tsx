@@ -1,9 +1,18 @@
 /// <reference types="node" />
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { open } from '@tauri-apps/plugin-dialog'
-import { getDesktopPlatform, getPreferences, reloadPreferences, savePreferences } from '../api'
+import {
+  getDesktopPlatform,
+  setAutostart,
+  getAutostartStatus,
+  getPreferences,
+  reloadPreferences,
+  savePreferences,
+} from '../api'
+import type { AutostartStatus } from '../bindings/AutostartStatus'
+import type { AutostartChange } from '../bindings/AutostartChange'
 import { deferred, preferences } from '../testData'
 import { readFileSync } from 'node:fs'
 import { SettingsDialog } from './SettingsDialog'
@@ -12,6 +21,7 @@ vi.mock('../api')
 vi.mock('@tauri-apps/plugin-dialog')
 
 beforeEach(() => {
+  vi.mocked(getAutostartStatus).mockResolvedValue({ kind: 'disabled' })
   vi.mocked(getPreferences).mockResolvedValue(preferences())
   vi.mocked(getDesktopPlatform).mockResolvedValue('linux')
 })
@@ -19,7 +29,7 @@ beforeEach(() => {
 async function setup(styles?: string) {
   const user = userEvent.setup()
   const onClose = vi.fn()
-  render(
+  const { unmount } = render(
     <>
       {styles && <style>{styles}</style>}
       <SettingsDialog onClose={onClose} onUnavailable={() => {}} />
@@ -27,7 +37,7 @@ async function setup(styles?: string) {
   )
   const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
   await dialog.findByRole('spinbutton', { name: 'Work per day (hours)' })
-  return { user, dialog, onClose }
+  return { user, dialog, onClose, unmount }
 }
 
 it('focuses the first field, follows form order and wraps at the dialog edges', async () => {
@@ -167,52 +177,135 @@ it('preserves an empty legacy language until the user chooses a supported option
   expect(savePreferences).toHaveBeenCalledWith(1, expect.objectContaining({ language: '' }))
 })
 
-it('shows actual registration and only reconciles an old preference on explicit consent', async () => {
-  vi.mocked(getPreferences).mockResolvedValue(preferences({ autostart: true }))
-  vi.mocked(savePreferences).mockResolvedValue(preferences({ autostart: true }))
-  const { user, dialog } = await setup()
-  expect(dialog.getByText('System login startup: Off')).toBeTruthy()
-  expect(dialog.getByText('Saved preference: On')).toBeTruthy()
-  const save = dialog.getByRole('button', { name: 'Save' })
-  const reconcile = dialog.getByRole('checkbox', { name: 'Apply the saved preference on Save' })
-  await user.click(save)
-  expect(savePreferences).toHaveBeenLastCalledWith(1, expect.objectContaining({ autostart: true }))
-  await user.click(reconcile)
-  await user.click(save)
-  expect(savePreferences).toHaveBeenLastCalledWith(
-    1,
-    expect.objectContaining({ autostart: true }),
-    true,
-  )
-})
+const startup = { name: 'Start rs-timelog when I log in' }
 
-it('displays the rechecked registrations after a failed rollback and keeps the draft', async () => {
-  vi.mocked(savePreferences).mockRejectedValue({
-    kind: 'autostart',
-    failure: {
-      message: 'rollback failed',
-      status: { kind: 'enabled' },
-      saved: false,
-      reloadRequired: false,
-    },
-  })
+async function readyStartup() {
+  const box = screen.getByRole<HTMLInputElement>('checkbox', startup)
+  await waitFor(() => expect(box.disabled).toBe(false))
+  return box
+}
+
+const readError = {
+  code: 'autostartStatusRead',
+  path: null,
+  value: null,
+  detail: null,
+  field: null,
+} as const
+const writeError = { ...readError, code: 'autostartChange' } as const
+
+it.each([true, false])(
+  'uses the opposite system state with obsolete autostart = %s',
+  async (legacy) => {
+    vi.mocked(getPreferences).mockResolvedValue({ ...preferences(), unknownKeys: ['autostart'] })
+    vi.mocked(getAutostartStatus).mockResolvedValue({ kind: legacy ? 'disabled' : 'enabled' })
+    const { user, dialog } = await setup()
+    expect(dialog.getByText('Saving removes these unknown settings: autostart')).toBeTruthy()
+    expect((await readyStartup()).checked).toBe(!legacy)
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(savePreferences).not.toHaveBeenCalled()
+    expect(setAutostart).not.toHaveBeenCalled()
+  },
+)
+
+it.each([true, false])(
+  'keeps preferences usable while loading and on unknown status (lost = %s)',
+  async (lost) => {
+    const pending = deferred<AutostartStatus>()
+    vi.mocked(getAutostartStatus).mockReturnValueOnce(pending.promise)
+    const { dialog } = await setup()
+    const box = dialog.getByRole<HTMLInputElement>('checkbox', startup)
+    const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+    expect(box.disabled).toBe(true)
+    expect(save.disabled).toBe(false)
+    await act(async () =>
+      lost
+        ? pending.reject(new Error('lost'))
+        : pending.resolve({ kind: 'unavailable', message: readError }),
+    )
+    expect(dialog.getByText(/Unknown/)).toBeTruthy()
+    expect(dialog.getByText(/System login startup could not be checked/)).toBeTruthy()
+    expect(box.disabled).toBe(true)
+    expect(save.disabled).toBe(false)
+  },
+)
+
+it('changes startup immediately by keyboard and preserves an invalid draft until Cancel', async () => {
+  const pending = deferred<AutostartChange>()
+  vi.mocked(setAutostart).mockReturnValueOnce(pending.promise)
   const { user, dialog, onClose } = await setup()
-  const startup = dialog.getByRole<HTMLInputElement>('checkbox', {
-    name: 'Start rs-timelog when I log in',
-  })
-  await user.click(startup)
-  await user.click(dialog.getByRole('button', { name: 'Save' }))
-  expect(await dialog.findByText('System login startup: On')).toBeTruthy()
-  expect(dialog.getByText('Saved preference: Off')).toBeTruthy()
-  expect(dialog.getByRole('alert').textContent).toContain('rollback failed')
-  expect(startup.checked).toBe(true)
-  expect(onClose).not.toHaveBeenCalled()
+  const name = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
+  await user.type(name, 'draft')
+  const hours = dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Work per day (hours)' })
+  await user.clear(hours)
+  const box = await readyStartup()
+  expect(
+    dialog.getByText('Changes take effect immediately, even if you select Cancel.'),
+  ).toBeTruthy()
+  box.focus()
+  await user.keyboard(' ')
+  expect(setAutostart).toHaveBeenCalledExactlyOnceWith(true)
+  expect(box.disabled).toBe(true)
+  expect(box.checked).toBe(false)
+  await act(async () => pending.resolve({ status: { kind: 'enabled' }, error: null }))
+  expect(box.checked).toBe(true)
+  expect(name.value).toBe('draft')
+  expect(hours.value).toBe('')
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(savePreferences).not.toHaveBeenCalled()
 })
 
-it('identifies the status as current-account registration on Windows', async () => {
-  vi.mocked(getDesktopPlatform).mockResolvedValue('windows')
-  const { dialog } = await setup()
-  expect(dialog.getByText('Windows account login startup: Off')).toBeTruthy()
+it('shows the changed registration even on failure and permits a retry', async () => {
+  vi.mocked(setAutostart)
+    .mockResolvedValueOnce({ status: { kind: 'enabled' }, error: writeError })
+    .mockResolvedValueOnce({ status: { kind: 'disabled' }, error: null })
+  const { user, dialog } = await setup()
+  const box = await readyStartup()
+  await user.click(box)
+  expect(box.checked).toBe(true)
+  expect(box.disabled).toBe(false)
+  expect(dialog.getByText(/System login startup could not be changed/)).toBeTruthy()
+  await user.click(box)
+  expect(setAutostart).toHaveBeenLastCalledWith(false)
+  expect(box.checked).toBe(false)
+  expect(dialog.queryByText(/could not be changed/)).toBeNull()
+})
+
+it.each([true, false])(
+  'disables startup on failed readback or lost change response (lost = %s)',
+  async (lost) => {
+    if (lost) vi.mocked(setAutostart).mockRejectedValueOnce(new Error('lost'))
+    else
+      vi.mocked(setAutostart).mockResolvedValueOnce({
+        status: { kind: 'unavailable', message: readError },
+        error: writeError,
+      })
+    const { user, dialog } = await setup()
+    const box = await readyStartup()
+    await user.click(box)
+    expect(box.disabled).toBe(true)
+    expect(dialog.getByText(/Unknown/)).toBeTruthy()
+    expect(dialog.getByText(/could not be checked/)).toBeTruthy()
+    if (!lost) expect(dialog.getByText(/could not be changed/)).toBeTruthy()
+  },
+)
+
+it('ignores a late result after closing and reopening during a write', async () => {
+  const pending = deferred<AutostartChange>()
+  vi.mocked(setAutostart).mockReturnValueOnce(pending.promise)
+  const first = await setup()
+  await first.user.click(await readyStartup())
+  expect(setAutostart).toHaveBeenCalledExactlyOnceWith(true)
+  await first.user.click(first.dialog.getByRole('button', { name: 'Cancel' }))
+  expect(first.onClose).toHaveBeenCalledOnce()
+  first.unmount()
+  await setup()
+  const box = await readyStartup()
+  expect(getAutostartStatus).toHaveBeenCalledTimes(2)
+  await act(async () => pending.resolve({ status: { kind: 'enabled' }, error: null }))
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(false)
 })
 
 /** How saving refuses the file at `path` as unrelated to a time log. */
@@ -243,9 +336,9 @@ it('asks before saving an unrelated log file', async () => {
   expect(savePreferences).toHaveBeenLastCalledWith(
     1,
     expect.objectContaining({ logFile: '/home/u/shopping.txt' }),
-    undefined,
     true,
   )
+  expect(setAutostart).not.toHaveBeenCalled()
   expect(onClose).toHaveBeenCalledOnce()
 })
 

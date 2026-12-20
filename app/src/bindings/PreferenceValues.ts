@@ -2,8 +2,7 @@
 import type { DetailLevelView } from "./DetailLevelView";
 import type { ReportStyleView } from "./ReportStyleView";
 
-export type PreferenceValues = { hours: number, officeHours: number, virtualMidnight: string, detailLevel: DetailLevelView, logOrder: string, reportStyle: ReportStyleView, name: string, completion: boolean, logFile: string | null, language: string | null, autostart: boolean, closeToTray: boolean, archive: boolean, 
 /**
- * The folder for archived months, `None` for the one next to the log file.
+ * Editable settings. A missing archive folder selects the folder next to the log.
  */
-archiveFolder: string | null, archiveMonths: number, };
+export type PreferenceValues = { hours: number, officeHours: number, virtualMidnight: string, detailLevel: DetailLevelView, logOrder: string, reportStyle: ReportStyleView, name: string, completion: boolean, logFile: string | null, language: string | null, closeToTray: boolean, archive: boolean, archiveFolder: string | null, archiveMonths: number, };

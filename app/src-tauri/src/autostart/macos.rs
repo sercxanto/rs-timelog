@@ -1,12 +1,9 @@
 //! Manage the application's user Launch Agent without changing launchd's
 //! separately persisted user or administrator disable override.
-use super::{Backend, Restore, launch_agent, registration_file};
-use nix::{
-    errno::Errno,
-    unistd::{AccessFlags, access, getuid},
-};
+use super::{Backend, launch_agent, registration_file};
+use nix::unistd::getuid;
 use std::{
-    env, fmt, fs, io,
+    env, fmt, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -32,32 +29,11 @@ impl Native {
 
 impl Backend for Native {
     fn enabled(&self) -> io::Result<bool> {
-        let agent = match fs::read(agent_path()?) {
-            Ok(agent) => agent,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        let Some((program, disabled)) = launch_agent::registration(&agent)? else {
+        let Some(agent) = registration_file::read(&agent_path()?)? else {
             return Ok(false);
         };
-        if disable_override()?.unwrap_or(disabled) {
-            return Ok(false);
-        }
-        let program = Path::new(&program);
-        match access(program, AccessFlags::X_OK) {
-            Ok(()) => {
-                let program = program.canonicalize()?;
-                Ok(program.is_file() && is_durable(&program)?)
-            }
-            Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EACCES) => Ok(false),
-            Err(error) => Err(io::Error::from_raw_os_error(error as i32)),
-        }
-    }
-
-    fn capture(&self) -> io::Result<Restore<'_>> {
-        let path = agent_path()?;
-        let previous = registration_file::Snapshot::read(&path)?;
-        Ok(Box::new(move || previous.restore(&path)))
+        let disabled = launch_agent::registration(&agent)?;
+        Ok(!disable_override()?.unwrap_or(disabled))
     }
 
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -69,16 +45,12 @@ impl Backend for Native {
         if !is_durable(&program)? {
             return Err(io::Error::other(TemporaryTarget));
         }
-        if disable_override()? == Some(true) {
-            return Err(io::Error::other(
-                "macOS has disabled this launch agent. Allow rs-timelog in Login Items before retrying.",
-            ));
-        }
+        launch_agent::ensure_allowed(disable_override()?)?;
         let program = program
             .to_str()
             .ok_or_else(|| io::Error::other("Launch agent executable path is not Unicode"))?;
         let data = launch_agent::serialize(program, &self.0)?;
-        registration_file::write(&path, &data, 0o600)
+        registration_file::write(&path, &data)
     }
 }
 

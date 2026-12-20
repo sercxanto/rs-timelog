@@ -90,8 +90,6 @@ pub struct Settings {
     pub log_file: Option<PathBuf>,
     /// Language of the user interface, if not that of the system.
     pub language: Option<String>,
-    /// Whether to start when the user logs in.
-    pub autostart: bool,
     /// Whether closing the window leaves the program running in the tray.
     pub close_to_tray: bool,
     /// Whether old months can be moved out of the log file into the archive.
@@ -119,7 +117,6 @@ impl Default for Settings {
             completion: true,
             log_file: None,
             language: None,
-            autostart: false,
             close_to_tray: false,
             archive: false,
             archive_folder: None,
@@ -373,6 +370,16 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn old_autostart_has_no_effect() {
+        for value in [true, false] {
+            let original = format!("autostart = {value}\n");
+            let parsed = Settings::from_toml(&original).unwrap();
+            assert_eq!(parsed, Settings::default());
+            assert!(!parsed.to_toml().unwrap().contains("autostart"));
+        }
+    }
+
     fn hm(hour: u32, minute: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
     }
@@ -390,7 +397,6 @@ mod tests {
             completion: false,
             log_file: Some(PathBuf::from("/home/zoë/time log's/\"timelog\".txt")),
             language: Some("de".to_string()),
-            autostart: true,
             close_to_tray: true,
             archive: true,
             archive_folder: Some(PathBuf::from("/home/zoë/archive \"old\"")),
@@ -421,7 +427,6 @@ mod tests {
                 completion: true,
                 log_file: None,
                 language: None,
-                autostart: false,
                 close_to_tray: false,
                 archive: false,
                 archive_folder: None,
@@ -460,7 +465,6 @@ name = "Max"
 completion = false
 log-file = "/tmp/log.txt"
 language = "de"
-autostart = true
 close-to-tray = true
 archive = true
 archive-folder = "/tmp/archive"
@@ -479,7 +483,6 @@ archive-months = 6
                 completion: false,
                 log_file: Some(PathBuf::from("/tmp/log.txt")),
                 language: Some("de".to_string()),
-                autostart: true,
                 close_to_tray: true,
                 archive: true,
                 archive_folder: Some(PathBuf::from("/tmp/archive")),
@@ -733,7 +736,6 @@ archive-months = 6
             "name = \"Max\"",
             "completion = false",
             "language = \"de\"",
-            "autostart = true",
             "close-to-tray = true",
             "archive = true",
             "archive-months = 12",

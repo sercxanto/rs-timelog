@@ -1,11 +1,22 @@
-//! Read and update the app's Run and StartupApproved values for the same user.
-use super::{Backend, Restore, registry_entry_missing, windows_approval};
+//! Manage the current user's Run value. Task Manager owns startup approval.
+use super::{Backend, registry_entry_missing, windows_approval};
 use std::io;
 use windows_registry::{CURRENT_USER, Type, Value};
 
 const NAME: &str = "rs-timelog";
 const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const APPROVAL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+#[derive(Debug)]
+pub(super) struct ApprovalBlocked;
+
+impl std::fmt::Display for ApprovalBlocked {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Task Manager has disabled login startup")
+    }
+}
+
+impl std::error::Error for ApprovalBlocked {}
 
 pub(crate) struct Native {
     run: String,
@@ -18,6 +29,19 @@ impl Native {
             run: RUN.into(),
             approval: APPROVAL.into(),
         }
+    }
+
+    fn approved(&self) -> io::Result<bool> {
+        let approval = value(&self.approval)?;
+        if approval
+            .as_ref()
+            .is_some_and(|value| value.ty() != Type::Bytes)
+        {
+            return Err(io::Error::other(
+                "The current user's startup approval has an unsupported registry type",
+            ));
+        }
+        windows_approval::enabled(approval.as_deref())
     }
 }
 
@@ -34,26 +58,7 @@ impl Backend for Native {
                 "The current user's Run command is invalid",
             ));
         }
-        let approval = value(&self.approval)?;
-        if approval
-            .as_ref()
-            .is_some_and(|value| value.ty() != Type::Bytes)
-        {
-            return Err(io::Error::other(
-                "The current user's startup approval has an unsupported registry type",
-            ));
-        }
-        windows_approval::enabled(approval.as_deref())
-    }
-
-    fn capture(&self) -> io::Result<Restore<'_>> {
-        let run = value(&self.run)?;
-        let approval = value(&self.approval)?;
-        Ok(Box::new(move || {
-            let run = restore_value(&self.run, run.as_ref());
-            let approval = restore_value(&self.approval, approval.as_ref());
-            run.and(approval)
-        }))
+        self.approved()
     }
 
     fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -68,21 +73,9 @@ impl Backend for Native {
             CURRENT_USER
                 .create(&self.run)?
                 .set_string(NAME, format!("\"{path}\""))?;
-            // Task Manager retains a previous rejection after the Run value is removed.
-            // This branch only runs on an explicit request to enable startup.
-            match CURRENT_USER
-                .options()
-                .write()
-                .open(&self.approval)
-                .map_err(io::Error::from)
-            {
-                Ok(key) => {
-                    let mut approval = [0; 12];
-                    approval[0] = 2;
-                    key.set_bytes(NAME, Type::Bytes, &approval)?;
-                }
-                Err(error) if registry_entry_missing(&error) => {}
-                Err(error) => return Err(error),
+            // Leave Run in place so the user can enable it in Task Manager.
+            if !self.approved()? {
+                return Err(io::Error::other(ApprovalBlocked));
             }
             Ok(())
         } else {
@@ -115,27 +108,10 @@ fn remove_value(path: &str) -> io::Result<()> {
     }
 }
 
-fn restore_value(path: &str, previous: Option<&Value>) -> io::Result<()> {
-    if matches!(value(path), Ok(actual) if actual.as_ref() == previous) {
-        return Ok(());
-    }
-    match previous {
-        Some(value) => CURRENT_USER.create(path)?.set_value(NAME, value)?,
-        None => remove_value(path)?,
-    }
-    if value(path)?.as_ref() == previous {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "Login registration could not be restored in {path}"
-        )))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::autostart::{ApplyError, apply};
+    use crate::autostart::change;
 
     struct TestKeys {
         path: String,
@@ -184,7 +160,7 @@ mod tests {
         backend.set_enabled(false).unwrap();
 
         // A fresh user can lack both the Run and the approval keys.
-        apply(&backend, true, || Ok::<_, io::Error>(())).unwrap();
+        assert!(change(&backend, true).error.is_none());
         assert!(backend.enabled().unwrap());
         let run = CURRENT_USER.open(&backend.run).unwrap();
         assert_eq!(
@@ -192,7 +168,7 @@ mod tests {
             format!("\"{}\"", std::env::current_exe().unwrap().display())
         );
 
-        apply(&backend, false, || Ok::<_, io::Error>(())).unwrap();
+        assert!(change(&backend, false).error.is_none());
         assert!(!backend.enabled().unwrap());
         // The key exists now, but deleting the already-missing value still succeeds.
         backend.set_enabled(false).unwrap();
@@ -208,35 +184,32 @@ mod tests {
     }
 
     #[test]
-    fn enabling_can_replace_a_rejection_and_rollback_restores_both_values() {
-        let keys = TestKeys::new();
-        let backend = keys.backend();
-        let run = CURRENT_USER.create(&backend.run).unwrap();
-        let previous_command = r#""C:\Synthetic App\rs-timelog.exe" --example"#;
-        run.set_string(NAME, previous_command).unwrap();
-        let approval = CURRENT_USER.create(&backend.approval).unwrap();
-        let rejected = [3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
-        approval.set_bytes(NAME, Type::Bytes, &rejected).unwrap();
-        assert!(!backend.enabled().unwrap());
-
-        let result = apply(&backend, true, || {
-            assert!(backend.enabled().unwrap());
-            Err("Synthetic settings write failure")
-        });
-        assert!(matches!(
-            result,
-            Err(ApplyError::RolledBack {
-                rollback: Ok(()),
-                ..
-            })
-        ));
-        assert!(!backend.enabled().unwrap());
-        assert_eq!(run.get_string(NAME).unwrap(), previous_command);
-        assert_eq!(&*approval.get_value(NAME).unwrap(), &rejected);
-
-        apply(&backend, true, || Ok::<_, io::Error>(())).unwrap();
-        assert!(backend.enabled().unwrap());
-        apply(&backend, false, || Ok::<_, io::Error>(())).unwrap();
-        assert!(!backend.enabled().unwrap());
+    fn rejection_survives_enable() {
+        use crate::dto::{AutostartStatus, MessageCode};
+        for existing in [false, true] {
+            let keys = TestKeys::new();
+            let backend = keys.backend();
+            if existing {
+                CURRENT_USER
+                    .create(&backend.run)
+                    .unwrap()
+                    .set_string(NAME, r#""C:\Synthetic App\rs-timelog.exe""#)
+                    .unwrap();
+            }
+            let approval = CURRENT_USER.create(&backend.approval).unwrap();
+            let rejected = [3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+            approval.set_bytes(NAME, Type::Bytes, &rejected).unwrap();
+            let result = change(&backend, true);
+            assert!(matches!(result.status, AutostartStatus::Disabled));
+            assert!(matches!(
+                result.error.unwrap().code,
+                MessageCode::AutostartApprovalWindows
+            ));
+            assert_eq!(&*approval.get_value(NAME).unwrap(), &rejected);
+            assert!(value(&backend.run).unwrap().is_some());
+            backend.set_enabled(false).unwrap();
+            assert!(value(&backend.run).unwrap().is_none());
+            assert_eq!(&*approval.get_value(NAME).unwrap(), &rejected);
+        }
     }
 }

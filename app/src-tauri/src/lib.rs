@@ -56,11 +56,6 @@ pub fn run() {
         }))
         // Early, so that the warnings of everything after it are kept.
         .plugin(warning_log())
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .app_name("rs-timelog")
-                .build(),
-        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
@@ -76,14 +71,18 @@ pub fn run() {
         .on_window_event(desktop::handle_window_event)
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join(SETTINGS_FILE_NAME);
-            let mut state = AppState::new(Config::load(settings_path));
-            state.autostart = Some(Box::new(autostart::Native::new(app.handle())));
+            let state = AppState::new(Config::load(settings_path));
+            app.manage(autostart::Registration::new(autostart::Native::new(
+                app.handle(),
+            )));
             app.manage(state);
             watch_log_file(app.handle());
             desktop::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            autostart::get_autostart_status,
+            autostart::set_autostart,
             preferences::get_preferences,
             preferences::save_preferences,
             preferences::reload_preferences,

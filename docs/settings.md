@@ -105,11 +105,37 @@ not changed.
   You can also click the Dock icon or choose **Show window** from the tray menu. Use Cmd+Q or
   **Quit rs-timelog** to stop the app.
 
-Login startup opens the usual window. Keep a portable executable or AppImage in a fixed location.
-On macOS, move rs-timelog to Applications or another permanent folder before registering it.
-Turning off the option in Settings removes or disables its registration. If the saved preference
-and the actual registration differ, **Apply the saved preference on Save** makes the operating
-system use the saved value.
+### Login startup
+
+**Start rs-timelog when I log in** changes your personal registration immediately.
+**Cancel** discards other edits but leaves this change in place. A fresh installation
+creates no registration. Login startup opens the usual window.
+
+Each time you open Settings, rs-timelog checks the registration for your account.
+The checkbox shows what the system reports, even after a failed change. If the
+status is **Unknown**, you can still edit and save other settings. Reopen Settings
+to check again. A registration cannot guarantee a successful launch. Keep a
+portable executable or AppImage in a fixed location.
+
+Older files may contain `autostart`. The app ignores either value, lists the key
+among the unknown settings and removes it the next time you save successfully.
+
+On Linux, rs-timelog manages only `autostart/rs-timelog.desktop` in your XDG
+configuration folder. Turning startup off removes that file. A system-wide entry
+may still launch the app, including when removal reveals a previously hidden
+entry. The checkbox treats `Hidden=true` or `X-GNOME-Autostart-enabled=false`
+as off on every desktop. It ignores `OnlyShowIn`, `NotShowIn` and `TryExec`.
+
+On Windows, rs-timelog changes only the Run entry for your account. Task Manager
+can keep startup disabled even after the entry is recreated. In that case the
+entry stays in place. Enable rs-timelog in **Task Manager → Startup apps**, then
+reopen Settings to check the status.
+
+On macOS, move rs-timelog to Applications or another permanent folder and open it
+there before enabling login startup. The location check runs only when enabling
+startup. A moved app can still appear registered. If macOS blocks activation,
+rs-timelog leaves the launch agent unchanged. Allow rs-timelog in **Login Items**,
+then try again.
 
 ## TOML settings file
 
@@ -142,7 +168,6 @@ All keys are optional and belong at the top of the file, without a `[section]` h
 | `name`             | `""`              | your name for report headings                                                                    |
 | `completion`       | `true`            | suggestions while typing, `true` or `false`                                                      |
 | `language`         | unset             | system language if omitted, or select `"en"` or `"de"`                                           |
-| `autostart`        | `false`           | saved login-startup choice, `true` or `false`. Use the dialog to update the system registration. |
 | `close-to-tray`    | `false`           | keep running when closed on Windows and Linux, `true` or `false`                                 |
 | `archive`          | `false`           | offer to move old months out of the log file, `true` or `false`                                  |
 | `archive-folder`   | unset             | absolute path or a path starting with `~/`; the folder `archive` next to the log file if omitted |

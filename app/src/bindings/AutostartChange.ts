@@ -2,4 +2,4 @@
 import type { AutostartStatus } from "./AutostartStatus";
 import type { MessageView } from "./MessageView";
 
-export type AutostartFailure = { localized: MessageView, message: string, status: AutostartStatus, saved: boolean | null, reloadRequired: boolean, };
+export type AutostartChange = { status: AutostartStatus, error: MessageView | null, };
