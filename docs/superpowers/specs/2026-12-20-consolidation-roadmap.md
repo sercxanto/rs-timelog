@@ -36,8 +36,9 @@ against the code as it stands then.
 ### 1. Settings
 
 - At startup, a missing settings file starts first-run setup. Invalid or
-  unreadable settings block new entries until the user repairs and reloads
-  the file. Leave the file intact and remove attempts to salvage a log path.
+  unreadable settings show only a recovery screen with actions to open the
+  settings file, retry or quit. Leave the file intact and open no log until
+  settings are valid. See the [package 1 design](2026-12-20-settings-consolidation-design.md).
 - The app owns `settings.toml`. Users may edit it manually. On save, write
   the complete configuration through a temporary file. Report unknown keys
   before saving. Saving discards them, comments and custom formatting.
