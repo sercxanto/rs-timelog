@@ -160,7 +160,7 @@ pub(crate) fn open_recovery_settings(
         return Err(failed("Settings recovery is inactive".to_owned()));
     }
     if let Some(issue) = config.settings_alias() {
-        return Err(CommandError::failed(issue.localized));
+        return Err(CommandError::failed(issue));
     }
     let text = path.to_str().ok_or_else(|| {
         CommandError::failed(
@@ -270,8 +270,8 @@ pub(crate) fn add_entry_at(
     let now = now();
     let path = config.active_log_path()?;
     crate::settings_store::ensure_distinct(&config.settings_path, &path).map_err(|error| {
-        let localized = if crate::settings_store::specific_issue(&error)
-            .is_some_and(|issue| issue.localized.code == Code::SettingsLogAlias)
+        let message = if crate::settings_store::specific_issue(&error)
+            .is_some_and(|issue| issue.code == Code::SettingsLogAlias)
         {
             MessageView::new(Code::AppendSettingsConflict)
                 .with_path(path.display())
@@ -283,7 +283,7 @@ pub(crate) fn add_entry_at(
                 .with_value(config.settings_path.display().to_string())
                 .with_detail(&error)
         };
-        CommandError::failed(localized)
+        CommandError::failed(message)
     })?;
     // Nothing may be appended to a log file that archiving has left in a state
     // only the user can judge. Only while archiving is on: without it, appending

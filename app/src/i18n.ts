@@ -39,11 +39,7 @@ export function useDocumentLanguage(language: LanguageView) {
 }
 
 export function commandMessage(error: unknown): MessageView | null {
-  if (typeof error !== 'object' || error === null) return null
-  if ('failure' in error) {
-    return (error.failure as { localized?: MessageView } | null)?.localized ?? null
-  }
-  if (!('message' in error)) return null
+  if (typeof error !== 'object' || error === null || !('message' in error)) return null
   const message = error.message
   return typeof message === 'object' && message !== null && 'code' in message
     ? (message as MessageView)

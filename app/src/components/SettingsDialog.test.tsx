@@ -13,7 +13,7 @@ import {
 } from '../api'
 import type { AutostartStatus } from '../bindings/AutostartStatus'
 import type { AutostartChange } from '../bindings/AutostartChange'
-import { deferred, preferences } from '../testData'
+import { commandError, deferred, preferences } from '../testData'
 import { readFileSync } from 'node:fs'
 import { SettingsDialog } from './SettingsDialog'
 
@@ -117,17 +117,19 @@ it('keeps edits on a failed save and allows an explicit retry', async () => {
 
 it('marks the loaded value and draft on conflict until the user reloads', async () => {
   vi.mocked(getPreferences).mockResolvedValue(preferences({ name: 'Loaded' }))
-  vi.mocked(savePreferences).mockRejectedValue({
-    kind: 'conflict',
-    failure: { message: 'conflict' },
-  })
+  vi.mocked(savePreferences).mockRejectedValue(
+    commandError('preferenceConflict', { path: '/settings.toml' }, 'conflict'),
+  )
   vi.mocked(reloadPreferences).mockResolvedValue(preferences({ name: 'On disk' }))
   const { user, dialog } = await setup()
   const name = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
   await user.clear(name)
   await user.type(name, 'My draft')
   await user.click(dialog.getByRole('button', { name: 'Save' }))
-  expect(await dialog.findByText('Loaded settings')).toBeTruthy()
+  expect(
+    await dialog.findByText('Settings have changed. Reload settings before saving.'),
+  ).toBeTruthy()
+  expect(dialog.getByText('Loaded settings')).toBeTruthy()
   expect(dialog.getByText('Loaded')).toBeTruthy()
   expect(dialog.getByText('Unsaved changes')).toBeTruthy()
   expect(dialog.getByText('My draft')).toBeTruthy()
@@ -310,13 +312,7 @@ it('ignores a late result after closing and reopening during a write', async () 
 
 /** How saving refuses the file at `path` as unrelated to a time log. */
 function unrelated(path: string) {
-  return {
-    kind: 'validation',
-    failure: {
-      message: `${path} contains no log entries`,
-      localized: { code: 'unrelatedLogFile', path, value: null, detail: null, field: null },
-    },
-  }
+  return commandError('unrelatedLogFile', { path })
 }
 
 it('asks before saving an unrelated log file', async () => {
@@ -508,10 +504,9 @@ it('changes nothing when the archive folder dialog is cancelled', async () => {
 
 it('lists the archive fields in the summary of changes on conflict', async () => {
   vi.mocked(open).mockResolvedValue('/x/archive')
-  vi.mocked(savePreferences).mockRejectedValue({
-    kind: 'conflict',
-    failure: { message: 'conflict' },
-  })
+  vi.mocked(savePreferences).mockRejectedValue(
+    commandError('preferenceConflict', { path: '/settings.toml' }, 'conflict'),
+  )
   const { user, dialog } = await setup()
   await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
   const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })

@@ -12,7 +12,7 @@ use timelog_core::{
 };
 use timelog_file::read_log;
 
-use crate::dto::{CommandError, MessageCode, MessageView, PreferenceFailure};
+use crate::dto::{CommandError, MessageCode, MessageView};
 use crate::log_cache::LogCache;
 use crate::settings_store::{self, SettingsLoad};
 use crate::watch::{self, LogWatcher};
@@ -24,7 +24,7 @@ pub struct Config {
     /// The settings file, whether it exists or not.
     pub settings_path: PathBuf,
     /// Why the settings file cannot be used, if it cannot.
-    pub settings_error: Option<crate::dto::PreferenceFailure>,
+    pub settings_error: Option<MessageView>,
     /// The last active log path, retained during recovery for alias checks only.
     pub(crate) previous_log_path: Option<PathBuf>,
     /// Set while the first start has not been completed: the settings taken
@@ -62,7 +62,7 @@ impl Config {
         settings_store::read_document(&self.settings_path)
     }
 
-    pub(crate) fn settings_alias(&self) -> Option<PreferenceFailure> {
+    pub(crate) fn settings_alias(&self) -> Option<MessageView> {
         let active = self.active_log_path().ok();
         let log = active.as_ref().or(self.previous_log_path.as_ref())?;
         settings_store::existing_alias(&self.settings_path, log)
@@ -101,7 +101,7 @@ impl Config {
 
     pub(crate) fn active_log_path_in(&self, env: &Env) -> Result<PathBuf, CommandError> {
         if let Some(error) = &self.settings_error {
-            return Err(CommandError::failed(error.localized.clone()));
+            return Err(CommandError::failed(error.clone()));
         }
         if self.first_start.is_some() {
             return Err(CommandError::failed(MessageView::new(

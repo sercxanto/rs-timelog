@@ -103,7 +103,7 @@ pub fn startup_state(
     if let Some(error) = &config.settings_error {
         return StartupState::Recovery {
             path: config.settings_path.display().to_string(),
-            error: error.localized.clone(),
+            error: error.clone(),
             language: config.language().into(),
         };
     }
@@ -218,14 +218,13 @@ pub fn complete(
 }
 
 fn settings_command_message(error: &io::Error, fallback: Code, path: &Path) -> MessageView {
-    settings_store::specific_issue(error).map_or_else(
-        || {
+    settings_store::specific_issue(error)
+        .cloned()
+        .unwrap_or_else(|| {
             MessageView::new(fallback)
                 .with_path(path.display())
                 .with_detail(error)
-        },
-        |issue| issue.localized.clone(),
-    )
+        })
 }
 
 /// The text of `gtimelogrc`, if there is a file that can be read.
@@ -262,7 +261,7 @@ fn chosen_path(chosen: &str, env: &Env) -> Result<PathBuf, CommandError> {
     }
     timelog_core::settings::resolve_override(&path, env.home).map_err(|error| {
         let issue = settings_store::log_path_issue(error, &path, None);
-        CommandError::failed(issue.localized)
+        CommandError::failed(issue)
     })?;
     Ok(path)
 }

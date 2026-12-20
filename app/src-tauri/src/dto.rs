@@ -778,31 +778,6 @@ pub struct Preferences {
 }
 
 #[derive(Debug, Serialize, TS)]
-#[serde(tag = "kind", content = "failure", rename_all = "camelCase")]
-#[ts(export)]
-pub enum PreferenceError {
-    Validation(Box<PreferenceFailure>),
-    Conflict(Box<PreferenceFailure>),
-    Io(Box<PreferenceFailure>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct PreferenceFailure {
-    pub message: String,
-    pub localized: MessageView,
-}
-
-impl std::fmt::Display for PreferenceFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for PreferenceFailure {}
-
-#[derive(Debug, Serialize, TS)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 #[ts(export)]
 pub enum AutostartStatus {
