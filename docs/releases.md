@@ -41,14 +41,37 @@ Releases stay in the `0.x` series for now. A release is made by a tag:
    cargo update --workspace
    ```
 
-2. Commit both files and get the commit into `main`.
-3. Tag that commit `v<version>`, for example `v0.1.0-rc.1` for version `0.1.0-rc.1`, and push the tag.
+2. Draft the changelog section for that version from the commits since the latest tag:
 
-The workflow then builds the packages and creates a GitHub release with generated notes and the
-files listed in the [installation guide](installation.md#packages), without the command line tool. It fails if
-tag and version differ, or if one of the files is missing. The names of these files and of those of
-the command line tool are written out in the workflow, so change them there and in the installation guide
-together.
+   ```sh
+   mise run changelog
+   ```
+
+   This prepends a section `## [<version>] - <date>` to [CHANGELOG.md](../CHANGELOG.md), with the
+   groups Added, Changed and Fixed. Dependabot pull requests appear only as one line,
+   `Dependency updates: …`; `docs`, `ci`, `test` and other `chore` commits are left out. The draft is
+   only a start: edit the section by hand, because it becomes the notes of the GitHub release.
+
+3. Commit `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` and get the commit into `main`.
+4. Before tagging, check that the section is still there, because a change that touches only Markdown
+   files starts no CI run and so no `changelog` job:
+
+   ```sh
+   .github/scripts/changelog-section.sh "$(.github/scripts/workspace-version.sh)" > /dev/null
+   ```
+
+   Then tag that commit `v<version>`, for example `v0.1.0-rc.1` for version `0.1.0-rc.1`, and push the tag.
+
+The workflow then builds the packages and creates a GitHub release with the matching section of
+`CHANGELOG.md` as notes and the files listed in the [installation guide](installation.md#packages),
+without the command line tool. It fails if tag and version differ, if `CHANGELOG.md` has no section
+for the version or the section is empty, or if one of the files is missing. A pull request that
+changes `Cargo.toml` already fails (job `changelog`) when the version has no section, so a
+forgotten changelog costs no tag. The names of these files and of those of the command line tool are written out in the
+workflow, so change them there and in the installation guide together.
+
+A later correction of `CHANGELOG.md` does not change a release that is already published. Change its
+notes with `gh release edit v<version> --notes-file <file>`.
 
 Versions follow [Semantic Versioning](https://semver.org/). A pre-release version, one with a
 suffix such as `0.1.0-rc.1`, becomes a GitHub **prerelease**: public and downloadable, but not
