@@ -106,6 +106,17 @@ describe('ArchiveDialog', () => {
     expect(archiveOldEntries).toHaveBeenCalledOnce()
   })
 
+  it('close_button_is_ignored_while_archiving', async () => {
+    const running = deferred<typeof result>()
+    const { user, onClose } = setup()
+    await dialog().findByText(/34,120 entries/)
+    vi.mocked(archiveOldEntries).mockReturnValue(running.promise)
+    await user.click(dialog().getByRole('button', { name: 'Archive' }))
+    await user.click(dialog().getByRole('button', { name: 'Close dialog' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => running.resolve(result))
+  })
+
   it('shows a refusal in the error area and keeps the dialog open', async () => {
     const { user, onArchived, onFailed, onClose } = setup()
     await dialog().findByText(/34,120 entries/)

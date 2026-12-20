@@ -1,4 +1,3 @@
-import { useId } from 'react'
 import { useTexts } from '../i18n'
 import { type ShortcutAction, shortcutLabel } from '../shortcuts'
 import { Modal } from './Modal'
@@ -7,7 +6,6 @@ type Row = { label: string; keys: string | null }
 
 /** Lists the keyboard shortcuts of the main window, as gtimelog does. */
 export function ShortcutsDialog({ mac, onClose }: { mac: boolean; onClose: () => void }) {
-  const heading = useId()
   const text = useTexts()
   const keys = (action: ShortcutAction) => shortcutLabel(action, mac, text.ctrlKey)
   const general = text.shortcutActions
@@ -49,8 +47,11 @@ export function ShortcutsDialog({ mac, onClose }: { mac: boolean; onClose: () =>
   ]
 
   return (
-    <Modal className="report-dialog shortcuts-dialog" labelledBy={heading} onDismiss={onClose}>
-      <h2 id={heading}>{text.keyboardShortcuts}</h2>
+    <Modal
+      className="report-dialog shortcuts-dialog"
+      title={text.keyboardShortcuts}
+      onDismiss={onClose}
+    >
       <div className="shortcuts-groups">
         {/* The general shortcuts take a column of their own. */}
         {[groups.slice(0, -1), groups.slice(-1)].map((column) => (

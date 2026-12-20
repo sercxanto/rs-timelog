@@ -155,6 +155,7 @@ export const de = {
   copy: 'Kopieren',
   saveAs: 'Speichern…',
   close: 'Schließen',
+  closeDialog: 'Dialog schließen',
   work: (time: string) => `Arbeit: ${time}`,
   slack: (time: string) => `Pausen: ${time}`,
   weekTime: (time: string) => `${time} diese Woche`,

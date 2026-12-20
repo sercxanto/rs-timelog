@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useId, useState } from 'react'
+import { type MouseEvent, useEffect, useState } from 'react'
 import { getAppVersion, openAboutLink } from '../api'
 import type { AboutLinkView } from '../bindings/AboutLinkView'
 import { localizedError, useLanguage, useTexts } from '../i18n'
@@ -9,7 +9,6 @@ const GTIMELOG_URL = 'https://github.com/gtimelog/gtimelog'
 
 /** Names the app, its version, where it comes from and its licence. */
 export function AboutDialog({ onClose }: { onClose: () => void }) {
-  const heading = useId()
   const text = useTexts()
   const language = useLanguage()
   const [version, setVersion] = useState<string | null>(null)
@@ -36,9 +35,8 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal className="report-dialog" labelledBy={heading} onDismiss={onClose}>
-      <h2 id={heading}>{text.about}</h2>
-      {version && <p>{text.aboutVersion(version)}</p>}
+    <Modal className="report-dialog about-dialog" title={text.about} onDismiss={onClose}>
+      {version && <p className="about-version">{text.aboutVersion(version)}</p>}
       <p>{text.aboutText}</p>
       <p>
         {text.aboutInspired}{' '}

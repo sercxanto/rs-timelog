@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { copyReport, getReport, saveReport } from '../api'
 import type { PeriodView } from '../bindings/PeriodView'
 import type { ReportRequest } from '../bindings/ReportRequest'
@@ -24,7 +24,6 @@ export function ReportDialog({
   reportStyle: ReportStyleView
   onClose: () => void
 }) {
-  const heading = useId()
   const text = useTexts()
   const language = useLanguage()
   const exportingNow = useRef(false)
@@ -91,8 +90,7 @@ export function ReportDialog({
   }
 
   return (
-    <Modal className="report-dialog" labelledBy={heading} onDismiss={onClose}>
-      <h2 id={heading}>{text.reports}</h2>
+    <Modal className="report-dialog" title={text.reports} onDismiss={onClose}>
       <div className="report-controls">
         <label>
           {text.period}
@@ -155,6 +153,7 @@ export function ReportDialog({
       <div className="report-actions">
         <button
           type="button"
+          className="suggested-action"
           disabled={!report || exporting}
           onClick={() => void exportReport('copy')}
         >

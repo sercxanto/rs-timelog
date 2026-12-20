@@ -105,9 +105,8 @@ the mise bootstrap version, also update the container download and CI pin.
 The README and user guide use real Linux app captures, with invented activities
 from [screenshot-timelog.txt](examples/screenshot-timelog.txt) and explicit English
 [settings](examples/screenshot-settings.toml). The current images were captured on
-2026-12-08 using the app sources at `6a283557c629a6d3dfc3612f2f69617ebd33facd`;
-the subsequent changes before capture were documentation, the capture helper and
-end-to-end tests only.
+2026-12-19 using the app sources at `d3fd4d98a8a2f98f3f198bc5658f2ad59b728e63`;
+the subsequent changes before capture were documentation only.
 
 Use the Linux dev container with its existing E2E tools, `dbus-run-session`,
 `xvfb-run`, `xdotool`, and Python's GTK 3 bindings (`python3-gi`, `gir1.2-gtk-3.0`).
@@ -137,6 +136,16 @@ profile are cleaned up when the helper exits.
 Both images are staged privately and replaced only after the displayed day, report
 period/style/date and log hash pass verification; a failed refresh preserves the
 previous pair.
+
+For visual review of interface changes, add `--review <absolute output directory>`. The helper then
+leaves `docs/images` alone and writes 16 PNGs to that directory: for `light` and `dark`, the main
+window, the open menu, and the Reports, Settings, Shortcuts, About and Archive dialogs
+(`<theme>-main.png`, `-menu.png`, `-reports.png`, `-settings.png`, `-shortcuts.png`, `-about.png`,
+`-archive.png`) plus Settings in a 400 pixel wide window (`-settings-narrow.png`). Dark mode is
+forced with `GTK_THEME=Adwaita:dark` for the app, and the helper stops with an error if the webview does
+not report a dark colour scheme. The temporary copies of the settings and log also enable archiving and
+start with old entries, so the Archive dialog offers a run; it is never confirmed, and the shipped
+fixtures are not changed.
 
 Keep the sample date within a month of the capture date; when refreshing later,
 change all fixture dates to a recent fixed day while retaining the times and

@@ -1,8 +1,26 @@
 :root {
   --background: #ffffff;
   --text: #1f2933;
-  --muted: #6b7280;
+  --muted: #5f6672;
   --line: #d1d5db;
+  /* Look of the controls: GNOME blue accent, uniform radii and control height. */
+  --accent: #1c71d8; /* focus rings and other accents; 3:1 or more on every surface */
+  --accent-text: #1a5fb4; /* the accent as the colour of text, such as links */
+  --accent-fill: #1c71d8; /* the suggested action; white text on it has 4.5:1 or more */
+  --accent-fill-hover: #1a5fb4;
+  --accent-text-on-fill: #ffffff;
+  --header: #f1f3f6;
+  --field: #ffffff;
+  --control: #f6f7f8;
+  --control-hover: #e6e9ed;
+  --control-active: #d6dbe1;
+  --control-border: #767c86;
+  --dialog-border: transparent;
+  --radius: 6px;
+  --radius-large: 12px;
+  --control-height: 32px;
+  --shadow: 0 8px 28px rgb(0 0 0 / 28%), 0 1px 3px rgb(0 0 0 / 20%);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231f2933' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6'/%3E%3C/svg%3E");
   --warning: #fdf0c3;
   --error: #fbdcdc;
   --highlight: #dbe7fb;
@@ -20,8 +38,22 @@
   :root {
     --background: #1e1f22;
     --text: #e5e7eb;
-    --muted: #9ca3af;
+    --muted: #b4bac5;
     --line: #3f4147;
+    --accent: #78aeed;
+    --accent-text: #78aeed;
+    --accent-fill: #1c71d8;
+    --accent-fill-hover: #1a5fb4;
+    --accent-text-on-fill: #ffffff;
+    --header: #2a2c31;
+    --field: #17181a;
+    --control: #35373d;
+    --control-hover: #43464d;
+    --control-active: #52555d;
+    --control-border: #a0a6b0;
+    --dialog-border: var(--line);
+    --shadow: 0 8px 28px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 50%);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23e5e7eb' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6'/%3E%3C/svg%3E");
     --warning: #52430f;
     --error: #5c2424;
     --highlight: #2c4266;
@@ -34,10 +66,90 @@ body {
   margin: 0;
 }
 
+/* The controls are drawn by the app, so that WebKitGTK and WebView2 show the same. The selectors
+   in :where() have no specificity: every class rule below overrides them. */
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+:where(button, input, select, textarea) {
+  box-sizing: border-box;
+  color: var(--text);
+}
+
+:where(button) {
+  appearance: none;
+  min-height: var(--control-height);
+  padding: 0 0.9rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--control);
+  cursor: default;
+}
+
+:where(button:hover:not(:disabled)) {
+  background: var(--control-hover);
+}
+
+:where(button:active:not(:disabled)) {
+  background: var(--control-active);
+}
+
+:where(
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  select,
+  textarea
+) {
+  appearance: none;
+  min-height: var(--control-height);
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background-color: var(--field);
+}
+
+:where(textarea) {
+  min-height: 0;
+}
+
+:where(select) {
+  padding-right: 2rem;
+  background: var(--field) var(--chevron) no-repeat right 0.6rem center / 0.8rem;
+  cursor: default;
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent-fill);
+}
+
+:where(button, input, select, textarea):disabled {
+  opacity: 0.5;
+}
+
+:where(fieldset) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+a {
+  color: var(--accent-text);
+}
+
+/* The main action of a dialog. */
+.suggested-action,
+.suggested-action:hover:not(:disabled) {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-text-on-fill);
+}
+
+.suggested-action:hover:not(:disabled),
+.suggested-action:active:not(:disabled) {
+  border-color: var(--accent-fill-hover);
+  background: var(--accent-fill-hover);
 }
 
 /* The list takes the room the other parts leave and scrolls on its own. */
@@ -53,8 +165,9 @@ select {
   flex-wrap: nowrap;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem;
+  padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
+  background: var(--header);
 }
 
 .log-navigation h1 {
@@ -125,9 +238,10 @@ select {
   background: var(--error);
 }
 
+/* Below the header, which is one row high unless its title wraps. */
 .modal-alert {
   position: sticky;
-  top: 0;
+  top: 3.2rem;
   z-index: 1;
   max-height: 30vh;
   overflow: auto;
@@ -272,9 +386,7 @@ select {
 }
 
 .entry-field input {
-  box-sizing: border-box;
   width: 100%;
-  padding: 0.25rem 0.5rem;
 }
 
 /* About 12 lines high, scrolling beyond that. */
@@ -290,7 +402,8 @@ select {
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
   background: var(--background);
   box-shadow: 0 -2px 6px rgb(0 0 0 / 15%);
 }
@@ -335,7 +448,7 @@ select {
 }
 
 .footer {
-  padding: 0.4rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   border-top: 1px solid var(--line);
 }
 
@@ -344,32 +457,79 @@ select {
 }
 
 .report-dialog,
-.archive-dialog {
+.archive-dialog,
+.settings-dialog {
   box-sizing: border-box;
   width: min(42rem, calc(100% - 2rem));
+  height: fit-content;
   max-height: calc(100% - 2rem);
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.35rem;
+  padding: 0 0 1rem;
+  border: 1px solid var(--dialog-border);
+  border-radius: var(--radius-large);
   background: var(--background);
   color: var(--text);
+  box-shadow: var(--shadow);
+  overflow: auto;
 }
 
 .report-dialog[open],
 .archive-dialog[open] {
   display: grid;
+  align-content: start;
   gap: 0.75rem;
 }
 
 .report-dialog::backdrop,
-.archive-dialog::backdrop {
+.archive-dialog::backdrop,
+.settings-dialog::backdrop {
   background: rgb(0 0 0 / 35%);
 }
 
-.report-dialog h2,
-.archive-dialog h2 {
+/* The header stays in view while the dialog scrolls; the rest has its own side margins. */
+.dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: var(--control-height) minmax(0, 1fr) var(--control-height);
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.2rem;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--header);
+}
+
+.dialog-header h2 {
+  grid-column: 2;
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.05rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.dialog-close {
+  grid-column: 3;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  min-height: 0;
+  height: var(--control-height);
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.dialog-close:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.dialog-header ~ :not(.modal-alert) {
+  margin-inline: 1rem;
 }
 
 .report-controls,
@@ -386,13 +546,15 @@ select {
   gap: 0.35rem;
 }
 
+/* Full width less the side margins of the dialog's children. */
 .report-preview {
-  box-sizing: border-box;
-  width: 100%;
+  width: calc(100% - 2rem);
   height: clamp(6rem, 46vh, 24rem);
   resize: vertical;
   white-space: pre;
   font-family: ui-monospace, monospace;
+  /* The size the webview gives a text area, so that a report fits as before. */
+  font-size: 13px;
 }
 
 .report-actions {
@@ -486,8 +648,8 @@ select {
 }
 
 :focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* The icon buttons of the header bar. */
@@ -496,12 +658,13 @@ select {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 32px;
-  height: 32px;
+  width: var(--control-height);
+  height: var(--control-height);
+  min-height: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: var(--background);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--control);
   color: var(--text);
   cursor: pointer;
 }
@@ -511,7 +674,11 @@ select {
   height: 18px;
 }
 
-.icon-button:hover:not(:disabled),
+.icon-button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.icon-button:active:not(:disabled),
 .icon-button[aria-expanded='true'] {
   background: var(--highlight);
 }
@@ -536,11 +703,11 @@ select {
 }
 
 .nav-group .icon-button:first-child {
-  border-radius: 0.3rem 0 0 0.3rem;
+  border-radius: var(--radius) 0 0 var(--radius);
 }
 
 .nav-group .icon-button:last-child {
-  border-radius: 0 0.3rem 0.3rem 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
 }
 
 /* Raised, so that the shared border of the hovered or focused button shows. */
@@ -562,12 +729,12 @@ select {
   box-sizing: border-box;
   min-width: 14rem;
   margin-top: 2px;
-  padding: 0.25rem 0;
-  border: 1px solid var(--line);
-  border-radius: 0.35rem;
+  padding: 0.25rem;
+  border: 1px solid var(--dialog-border);
+  border-radius: var(--radius-large);
   background: var(--background);
   color: var(--text);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+  box-shadow: var(--shadow);
 }
 
 .app-menu-item {
@@ -577,8 +744,10 @@ select {
   gap: 1.5rem;
   box-sizing: border-box;
   width: 100%;
+  min-height: 0;
   padding: 0.3rem 0.75rem;
   border: none;
+  border-radius: var(--radius);
   background: none;
   color: inherit;
   text-align: left;
@@ -613,24 +782,7 @@ select {
 }
 
 .settings-dialog {
-  box-sizing: border-box;
-  width: min(42rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.35rem;
-  background: var(--background);
-  color: var(--text);
   overflow-wrap: anywhere;
-}
-
-.settings-dialog::backdrop {
-  background: rgb(0 0 0 / 35%);
-}
-
-.settings-dialog h2 {
-  margin: 0;
-  font-size: 1.15rem;
 }
 
 .settings-fields {
@@ -676,7 +828,6 @@ select {
   min-width: 0;
   margin: 0.75rem 0;
   padding: 0.25rem 0.65rem 0.65rem;
-  border: 1px solid var(--line);
 }
 
 .settings-path {
@@ -727,4 +878,26 @@ select {
   margin: 0;
   padding: 0.35rem 0.75rem;
   border-top: 1px solid var(--line);
+}
+
+/* Centred like the About dialog of GTK. */
+.about-dialog > :not(.dialog-header) {
+  text-align: center;
+}
+
+.about-dialog .report-actions {
+  justify-content: center;
+}
+
+.about-dialog[open] {
+  gap: 1rem;
+  padding-bottom: 1.25rem;
+}
+
+.about-dialog p {
+  margin: 0;
+}
+
+.about-version {
+  color: var(--muted);
 }
