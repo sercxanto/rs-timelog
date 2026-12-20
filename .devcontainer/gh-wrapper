@@ -1,0 +1,11 @@
+#!/bin/sh
+# Installed as /usr/local/bin/gh, ahead of the real /usr/bin/gh in PATH.
+#
+# gh asks the freedesktop Secret Service for its credentials before every command. In this
+# container the call never returns: shells have no DBUS_SESSION_BUS_ADDRESS, so D-Bus starts a
+# new session bus, which activates gnome-keyring (from desktop-lite) with a locked login
+# keyring that nobody can unlock. Every gh command then hangs.
+#
+# An unreachable bus makes that lookup fail at once, and gh uses ~/.config/gh/hosts.yml instead.
+# The override applies to gh alone, so the desktop session and the app keep their real bus.
+DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent exec /usr/bin/gh "$@"

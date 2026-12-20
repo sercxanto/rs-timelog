@@ -10,6 +10,12 @@ for dir in "$(dirname "$MISE_DATA_DIR")" "$CARGO_TARGET_DIR" "$XWIN_CACHE_DIR" \
     fi
 done
 
+# gh is not part of the image; it can come from a feature added outside this repository. Without
+# the wrapper every gh command hangs on the keyring, see the comments inside.
+if [ -x /usr/bin/gh ]; then
+    sudo install -m 0755 .devcontainer/gh-wrapper /usr/local/bin/gh
+fi
+
 # Trust only the files in this checkout, not configs inherited from other directories.
 for config in mise.toml mise.e2e.toml mise.devcontainer.toml rust-toolchain.toml; do
     mise trust "$config"

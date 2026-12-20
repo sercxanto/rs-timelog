@@ -27,6 +27,11 @@ across rebuilds. The container also keeps its own `app/node_modules` volume so s
 the host and container does not reuse platform-specific npm binaries. Build output is in
 `$CARGO_TARGET_DIR` (`/var/cache/cargo-target`), not `./target`.
 
+If `gh` is installed in the Dev Container, creating the container puts a small wrapper
+(`.devcontainer/gh-wrapper`) in front of it. The wrapper makes the system keyring unreachable for
+`gh` only. The keyring cannot be unlocked there, so every `gh` command would hang. `gh` then keeps
+its credentials in `~/.config/gh/hosts.yml` in the container, in plain text.
+
 Use the same commands in both environments:
 
 ```sh
