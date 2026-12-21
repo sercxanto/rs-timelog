@@ -15,7 +15,7 @@ use crate::dto::{
 };
 use crate::state::{AppState, with_system_env};
 use crate::view::{Source, build_log_view};
-use crate::{archive, first_start, gtimelog_env, watch_log_file};
+use crate::{archive, first_start, gtimelog_env};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
 // window. Each holds the lock on the state while it works on the log file, which
@@ -27,8 +27,6 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
     let startup = with_system_env(|env| {
         first_start::startup_state(&mut state.lock(), env, gtimelog_env::read_gsettings)
     });
-    // A settings file that has appeared meanwhile may name another log file.
-    watch_log_file(&app);
     crate::desktop::update_menus(&app);
     startup
 }
@@ -36,7 +34,6 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
 #[tauri::command(async)]
 pub fn retry_settings(app: AppHandle, state: State<'_, AppState>) -> StartupState {
     let startup = with_system_env(|env| retry_config(&state, env, gtimelog_env::read_gsettings));
-    watch_log_file(&app);
     crate::desktop::update_menus(&app);
     startup
 }
@@ -50,7 +47,7 @@ pub(crate) fn retry_config(
     if config.settings_error.is_some() {
         let (load, _) = config.read_settings();
         config.replace_settings(load);
-        state.clear_cache();
+        state.reset_log();
     }
     first_start::startup_state(&mut config, env, gsettings)
 }
@@ -58,47 +55,53 @@ pub(crate) fn retry_config(
 /// Saves the settings of the first start with the log file chosen.
 #[tauri::command(async)]
 pub fn complete_first_start(
-    app: AppHandle,
     state: State<'_, AppState>,
     choice: FirstStartChoice,
     confirm_unrelated: Option<bool>,
 ) -> Result<(), CommandError> {
     let confirm_unrelated = confirm_unrelated.unwrap_or(false);
-    with_system_env(|env| {
-        first_start::complete(&mut state.lock(), env, &choice, confirm_unrelated)
-    })?;
-    // The chosen file, or its folder, may be another one or new.
-    watch_log_file(&app);
-    Ok(())
+    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice, confirm_unrelated))
 }
 
 /// The selected period, filtered and grouped as requested.
 #[tauri::command(async)]
 pub fn get_log_view(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: LogViewRequest,
 ) -> Result<LogView, CommandError> {
-    log_view_at(&state, &request, now())
+    log_view_with_events(&state, &request, now(), crate::log_change_emitter(&app))
 }
 
+#[cfg(test)]
 pub(crate) fn log_view_at(
     state: &AppState,
     request: &LogViewRequest,
     now: NaiveDateTime,
 ) -> Result<LogView, CommandError> {
+    log_view_with_events(state, request, now, |_| {})
+}
+
+pub(crate) fn log_view_with_events(
+    state: &AppState,
+    request: &LogViewRequest,
+    now: NaiveDateTime,
+    emit: impl Fn(&'static str) + Send + 'static,
+) -> Result<LogView, CommandError> {
     let config = state.lock();
     let today = virtual_day(now, config.settings.virtual_midnight);
     let anchor = request.date.as_deref().map_or(Ok(today), parse_date)?;
     let path = config.active_log_path()?;
+    if request.refresh {
+        state.replace_watcher(&path, move || emit(crate::LOG_CHANGED_EVENT));
+        state.clear_cache();
+    }
     // First, as finishing an interrupted rewrite changes what is read below.
     let archive_interrupted = config
         .settings
         .archive
         .then(|| archive::interrupted_backup(state, &config, &path))
         .flatten();
-    if request.refresh {
-        state.clear_cache();
-    }
     let status = log_file_status(&path).map_err(|error| {
         state.clear_cache();
         read_error(&path, &error)
@@ -559,6 +562,132 @@ mod tests {
         std::os::unix::fs::symlink(&path, &path).unwrap();
         assert_eq!(view().unwrap_err().message.code, Code::ReadLog);
         assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn only_explicit_refresh_starts_watching() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path));
+        let now = at(26, 12, 0);
+        log_view_at(&state, &LogViewRequest::default(), now).unwrap();
+        assert!(!state.has_log_watcher());
+        log_view_at(
+            &state,
+            &LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+        assert!(state.has_log_watcher());
+    }
+
+    fn refresh(state: &AppState) -> (LogView, std::sync::mpsc::Receiver<&'static str>) {
+        let (send, events) = std::sync::mpsc::channel();
+        let view = log_view_with_events(
+            state,
+            &LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            at(26, 12, 0),
+            move |event| {
+                let _ = send.send(event);
+            },
+        )
+        .unwrap();
+        (view, events)
+    }
+
+    fn assert_refresh_and_external_edit(state: &AppState, target: &Path) {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+
+        let (refreshed, events) = refresh(state);
+        assert_eq!(entries(&refreshed).last().unwrap().text, "Mail");
+        // Some platforms also report changes made just before registration.
+        let start = Instant::now();
+        while events.recv_timeout(Duration::from_secs(1)).is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        writeln!(
+            fs::OpenOptions::new().append(true).open(target).unwrap(),
+            "2026-11-26 10:00: Review"
+        )
+        .unwrap();
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "log-changed"
+        );
+        let normal = log_view_at(state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert_eq!(entries(&normal).last().unwrap().text, "Review");
+    }
+
+    #[test]
+    fn refresh_finds_new_folder() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("new");
+        let path = folder.join("timelog.txt");
+        let state = AppState::new(config(path.clone()));
+        let (initial, _) = refresh(&state);
+        assert_eq!(initial.log_file_status, LogFileStatusView::FolderMissing);
+        assert!(!state.has_log_watcher());
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, LOG).unwrap();
+        log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert!(!state.has_log_watcher());
+        assert_refresh_and_external_edit(&state, &path);
+    }
+
+    #[test]
+    fn refresh_follows_recreated_folder() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("logs");
+        let path = folder.join("timelog.txt");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, "").unwrap();
+        let state = AppState::new(config(path.clone()));
+        refresh(&state);
+        fs::remove_dir_all(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, LOG).unwrap();
+        assert_refresh_and_external_edit(&state, &path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_follows_retargeted_link() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        let link = dir.path().join("timelog.txt");
+        let first = dir.path().join("old.txt");
+        fs::write(&first, "").unwrap();
+        symlink(first, &link).unwrap();
+        let state = AppState::new(config(link.clone()));
+        refresh(&state);
+        let target = other.path().join("real.txt");
+        fs::write(&target, LOG).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink(&target, &link).unwrap();
+        assert_refresh_and_external_edit(&state, &target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_finds_dangling_link_target() {
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        let link = dir.path().join("timelog.txt");
+        let target = other.path().join("real.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = AppState::new(config(link));
+        let (initial, _) = refresh(&state);
+        assert_eq!(initial.log_file_status, LogFileStatusView::Missing);
+        assert!(state.has_log_watcher());
+        fs::write(&target, LOG).unwrap();
+        assert_refresh_and_external_edit(&state, &target);
     }
 
     #[test]

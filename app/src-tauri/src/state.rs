@@ -166,8 +166,9 @@ pub(crate) fn resolve_archive_dir(
 
 /// The state shared by the commands.
 ///
-/// Whoever needs both locks takes the one on `config` first, then the one on
-/// `cache`.
+/// Commands take the config lock before changing the watcher or accessing
+/// the cache. Watch callbacks take only the cache lock and release it before
+/// emitting. Never hold it while replacing the watcher.
 pub struct AppState {
     config: Mutex<Config>,
     pub(crate) preferences: Mutex<crate::preferences::Session>,
@@ -262,19 +263,18 @@ impl AppState {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Watches the log file in use and calls `on_change` when it changes, in
-    /// place of any watching started before. If the file cannot be watched,
-    /// nothing is, and the user interface has to do with reading it again when
-    /// the window gets the focus.
-    pub fn watch_log(&self, on_change: impl Fn() + Send + 'static) {
-        // Held throughout, so that of two calls the later one wins.
-        let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
-        let config = self.lock();
-        *watcher = config.active_log_path().ok().and_then(|path| {
-            watch::watch_log(&path, invalidating(Arc::clone(&self.cache), on_change))
-                .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
-                .ok()
-        });
+    /// Called under the config lock, before reading the active log.
+    pub(crate) fn replace_watcher(&self, path: &Path, on_change: impl Fn() + Send + 'static) {
+        let next = watch::watch_log(path, invalidating(Arc::clone(&self.cache), on_change))
+            .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
+            .ok();
+        *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+
+    /// Retire the previous log while applying settings under the config lock.
+    pub(crate) fn reset_log(&self) {
+        *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.clear_cache();
     }
 }
 
@@ -421,11 +421,20 @@ mod tests {
     }
 
     /// Watches the log file of `state`; every change sends to the receiver.
-    fn watch(state: &AppState) -> Receiver<()> {
+    fn watch(state: &AppState) -> Receiver<&'static str> {
         let (sender, calls) = channel();
-        state.watch_log(move || {
-            let _ = sender.send(());
-        });
+        crate::commands::log_view_with_events(
+            state,
+            &crate::dto::LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            crate::commands::now(),
+            move |event| {
+                let _ = sender.send(event);
+            },
+        )
+        .unwrap();
         calls
     }
 
@@ -472,26 +481,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_not_there_yet_is_watched_once_it_is() {
-        // As after a first start which creates the log file in a new folder.
-        let directory = TempDir::new().unwrap();
-        let folder = directory.path().join("gtimelog");
-        let path = folder.join("timelog.txt");
-        let state = state_for(&path);
-        let calls = watch(&state);
-        fs::create_dir(&folder).unwrap();
-        fs::write(&path, "# new\n").unwrap();
-        calls.recv_timeout(ARRIVAL).expect("no call");
-    }
-
-    #[test]
-    fn a_log_file_that_cannot_be_watched_ends_watching_the_old_one() {
+    fn a_missing_parent_ends_watching_the_old_log() {
         let directory = TempDir::new().unwrap();
         let state = state_for(&directory.path().join("timelog.txt"));
         let old_calls = watch(&state);
-        // A path that names no file.
-        state.lock().settings.log_file = Some(directory.path().join(".."));
+        state.lock().settings.log_file = Some(directory.path().join("missing/other.txt"));
         let _calls = watch(&state);
+        assert!(!state.has_log_watcher());
         assert_eq!(
             old_calls.recv_timeout(ARRIVAL),
             Err(RecvTimeoutError::Disconnected)
@@ -696,10 +692,16 @@ mod tests {
                 assert_eq!(error.line, Some(4));
             }
             assert!(state.lock().active_log_path().is_err());
-            state.watch_log(|| panic!("blocked watcher emitted an event"));
-            assert!(state.watcher.lock().unwrap().is_none());
             let errors = [
-                commands::log_view_at(&state, &LogViewRequest::default(), now).unwrap_err(),
+                commands::log_view_at(
+                    &state,
+                    &LogViewRequest {
+                        refresh: true,
+                        ..Default::default()
+                    },
+                    now,
+                )
+                .unwrap_err(),
                 commands::add_entry_at(
                     &state,
                     "Review",
@@ -733,7 +735,8 @@ mod tests {
             for rejected in errors {
                 assert_eq!(*rejected.message, error);
             }
-            assert!(state.lock_cache().is_none());
+            assert!(!state.has_log_watcher());
+            assert!(!state.has_log_cache());
             assert!(!directory.path().join("report.txt").exists());
             for log in [&explicit, &default] {
                 assert_eq!(fs::read(log).unwrap(), log_bytes);

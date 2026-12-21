@@ -1,23 +1,15 @@
 //! Watching the log file for changes, made by this program or any other.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
+use std::path::Path;
 use std::time::Duration;
 
 use notify_debouncer_mini::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
-use same_file::Handle;
 
 /// Changes in quick succession are reported once, this long after them.
 const DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// How often it is looked at where the log file is, as that may change without
-/// a change in a folder that is watched.
-const LOCATE_EVERY: Duration = Duration::from_secs(2);
 
 /// Whether the files of this system are told apart by case. Windows and macOS
 /// report a name as it is on disk, which may differ in case from the one a path
@@ -26,166 +18,61 @@ const FILES_IGNORE_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Watches a log file until it is dropped. The callback is dropped soon after,
 /// not necessarily before the drop returns.
-pub struct LogWatcher {
-    /// Dropping it tells the thread to end. The thread is not waited for: it may
-    /// be stuck in a call to a file system that does not answer, and the drop
-    /// happens while the settings of the app are being changed.
-    _stop: Sender<()>,
-}
+pub type LogWatcher = Debouncer<RecommendedWatcher>;
 
-type Callback<F> = Arc<Mutex<F>>;
-
-/// Calls `on_change`, on a thread of the watcher, when the file at `path` has
-/// been written to, created, removed or replaced. Reading it is no change.
-///
-/// The folder of the file is watched, not the file itself, as editors often
-/// replace a file by renaming another one onto it. If the path is a link, the
-/// folder of the file it leads to is watched as well.
-///
-/// What is watched is looked at again every few seconds. If the folders have
-/// changed, for example because one was removed and made again, because one has
-/// appeared or because a link points elsewhere, they are watched anew and
-/// `on_change` is called, as the log may have changed meanwhile.
+/// Watch directories so replacing the log by rename is visible too. Resolve
+/// links once per explicit refresh. A dangling link can still be replaced.
 ///
 /// # Errors
 ///
-/// Fails if `path` names no file or a folder it is in cannot be watched. A
-/// folder that is not there is no failure; it is watched once it is.
+/// Fails if the path names no file or a directory cannot be watched.
 pub fn watch_log(path: &Path, on_change: impl Fn() + Send + 'static) -> notify::Result<LogWatcher> {
-    if path.file_name().is_none() {
-        return Err(notify::Error::generic("the path names no file"));
-    }
-    let on_change = Arc::new(Mutex::new(on_change));
-    let place = Place::find(path);
-    let debouncer = watch_place(&place, &on_change)?;
-    let (stop, stopped) = mpsc::channel();
-    let path = path.to_path_buf();
-    thread::Builder::new()
-        .name("log watcher".into())
-        .spawn(move || keep_watching(&path, place, debouncer, &on_change, &stopped))
-        .map_err(notify::Error::io)?;
-    Ok(LogWatcher { _stop: stop })
-}
-
-/// Where a log file is, as far as watching it is concerned.
-#[derive(PartialEq, Eq)]
-struct Place {
-    /// The folders that are there, to be watched, each with what tells it from
-    /// another folder at the same path.
-    folders: Vec<(PathBuf, Handle)>,
-    /// The names the file has: the one in the path, and the one of the file a
-    /// link leads to.
-    names: Vec<OsString>,
-}
-
-impl Place {
-    /// Looks where the file at `path` is, which must name a file.
-    fn find(path: &Path) -> Self {
-        let mut folders = vec![folder_of(path).to_path_buf()];
-        let mut names: Vec<OsString> = path
-            .file_name()
-            .map(OsStr::to_os_string)
-            .into_iter()
-            .collect();
-        if let Ok(real) = fs::canonicalize(path) {
-            folders.extend(real.parent().map(Path::to_path_buf));
-            names.extend(real.file_name().map(OsStr::to_os_string));
-        }
-        names.sort();
-        names.dedup();
-        let mut found: Vec<(PathBuf, Handle)> = Vec::new();
-        for folder in folders {
-            // A folder that is not there cannot be opened.
-            if let Ok(handle) = Handle::from_path(&folder)
-                && found.iter().all(|(_, other)| *other != handle)
-            {
-                found.push((folder, handle));
-            }
-        }
-        Self {
-            folders: found,
-            names,
+    let name = path
+        .file_name()
+        .ok_or_else(|| notify::Error::generic("the path names no file"))?;
+    let folder = fs::canonicalize(folder_of(path)).map_err(notify::Error::io)?;
+    let mut folders = vec![folder.as_path()];
+    let target = fs::canonicalize(path).ok();
+    let mut files = vec![folder.join(name)];
+    if let Some(target) = target.as_deref()
+        && target != files[0]
+        && let Some(target_name) = target.file_name()
+    {
+        let parent = folder_of(target);
+        if same_file::is_same_file(&folder, parent).map_err(notify::Error::io)? {
+            // Both names will be reported under the one subscribed directory.
+            files.push(folder.join(target_name));
+        } else {
+            folders.push(parent);
+            files.push(target.to_path_buf());
         }
     }
-}
 
-/// Whether `name` is one of the `names` of a log file.
-fn is_log(names: &[OsString], name: &OsStr) -> bool {
-    names
-        .iter()
-        .any(|own| same_name(own, name, FILES_IGNORE_CASE))
-}
-
-/// Starts watching the folders of `place`; none if there are none.
-fn watch_place<F: Fn() + Send + 'static>(
-    place: &Place,
-    on_change: &Callback<F>,
-) -> notify::Result<Option<Debouncer<RecommendedWatcher>>> {
-    if place.folders.is_empty() {
-        return Ok(None);
-    }
-    let names = place.names.clone();
-    let on_change = Arc::clone(on_change);
-    // As configured by default, the debouncer leaves out events for opening and
-    // reading files. Reading the log after a change would count as the next
-    // change otherwise, and so on without end.
+    // The default debouncer excludes reads, so reloading cannot trigger a loop.
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| match result {
         Ok(DebouncedEventBatch::Events(events)) => {
             if events.iter().any(|event| {
-                event
-                    .path
-                    .file_name()
-                    .is_some_and(|name| is_log(&names, name))
+                files.iter().any(|file| {
+                    same_name(file.as_os_str(), event.path.as_os_str(), FILES_IGNORE_CASE)
+                })
             }) {
-                call(&on_change);
+                on_change();
             }
         }
         // Events have been lost, and one of them may have been about the log.
-        Ok(DebouncedEventBatch::Rescan) => call(&on_change),
-        // The kinds of batches may grow.
+        Ok(DebouncedEventBatch::Rescan) => on_change(),
         Ok(_) => {}
         Err(error) => log::warn!("Watching the log file failed: {error}"),
     })?;
-    for (folder, _) in &place.folders {
+    for folder in folders {
         debouncer
             .watcher()
             .watch(folder, RecursiveMode::NonRecursive)?;
     }
-    Ok(Some(debouncer))
+    Ok(debouncer)
 }
 
-fn call<F: Fn()>(on_change: &Callback<F>) {
-    // A panic in the callback leaves nothing to be repaired here.
-    (on_change.lock().unwrap_or_else(PoisonError::into_inner))();
-}
-
-/// Watches anew whenever the place of the log file at `path` has changed, until
-/// `stopped` is closed.
-fn keep_watching<F: Fn() + Send + 'static>(
-    path: &Path,
-    mut place: Place,
-    mut _watching: Option<Debouncer<RecommendedWatcher>>,
-    on_change: &Callback<F>,
-    stopped: &Receiver<()>,
-) {
-    while stopped.recv_timeout(LOCATE_EVERY) == Err(RecvTimeoutError::Timeout) {
-        let found = Place::find(path);
-        if found == place {
-            continue;
-        }
-        // The old watching goes after the new one has started. A failure is
-        // reported once and not tried again before the place changes again.
-        _watching = watch_place(&found, on_change)
-            .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
-            .ok()
-            .flatten();
-        place = found;
-        // The log may have changed while nobody was watching.
-        call(on_change);
-    }
-}
-
-/// Whether `left` and `right` name the same file in a folder, given whether the
+/// Whether `left` and `right` name the same file, given whether the
 /// files of the system are told apart by case.
 fn same_name(left: &OsStr, right: &OsStr, ignore_case: bool) -> bool {
     left == right
@@ -239,13 +126,7 @@ mod tests {
         if let Some(content) = content {
             fs::write(&log, content).unwrap();
         }
-        let (sender, calls) = channel();
-        // The receiver may be gone while the watcher is still at work.
-        let watcher = watch_log(&log, move || {
-            let _ = sender.send(());
-        })
-        .unwrap();
-        settle(&calls);
+        let (watcher, calls) = watch_path(&log);
         Watched {
             watcher,
             directory,
@@ -375,19 +256,14 @@ mod tests {
         let log = directory.path().join("timelog.txt");
         let subfolder = directory.path().join("old");
         fs::create_dir(&subfolder).unwrap();
-        let (sender, calls) = channel();
-        let _watcher = watch_log(&log, move || {
-            let _ = sender.send(());
-        })
-        .unwrap();
-        settle(&calls);
+        let (_watcher, calls) = watch_path(&log);
         fs::write(subfolder.join("timelog.txt"), LINE).unwrap();
         assert_not_called(&calls);
         fs::write(&log, LINE).unwrap();
         assert_called(&calls);
     }
 
-    /// Starts watching `log`, which may be neither a file nor in a folder yet.
+    /// Starts watching `log` and drains any initial events.
     fn watch_path(log: &Path) -> (LogWatcher, Receiver<()>) {
         let (sender, calls) = channel();
         let watcher = watch_log(log, move || {
@@ -417,72 +293,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn follows_a_link_that_is_pointed_at_another_folder() {
-        let directory = TempDir::new().unwrap();
-        let first = directory.path().join("first");
-        let second = directory.path().join("second");
-        fs::create_dir(&first).unwrap();
-        fs::create_dir(&second).unwrap();
-        fs::write(first.join("real.txt"), LINE).unwrap();
-        fs::write(second.join("real.txt"), LINE).unwrap();
-        let log = directory.path().join("timelog.txt");
-        std::os::unix::fs::symlink(first.join("real.txt"), &log).unwrap();
+    fn ignores_crossed_link_and_target_names() {
+        let linked = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let target = elsewhere.path().join("real.txt");
+        fs::write(&target, LINE).unwrap();
+        let log = linked.path().join("timelog.txt");
+        std::os::unix::fs::symlink(&target, &log).unwrap();
         let (_watcher, calls) = watch_path(&log);
-        fs::remove_file(&log).unwrap();
-        std::os::unix::fs::symlink(second.join("real.txt"), &log).unwrap();
-        assert_called(&calls);
-        settle(&calls);
-        append(&second.join("real.txt"));
+        fs::write(elsewhere.path().join("timelog.txt"), LINE).unwrap();
+        fs::write(linked.path().join("real.txt"), LINE).unwrap();
+        assert_not_called(&calls);
+        append(&target);
         assert_called(&calls);
     }
 
     #[cfg(unix)]
     #[test]
-    fn notifies_on_changes_of_a_file_that_a_link_comes_to_point_at_later() {
-        let directory = TempDir::new().unwrap();
-        let elsewhere = directory.path().join("elsewhere");
-        let target = elsewhere.join("real.txt");
-        let log = directory.path().join("timelog.txt");
-        // The link leads nowhere yet, as the folder of the file is not there.
+    fn watches_both_names_in_one_folder() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("real.txt");
+        fs::write(&target, LINE).unwrap();
+        let log = dir.path().join("timelog.txt");
         std::os::unix::fs::symlink(&target, &log).unwrap();
         let (_watcher, calls) = watch_path(&log);
-        fs::create_dir(&elsewhere).unwrap();
-        fs::write(&target, LINE).unwrap();
-        assert_called(&calls);
-        settle(&calls);
         append(&target);
         assert_called(&calls);
-    }
-
-    #[test]
-    fn notifies_when_a_folder_that_is_not_there_appears_with_the_log() {
-        let directory = TempDir::new().unwrap();
-        let folder = directory.path().join("gtimelog");
-        let log = folder.join("timelog.txt");
-        let (_watcher, calls) = watch_path(&log);
-        fs::create_dir(&folder).unwrap();
-        fs::write(&log, LINE).unwrap();
-        assert_called(&calls);
         settle(&calls);
-        append(&log);
-        assert_called(&calls);
-    }
-
-    #[test]
-    fn notifies_on_changes_in_a_folder_that_was_removed_and_made_again() {
-        let directory = TempDir::new().unwrap();
-        let folder = directory.path().join("gtimelog");
-        fs::create_dir(&folder).unwrap();
-        let log = folder.join("timelog.txt");
-        fs::write(&log, LINE).unwrap();
-        let (_watcher, calls) = watch_path(&log);
-        fs::remove_dir_all(&folder).unwrap();
-        settle(&calls);
-        fs::create_dir(&folder).unwrap();
-        fs::write(&log, LINE).unwrap();
-        assert_called(&calls);
-        settle(&calls);
-        append(&log);
+        fs::remove_file(log).unwrap();
         assert_called(&calls);
     }
 
@@ -498,17 +336,16 @@ mod tests {
     #[test]
     fn dropping_the_watcher_does_not_wait_for_a_callback_that_is_busy() {
         let directory = TempDir::new().unwrap();
-        let folder = directory.path().join("gtimelog");
+        let log = directory.path().join("timelog.txt");
         let (entered, inside) = channel();
         let (release, held) = channel::<()>();
-        let watcher = watch_log(&folder.join("timelog.txt"), move || {
+        let watcher = watch_log(&log, move || {
             let _ = entered.send(());
             // Busy for longer than the drop may take.
             let _ = held.recv_timeout(Duration::from_secs(5));
         })
         .unwrap();
-        // The watcher finds the folder, and the callback is called and stays in.
-        fs::create_dir(&folder).unwrap();
+        fs::write(&log, LINE).unwrap();
         inside.recv_timeout(ARRIVAL).expect("no call");
         let start = Instant::now();
         drop(watcher);
