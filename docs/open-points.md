@@ -46,7 +46,8 @@ without a new decision.
 - OP-010 (2026-12-10): installs of downloaded release files are not checked.
 - OP-018, macOS part (2026-12-10): shortcuts are not checked on macOS. Windows is accepted.
 - OP-027 (2026-12-10): no native alternative to the isolated startup recipe is verified.
-- OP-004 (2026-12-21) remains open for native file watching on Windows and macOS. Verify edits,
-  replacements, links, case-only differences and recovery on focus or **Reload log** after a
-  directory or link changes. The [earlier Linux and Windows CI results](history/acceptance.md#file-watching-of-links-and-folders-2026-12-14)
-  cover the previous periodic recovery policy. Windows CI excluded links and case-only differences.
+- OP-004 (2026-12-21) remains closed by decision. File watching has not been verified natively
+  on Windows or macOS. This includes links, case-only differences and recovery on focus or
+  **Reload log** after a directory or link changes. The
+  [earlier Linux and Windows CI results](history/acceptance.md#file-watching-of-links-and-folders-2026-12-14)
+  cover periodic recovery. Windows CI excluded links and case-only differences.

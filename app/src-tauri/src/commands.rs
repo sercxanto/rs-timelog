@@ -7,7 +7,9 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use timelog_core::{AppendError, ParsedLog, virtual_day};
-use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
+use timelog_file::{
+    AppendFileError, LogFileStatus, WriteOutcome, append_entry, log_file_status, read_log,
+};
 
 use crate::dto::{
     AboutLinkView, AddEntryResult, CommandError, FirstStartChoice, LogView, LogViewRequest,
@@ -94,9 +96,8 @@ pub(crate) fn log_view_with_events(
     let path = config.active_log_path()?;
     if request.refresh {
         state.replace_watcher(&path, move || emit(crate::LOG_CHANGED_EVENT));
-        state.clear_cache();
     }
-    // First, as finishing an interrupted rewrite changes what is read below.
+    // Settle an interrupted rewrite before using the log.
     let archive_interrupted = config
         .settings
         .archive
@@ -106,6 +107,10 @@ pub(crate) fn log_view_with_events(
         state.clear_cache();
         read_error(&path, &error)
     })?;
+    // Removal may be visible before the notification, or with no watcher.
+    if request.refresh || status != LogFileStatus::Exists {
+        state.clear_cache();
+    }
     state
         .with_log(&path, |cache| {
             let mut view = build_log_view(
@@ -276,6 +281,7 @@ pub(crate) fn add_entry_at(
         };
         CommandError::failed(message)
     })?;
+    state.clear_cache();
     // Nothing may be appended to a log file that archiving has left in a state
     // only the user can judge. Only while archiving is on: without it, appending
     // does exactly what it always did.
@@ -283,7 +289,6 @@ pub(crate) fn add_entry_at(
         archive::guard_append(&config, &path)?;
     }
     let vm = config.settings.virtual_midnight;
-    state.clear_cache();
     let not_synced = match append_entry(&path, now, text, vm) {
         Ok(()) => None,
         Err(error) => Some(append_error(&path, error)?),
@@ -691,6 +696,45 @@ mod tests {
     }
 
     #[test]
+    fn missing_file_or_folder_empties_cached_search_and_suggestions() {
+        for missing in [LogFileStatusView::Missing, LogFileStatusView::FolderMissing] {
+            let dir = TempDir::new().unwrap();
+            let folder = dir.path().join("logs");
+            let path = folder.join("timelog.txt");
+            fs::create_dir(&folder).unwrap();
+            fs::write(&path, LOG).unwrap();
+            let state = AppState::new(config(path.clone()));
+            let search = || {
+                log_view_at(
+                    &state,
+                    &LogViewRequest {
+                        query: "Mail".into(),
+                        ..Default::default()
+                    },
+                    at(26, 12, 0),
+                )
+                .unwrap()
+            };
+            assert_eq!(search().totals.work_minutes, 45);
+            assert_eq!(crate::input::suggestions(&state, "Mail").unwrap().len(), 1);
+            if missing == LogFileStatusView::Missing {
+                fs::remove_file(&path).unwrap();
+            } else {
+                fs::rename(&folder, dir.path().join("moved")).unwrap();
+            }
+            let view = search();
+            assert_eq!(view.log_file_status, missing);
+            assert_eq!(view.totals.work_minutes, 0);
+            assert!(entries(&view).is_empty());
+            assert!(
+                crate::input::suggestions(&state, "Mail")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn cached_search_rereads_only_on_refresh() {
         let (_dir, path) = log_file();
         fs::write(
@@ -859,6 +903,66 @@ mod tests {
         assert_eq!(view_of(&config, None, dec_8).unwrap().archive_due, None);
         // The file is not touched by looking.
         assert!(fs::read_to_string(&path).unwrap().starts_with("2026-09-01"));
+    }
+
+    fn unreadable_interrupted_log() -> (TempDir, AppState) {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, LOG.as_bytes());
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        (dir, state)
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_before_search() {
+        let (_dir, state) = unreadable_interrupted_log();
+        let request = LogViewRequest {
+            query: "Mail".into(),
+            ..Default::default()
+        };
+        let error = log_view_at(&state, &request, at(26, 12, 0)).unwrap_err();
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_when_append_is_blocked() {
+        let (_dir, state) = unreadable_interrupted_log();
+        let error = add_entry_at(&state, "Review", || at(26, 12, 0), read_log).unwrap_err();
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_on_dismissal() {
+        let (_dir, state) = unreadable_interrupted_log();
+        assert!(archive::dismiss_interruption(&state).is_err());
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn recovery_before_rewrite_uses_the_log_that_matched_the_backup() {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        fs::write(&path, "").unwrap();
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, LOG.as_bytes());
+        let view = log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert_eq!(view.archive_interrupted, None);
+        assert_eq!(view.totals.work_minutes, 45);
+    }
+
+    #[test]
+    fn interrupted_rewrite_shows_the_actual_log_beside_the_warning() {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, b"");
+        let view = log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert!(view.archive_interrupted.is_some());
+        assert!(entries(&view).is_empty());
     }
 
     #[test]

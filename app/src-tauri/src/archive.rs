@@ -103,8 +103,7 @@ pub(crate) fn archive_preview_at(
     })
 }
 
-/// Moves the entries of the months that are due out of the log file, and reads
-/// it again.
+/// Moves the entries of the months that are due and invalidates the display cache.
 #[tauri::command(async)]
 pub fn archive_old_entries(state: State<'_, AppState>) -> Result<ArchiveResultView, CommandError> {
     archive_old_entries_at(&state, now())
@@ -208,6 +207,7 @@ pub(crate) fn dismiss_interruption(state: &AppState) -> Result<(), CommandError>
     let failed = |error: io::Error| CommandError::failed(io_error(&target.dir, &error));
     // Only a note that needs the user is removed. Looking first also settles
     // what can be settled, and leaves the note of another log file alone.
+    state.clear_cache();
     match recover_archiving(&target.log, &target.dir) {
         Ok(Recovery::NeedsUser { .. }) => {
             dismiss_interrupted_archiving(&target.dir).map_err(failed)
@@ -303,14 +303,10 @@ pub(crate) fn guard_append(config: &Config, log: &Path) -> Result<(), CommandErr
 /// A failure to look is logged and shown as no interruption: appending, which
 /// looks too, is where it is reported.
 pub(crate) fn interrupted_backup(state: &AppState, config: &Config, log: &Path) -> Option<String> {
-    match settle(config, log) {
+    let backup = match settle(config, log) {
+        Ok(Recovery::Clean) => return None,
         Ok(Recovery::NeedsUser { backup }) => Some(backup.display().to_string()),
-        // The log file is not what the cache holds, if a rewrite was finished.
-        Ok(Recovery::Finished) => {
-            state.clear_cache();
-            None
-        }
-        Ok(Recovery::Clean | Recovery::NotStarted) => None,
+        Ok(Recovery::Finished | Recovery::NotStarted) => None,
         Err((dir, error)) => {
             log::warn!(
                 "Could not look for an interrupted archiving in {}: {error}",
@@ -318,7 +314,11 @@ pub(crate) fn interrupted_backup(state: &AppState, config: &Config, log: &Path) 
             );
             None
         }
-    }
+    };
+    // Recovery may have seen a different or unreadable log. Let the view
+    // read it again even if only the archive directory was inaccessible.
+    state.clear_cache();
+    backup
 }
 
 /// What archiving would move out of `log` as of `today`, by the valid entries.
