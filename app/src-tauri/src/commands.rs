@@ -97,10 +97,12 @@ pub(crate) fn log_view_at(
         .then(|| archive::interrupted_backup(state, &config, &path))
         .flatten();
     if request.refresh {
-        let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
-        state.store_log(path.clone(), log);
+        state.clear_cache();
     }
-    let status = log_file_status(&path).map_err(|error| read_error(&path, &error))?;
+    let status = log_file_status(&path).map_err(|error| {
+        state.clear_cache();
+        read_error(&path, &error)
+    })?;
     state
         .with_log(&path, |cache| {
             let mut view = build_log_view(
@@ -278,23 +280,18 @@ pub(crate) fn add_entry_at(
         archive::guard_append(&config, &path)?;
     }
     let vm = config.settings.virtual_midnight;
-    // Whether the entry is in the file, however it ended.
+    state.clear_cache();
     let not_synced = match append_entry(&path, now, text, vm) {
         Ok(()) => None,
         Err(error) => Some(append_error(&path, error)?),
     };
     let mut warnings = Vec::new();
-    match read(&path) {
-        Ok(log) => state.store_log(path, log),
-        Err(error) => {
-            // The next view must read again instead of showing the pre-append log.
-            state.clear_cache();
-            warnings.push(
-                MessageView::new(Code::AppendWrittenNotReread)
-                    .with_path(path.display())
-                    .with_detail(error),
-            );
-        }
+    if let Err(error) = state.reread_log(&path, read) {
+        warnings.push(
+            MessageView::new(Code::AppendWrittenNotReread)
+                .with_path(path.display())
+                .with_detail(error),
+        );
     }
     if let Some(warning) = not_synced {
         warnings.push(warning);
@@ -519,6 +516,49 @@ mod tests {
                 average
             );
         }
+    }
+
+    #[test]
+    fn failed_refresh_does_not_serve_old_search_results() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+        let view = |request| log_view_at(&state, &request, at(26, 10, 0));
+        view(LogViewRequest::default()).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let refresh = view(LogViewRequest {
+            refresh: true,
+            ..Default::default()
+        });
+        assert_eq!(refresh.unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+        let search = || {
+            view(LogViewRequest {
+                query: "Review".into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(search().unwrap_err().message.code, Code::ReadLog);
+        fs::remove_dir(&path).unwrap();
+        fs::write(
+            &path,
+            "2026-11-26 08:00: arrived\n2026-11-26 08:15: Review\n",
+        )
+        .unwrap();
+        assert_eq!(search().unwrap().totals.work_minutes, 15);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_status_discards_cache() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+        let view = || log_view_at(&state, &LogViewRequest::default(), at(26, 10, 0));
+        view().unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert_eq!(view().unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
     }
 
     #[test]

@@ -10,7 +10,6 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 use timelog_core::{DateRange, ReportRange, render_report, virtual_day};
-use timelog_file::read_log;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::commands::{now, parse_date, read_error};
@@ -55,7 +54,9 @@ pub(crate) fn report_at(
             ReportRange::Custom(DateRange { first, last })
         }
     };
-    let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
+    let log = state
+        .read_fresh(&path)
+        .map_err(|error| read_error(&path, &error))?;
     let report = render_report(
         &log.entries,
         range,
@@ -256,6 +257,30 @@ mod tests {
             previous_log_path: None,
             first_start: None,
         })
+    }
+
+    #[test]
+    fn failed_report_discards_cache() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("timelog.txt");
+        fs::write(&path, "").unwrap();
+        let state = state(dir.path(), path.clone());
+        state.with_log(&path, |_| ()).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let result = report_at(
+            &state,
+            ReportRequest {
+                range: ReportRangeView::Period {
+                    period: crate::dto::PeriodView::Day,
+                    date: None,
+                },
+                style: None,
+            },
+            now(),
+        );
+        assert_eq!(result.unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
     }
 
     #[test]
