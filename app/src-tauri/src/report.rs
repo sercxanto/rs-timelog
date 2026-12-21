@@ -48,10 +48,9 @@ pub(crate) fn report_at(
             let first = parse_date(&first)?;
             let last = parse_date(&last)?;
             if first > last {
-                return Err(CommandError::io(
-                    "The report end date must be on or after its start date.",
-                    MessageView::new(Code::ReportInvalidRange),
-                ));
+                return Err(CommandError::failed(MessageView::new(
+                    Code::ReportInvalidRange,
+                )));
             }
             ReportRange::Custom(DateRange { first, last })
         }
@@ -65,12 +64,7 @@ pub(crate) fn report_at(
         &settings.name,
         config.language(),
     )
-    .map_err(|error| {
-        CommandError::io(
-            error.to_string(),
-            MessageView::new(Code::ReportInvalidRange),
-        )
-    })?;
+    .map_err(|_| CommandError::failed(MessageView::new(Code::ReportInvalidRange)))?;
     Ok(ReportView {
         text: report.text,
         suggested_file_name: report.suggested_file_name,
@@ -80,10 +74,7 @@ pub(crate) fn report_at(
 #[tauri::command(async)]
 pub fn copy_report(app: AppHandle, text: String) -> Result<(), CommandError> {
     app.clipboard().write_text(text).map_err(|error| {
-        CommandError::io(
-            format!("Could not copy the report: {error}"),
-            MessageView::new(Code::ReportCopy).with_detail(error),
-        )
+        CommandError::failed(MessageView::new(Code::ReportCopy).with_detail(error))
     })
 }
 
@@ -116,19 +107,13 @@ pub async fn save_report(
     })
     .await
     .map_err(|error| {
-        CommandError::io(
-            format!("Could not open the save dialog: {error}"),
-            MessageView::new(Code::ReportDialog).with_detail(error),
-        )
+        CommandError::failed(MessageView::new(Code::ReportDialog).with_detail(error))
     })?;
     let path = dialog
         .map(|file| file.into_path())
         .transpose()
         .map_err(|error| {
-            CommandError::io(
-                format!("Could not use the chosen file: {error}"),
-                MessageView::new(Code::ReportUseFile).with_detail(error),
-            )
+            CommandError::failed(MessageView::new(Code::ReportUseFile).with_detail(error))
         })?;
     export_report(&state, path, &report.text)
 }
@@ -146,25 +131,20 @@ pub(crate) fn export_report(
     let config = state.lock();
     let active_log = config.active_log_path()?;
     let failed = |error: io::Error| {
-        CommandError::io(
-            format!("Could not save {}: {error}", path.display()),
+        CommandError::failed(
             MessageView::new(Code::ReportSave)
                 .with_path(path.display())
                 .with_detail(error),
         )
     };
-    let file_name = path.file_name().ok_or_else(|| {
-        CommandError::io(
-            "Choose a file name for the report.",
-            MessageView::new(Code::ReportMissingFileName),
-        )
-    })?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| CommandError::failed(MessageView::new(Code::ReportMissingFileName)))?;
     let folder = fs::canonicalize(parent_folder(&path)).map_err(&failed)?;
     let destination = folder.join(file_name);
 
     if is_log_path(&destination, active_log).map_err(&failed)? {
-        return Err(CommandError::io(
-            "Choose a different file name. The report cannot be saved as the log file.",
+        return Err(CommandError::failed(
             MessageView::new(Code::ReportPathIsLog).with_path(path.display()),
         ));
     }
@@ -172,10 +152,7 @@ pub(crate) fn export_report(
     temp.write_all(text.as_bytes()).map_err(&failed)?;
     temp.persist_noclobber(&destination).map_err(|error| {
         if error.error.kind() == io::ErrorKind::AlreadyExists {
-            CommandError::io(
-                format!("{} already exists. Choose a new file name.", path.display()),
-                MessageView::new(Code::ReportPathExists).with_path(path.display()),
-            )
+            CommandError::failed(MessageView::new(Code::ReportPathExists).with_path(path.display()))
         } else {
             failed(error.error)
         }

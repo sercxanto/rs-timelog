@@ -1,5 +1,6 @@
 /** Everything the user interface asks of the Rust side. */
 
+import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -48,8 +49,7 @@ export function getLogView(request: LogViewRequest): Promise<LogView> {
 }
 
 /**
- * Appends an entry ending now to the log file and returns the view of today, or
- * what is wrong although the entry was added. Rejects if it was not added, or
+ * Returns warnings after adding the entry. Rejects if it was not added or
  * may not have been (`maybeWritten`).
  */
 export function addEntry(text: string): Promise<AddEntryResult> {
@@ -134,7 +134,7 @@ export function openArchiveFolder(): Promise<void> {
 
 /** The version of the app, as built. */
 export function getAppVersion(): Promise<string> {
-  return invoke('app_version')
+  return getVersion()
 }
 
 /** Opens a link of the About dialog in the default browser. */

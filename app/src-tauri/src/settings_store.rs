@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 use timelog_core::Settings;
 use timelog_core::settings::{LogPathError, log_file_issue_field};
 
-use crate::dto::{MessageCode as Code, MessageView, PreferenceFailure};
+use crate::dto::{MessageCode as Code, MessageView};
 
 /// What reading the settings file gave.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +22,7 @@ pub enum SettingsLoad {
     /// The settings of the file.
     Loaded(Settings),
     /// There is a file, but it cannot be used; says why.
-    Invalid(PreferenceFailure),
+    Invalid(MessageView),
 }
 
 /// Reads the settings file at `path`, which is left as it is in every case.
@@ -47,12 +47,9 @@ pub(crate) fn read_document(path: &Path) -> (SettingsLoad, Option<SettingsDocume
 
 pub(crate) fn read_failure(path: &Path, error: &io::Error) -> SettingsLoad {
     SettingsLoad::Invalid(specific_issue(error).cloned().unwrap_or_else(|| {
-        PreferenceFailure {
-            message: format!("{}: {error}", path.display()),
-            localized: MessageView::new(Code::SettingsRead)
-                .with_path(path.display())
-                .with_detail(error),
-        }
+        MessageView::new(Code::SettingsRead)
+            .with_path(path.display())
+            .with_detail(error)
     }))
 }
 
@@ -60,7 +57,7 @@ pub(crate) fn log_path_issue(
     error: LogPathError,
     path: &Path,
     settings: Option<&Path>,
-) -> PreferenceFailure {
+) -> MessageView {
     let code = match error {
         LogPathError::NotUnicode => Code::LogPathNotUnicode,
         LogPathError::ControlCharacters => Code::LogPathControl,
@@ -71,51 +68,53 @@ pub(crate) fn log_path_issue(
     } else {
         path.display().to_string()
     };
-    let mut localized = MessageView::new(code)
+    let mut message = MessageView::new(code)
         .with_field("log-file")
         .with_value(value);
-    let mut message = format!("{error}: {path:?}");
     if let Some(settings) = settings {
-        localized = localized.with_path(settings.display());
-        message = format!("{}: {message}", settings.display());
+        message = message.with_path(settings.display());
     }
-    PreferenceFailure { message, localized }
+    message
 }
 
-pub(crate) fn specific_issue(error: &io::Error) -> Option<&PreferenceFailure> {
-    error.get_ref()?.downcast_ref()
+#[derive(Debug)]
+struct SettingsIssue(MessageView);
+
+impl Display for SettingsIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.0)
+    }
+}
+
+impl std::error::Error for SettingsIssue {}
+
+pub(crate) fn specific_issue(error: &io::Error) -> Option<&MessageView> {
+    Some(&error.get_ref()?.downcast_ref::<SettingsIssue>()?.0)
 }
 
 fn parse_settings(path: &Path, content: &str) -> io::Result<Settings> {
     if let Some(field) = log_file_issue_field(content) {
-        return Err(invalid_issue(PreferenceFailure {
-            message: format!(
-                "{}: ambiguous or unreadable log setting {field}",
-                path.display()
-            ),
-            localized: MessageView::new(Code::SettingsLogFileUnclear)
+        return Err(invalid_issue(
+            MessageView::new(Code::SettingsLogFileUnclear)
                 .with_path(path.display())
                 .with_field(field),
-        }));
+        ));
     }
     let settings = Settings::from_toml(content).map_err(|error| {
         let span = error.span();
         let field = span.as_ref().and_then(|span| field_at(content, span.start));
-        let mut localized = if let Some(field) = field {
+        let mut message = if let Some(field) = field {
             MessageView::new(Code::SettingsInvalidField).with_field(field)
         } else {
             MessageView::new(Code::SettingsInvalidDocument)
         };
-        localized.line = span.map(|span| {
+        message.line = span.map(|span| {
             1 + content.as_bytes()[..span.start]
                 .iter()
                 .filter(|&&byte| byte == b'\n')
                 .count()
         });
-        invalid_issue(PreferenceFailure {
-            message: format!("{}: {error}", path.display()),
-            localized: localized.with_path(path.display()).with_detail(error),
-        })
+        invalid_issue(message.with_path(path.display()).with_detail(error))
     })?;
     if let Some(log) = &settings.log_file {
         timelog_core::settings::resolve_override(log, &dirs::home_dir().unwrap_or_default())
@@ -166,8 +165,8 @@ pub struct SettingsDocument {
     original: Option<Snapshot>,
 }
 
-fn invalid_issue(issue: PreferenceFailure) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, issue)
+fn invalid_issue(issue: MessageView) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, SettingsIssue(issue))
 }
 
 fn invalid(error: impl Display) -> io::Error {
@@ -314,14 +313,9 @@ impl SettingsDocument {
     fn conflict(&self) -> io::Error {
         io::Error::new(
             io::ErrorKind::AlreadyExists,
-            PreferenceFailure {
-                message: format!(
-                    "{} changed; reload settings before saving",
-                    self.path.display()
-                ),
-                localized: MessageView::new(Code::PreferenceConflict)
-                    .with_path(self.path.display()),
-            },
+            SettingsIssue(
+                MessageView::new(Code::PreferenceConflict).with_path(self.path.display()),
+            ),
         )
     }
 }
@@ -340,22 +334,16 @@ fn same_existing_file(settings: &Path, log: &Path) -> io::Result<bool> {
     same_file::is_same_file(settings, log)
 }
 
-fn alias_failure(settings: &Path, log: &Path) -> PreferenceFailure {
-    PreferenceFailure {
-        message: format!(
-            "settings and log refer to the same file: {}",
-            settings.display()
-        ),
-        localized: MessageView::new(Code::SettingsLogAlias)
-            .with_field("log-file")
-            .with_path(settings.display())
-            .with_value(log.display().to_string()),
-    }
+fn alias_failure(settings: &Path, log: &Path) -> MessageView {
+    MessageView::new(Code::SettingsLogAlias)
+        .with_field("log-file")
+        .with_path(settings.display())
+        .with_value(log.display().to_string())
 }
 
 /// Reading or opening settings only needs to reject known aliases. An
 /// inaccessible log must still allow changing the settings to use another.
-pub(crate) fn existing_alias(settings: &Path, log: &Path) -> Option<PreferenceFailure> {
+pub(crate) fn existing_alias(settings: &Path, log: &Path) -> Option<MessageView> {
     (settings == log || same_existing_file(settings, log).unwrap_or(false))
         .then(|| alias_failure(settings, log))
 }
@@ -585,14 +573,11 @@ mod tests {
         let (_dir, path) = settings_file(b"hours = 7\n");
         let doc = SettingsDocument::open(&path).unwrap();
         fs::write(&path, [0xff]).unwrap();
-        let error = doc
-            .save(&changed(), &test_env(&path))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("reload") && error.contains(path.to_str().unwrap()),
-            "{error}"
-        );
+        let error = doc.save(&changed(), &test_env(&path)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        let issue = specific_issue(&error).unwrap();
+        assert_eq!(issue.code, Code::PreferenceConflict);
+        assert_eq!(issue.path.as_deref(), path.to_str());
         assert_eq!(fs::read(&path).unwrap(), [0xff]);
         #[cfg(unix)]
         {
@@ -600,14 +585,11 @@ mod tests {
             let doc = SettingsDocument::open(&path).unwrap();
             fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink("absent", &path).unwrap();
-            let error = doc
-                .save(&changed(), &test_env(&path))
-                .unwrap_err()
-                .to_string();
-            assert!(
-                error.contains("reload") && error.contains(path.to_str().unwrap()),
-                "{error}"
-            );
+            let error = doc.save(&changed(), &test_env(&path)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            let issue = specific_issue(&error).unwrap();
+            assert_eq!(issue.code, Code::PreferenceConflict);
+            assert_eq!(issue.path.as_deref(), path.to_str());
             assert_eq!(fs::read_link(path).unwrap(), Path::new("absent"));
         }
     }
@@ -641,12 +623,11 @@ mod tests {
         let SettingsLoad::Invalid(message) = load(&path) else {
             panic!("the file was not reported as invalid");
         };
-        // The message names the file and shows the offending line.
-        assert!(
-            message.message.contains(path.to_str().unwrap()),
-            "{message}"
-        );
-        assert!(message.message.contains("hours = \"x\""), "{message}");
+        assert_eq!(message.code, Code::SettingsInvalidField);
+        assert_eq!(message.field.as_deref(), Some("hours"));
+        assert_eq!(message.line, Some(2));
+        assert_eq!(message.path.as_deref(), path.to_str());
+        assert!(message.detail.unwrap().contains("hours = \"x\""));
         assert_eq!(fs::read(&path).unwrap(), content);
         assert_eq!(names(directory.path()), ["settings.toml"]);
     }
@@ -668,10 +649,9 @@ mod tests {
         let SettingsLoad::Invalid(message) = load(&path) else {
             panic!("the directory was not reported as invalid");
         };
-        assert!(
-            message.message.contains(path.to_str().unwrap()),
-            "{message}"
-        );
+        assert_eq!(message.code, Code::SettingsRead);
+        assert_eq!(message.path.as_deref(), path.to_str());
+        assert!(message.detail.is_some());
     }
 
     #[test]

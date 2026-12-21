@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { copyReport, getReport, saveReport } from '../api'
 import { LanguageContext } from '../i18n'
-import { deferred } from '../testData'
+import { commandError, deferred } from '../testData'
 import { ReportDialog } from './ReportDialog'
 
 vi.mock('../api', () => ({
@@ -109,16 +109,14 @@ describe('ReportDialog', () => {
     expect(button('Copy').disabled).toBe(true)
     expect(button('Save…').disabled).toBe(true)
 
-    vi.mocked(getReport).mockRejectedValueOnce({
-      message: 'The first date is after the last date.',
-    })
+    vi.mocked(getReport).mockRejectedValueOnce(commandError('reportInvalidRange'))
     fireEvent.change(first, { target: { value: '2026-11-30' } })
     expect(getReport).toHaveBeenLastCalledWith({
       range: { kind: 'custom', first: '2026-11-30', last: '2026-11-29' },
       style: 'categorized',
     })
     expect((await dialog().findByRole('alert')).textContent).toBe(
-      'The first date is after the last date.',
+      'The report end date must be on or after its start date.',
     )
     expect(button('Copy').disabled).toBe(true)
     expect(button('Save…').disabled).toBe(true)
@@ -127,9 +125,9 @@ describe('ReportDialog', () => {
   it('shows_save_errors_and_returns_to_the_preview_after_canceling', async () => {
     const { user, opener } = setup()
     await user.click(opener)
-    vi.mocked(saveReport).mockRejectedValueOnce({ message: 'Could not save the report.' })
+    vi.mocked(saveReport).mockRejectedValueOnce(commandError('reportSave', { path: '/report' }))
     await user.click(button('Save…'))
-    expect(dialog().getByRole('alert').textContent).toBe('Could not save the report.')
+    expect(dialog().getByRole('alert').textContent).toBe('Could not save /report.')
 
     vi.mocked(saveReport).mockResolvedValueOnce(false)
     await user.click(button('Save…'))

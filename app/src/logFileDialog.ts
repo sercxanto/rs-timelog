@@ -2,7 +2,7 @@
 
 import { open } from '@tauri-apps/plugin-dialog'
 import { getDesktopPlatform } from './api'
-import type { Catalog } from './i18n'
+import { commandMessage, type Catalog } from './i18n'
 
 /**
  * Lets the user pick an existing file as the log file; null if they cancel.
@@ -38,11 +38,8 @@ export async function chooseArchiveFolder(text: Catalog): Promise<string | null>
  * that the user can confirm it; null for any other failure.
  */
 export function unrelatedLogPath(error: unknown): string | null {
-  const failure =
-    typeof error === 'object' && error !== null && 'failure' in error ? error.failure : error
-  if (typeof failure !== 'object' || failure === null || !('localized' in failure)) return null
-  const localized = failure.localized as { code?: unknown; path?: unknown } | null
-  return localized?.code === 'unrelatedLogFile' && typeof localized.path === 'string'
-    ? localized.path
+  const message = commandMessage(error)
+  return message?.code === 'unrelatedLogFile' && typeof message.path === 'string'
+    ? message.path
     : null
 }

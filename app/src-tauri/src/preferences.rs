@@ -1,9 +1,6 @@
 //! A dialog edits the settings document it opened. Configuration and append
 //! share one lock so an append sees one complete, durably published choice.
-use crate::dto::{
-    MessageCode as Code, MessageView, PreferenceError, PreferenceFailure, PreferenceValues,
-    Preferences,
-};
+use crate::dto::{CommandError, MessageCode as Code, MessageView, PreferenceValues, Preferences};
 use crate::settings_store::{self, SettingsDocument, SettingsLoad};
 use crate::state::{AppState, Config, resolve_archive_dir, resolve_log_path, with_system_env};
 use chrono::NaiveTime;
@@ -41,24 +38,19 @@ impl From<&Settings> for PreferenceValues {
     }
 }
 
-impl From<io::Error> for PreferenceError {
+impl From<io::Error> for CommandError {
     fn from(error: io::Error) -> Self {
-        let failure = |code| {
-            crate::settings_store::specific_issue(&error)
+        let message = |code| {
+            settings_store::specific_issue(&error)
                 .cloned()
-                .unwrap_or_else(|| PreferenceFailure {
-                    localized: MessageView::new(code).with_detail(&error),
-                    message: error.to_string(),
-                })
+                .unwrap_or_else(|| MessageView::new(code).with_detail(&error))
         };
         match error.kind() {
-            io::ErrorKind::AlreadyExists => {
-                Self::Conflict(Box::new(failure(Code::PreferenceConflict)))
-            }
+            io::ErrorKind::AlreadyExists => Self::conflict(message(Code::PreferenceConflict)),
             io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-                Self::Validation(Box::new(failure(Code::PreferenceValidation)))
+                Self::failed(message(Code::PreferenceValidation))
             }
-            _ => Self::Io(Box::new(failure(Code::PreferenceIo))),
+            _ => Self::failed(message(Code::PreferenceIo)),
         }
     }
 }
@@ -68,13 +60,11 @@ impl PreferenceValues {
     ///
     /// An empty archive folder means none, as in the settings file. Whether the
     /// folder can be used is not looked at: archiving says so when it runs.
-    fn into_settings(self) -> Result<Settings, PreferenceError> {
+    fn into_settings(self) -> Result<Settings, CommandError> {
         let invalid_midnight = || {
-            PreferenceError::Validation(Box::new(PreferenceFailure {
-                message: "virtual-midnight must be HH:MM".into(),
-                localized: MessageView::new(Code::PreferenceInvalidMidnight)
-                    .with_field("virtual-midnight"),
-            }))
+            CommandError::failed(
+                MessageView::new(Code::PreferenceInvalidMidnight).with_field("virtual-midnight"),
+            )
         };
         let midnight = NaiveTime::parse_from_str(&self.virtual_midnight, "%H:%M")
             .map_err(|_| invalid_midnight())?;
@@ -82,12 +72,11 @@ impl PreferenceValues {
             return Err(invalid_midnight());
         }
         if timelog_core::settings::valid_archive_months(self.archive_months).is_none() {
-            return Err(PreferenceError::Validation(Box::new(PreferenceFailure {
-                message: "archive-months must be a whole number between 1 and 99".into(),
-                localized: MessageView::new(Code::PreferenceValidation)
+            return Err(CommandError::failed(
+                MessageView::new(Code::PreferenceValidation)
                     .with_field("archive-months")
                     .with_value(self.archive_months.to_string()),
-            })));
+            ));
         }
         Ok(Settings {
             hours: self.hours,
@@ -154,7 +143,7 @@ fn save_config(
     revision: u32,
     changes: PreferenceValues,
     confirm_unrelated: bool,
-) -> Result<Preferences, PreferenceError> {
+) -> Result<Preferences, CommandError> {
     let mut config = state.lock();
     let mut session = state
         .preferences
@@ -165,18 +154,16 @@ fn save_config(
         .as_ref()
         .filter(|_| config.is_ready() && session.revision == revision)
     else {
-        return Err(PreferenceError::Conflict(Box::new(PreferenceFailure {
-            message: format!("Reload {} before saving", config.settings_path.display()),
-            localized: MessageView::new(Code::PreferenceConflict)
-                .with_path(config.settings_path.display()),
-        })));
+        return Err(CommandError::conflict(
+            MessageView::new(Code::PreferenceConflict).with_path(config.settings_path.display()),
+        ));
     };
     let settings = changes.into_settings()?;
     if let Some(issue) = config.settings_alias() {
-        return Err(PreferenceError::Conflict(Box::new(issue)));
+        return Err(CommandError::conflict(issue));
     }
     document.check_current()?;
-    with_system_env(|env| -> Result<_, PreferenceError> {
+    with_system_env(|env| -> Result<_, CommandError> {
         check_unrelated_log(&config, &settings, env, confirm_unrelated)?;
         crate::settings_store::ensure_distinct(
             &config.settings_path,
@@ -206,7 +193,7 @@ fn check_unrelated_log(
     settings: &Settings,
     env: &Env,
     confirm_unrelated: bool,
-) -> Result<(), PreferenceError> {
+) -> Result<(), CommandError> {
     let path = resolve_log_path(settings, env);
     // Saving reports a path it refuses more precisely, such as the settings file
     // itself or an invalid name, so a path that cannot be compared is left to it.
@@ -219,10 +206,9 @@ fn check_unrelated_log(
     {
         return Ok(());
     }
-    Err(PreferenceError::Validation(Box::new(PreferenceFailure {
-        message: format!("{} contains no log entries", path.display()),
-        localized: MessageView::new(Code::UnrelatedLogFile).with_path(path.display()),
-    })))
+    Err(CommandError::failed(
+        MessageView::new(Code::UnrelatedLogFile).with_path(path.display()),
+    ))
 }
 
 fn read_preferences_config(state: &AppState, reload: bool) -> Option<Preferences> {
@@ -267,7 +253,7 @@ fn save(
     changes: PreferenceValues,
     confirm_unrelated: bool,
     emit: impl Fn(&'static str) + Send + 'static,
-) -> Result<Preferences, PreferenceError> {
+) -> Result<Preferences, CommandError> {
     let applied = save_config(state, revision, changes, confirm_unrelated)?;
     crate::watch_log_events(state, emit);
     Ok(applied)
@@ -301,7 +287,7 @@ pub fn save_preferences(
     expected_revision: u32,
     changes: PreferenceValues,
     confirm_unrelated: Option<bool>,
-) -> Result<Preferences, PreferenceError> {
+) -> Result<Preferences, CommandError> {
     let applied = save(
         &state,
         expected_revision,
@@ -322,6 +308,50 @@ pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dto::CommandErrorKind;
+
+    #[test]
+    fn a_stale_revision_requires_reloading_the_settings() {
+        let dir = TempDir::new().unwrap();
+        let state = state_with_log(&dir, "log.txt", "");
+        let opened = open(&state);
+        let saved = save_config(&state, opened.revision, opened.values.clone()).unwrap();
+        let error = save_config(&state, opened.revision, opened.values).unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Conflict);
+        assert_eq!(error.message.code, Code::PreferenceConflict);
+        assert_eq!(error.message.path, Some(saved.settings_path));
+    }
+
+    #[test]
+    fn settings_io_errors_keep_the_cause_and_distinguish_conflicts() {
+        for (kind, expected, code) in [
+            (
+                io::ErrorKind::AlreadyExists,
+                CommandErrorKind::Conflict,
+                Code::PreferenceConflict,
+            ),
+            (
+                io::ErrorKind::InvalidInput,
+                CommandErrorKind::Failed,
+                Code::PreferenceValidation,
+            ),
+            (
+                io::ErrorKind::InvalidData,
+                CommandErrorKind::Failed,
+                Code::PreferenceValidation,
+            ),
+            (
+                io::ErrorKind::PermissionDenied,
+                CommandErrorKind::Failed,
+                Code::PreferenceIo,
+            ),
+        ] {
+            let error = CommandError::from(io::Error::new(kind, "cause"));
+            assert_eq!(error.kind, expected);
+            assert_eq!(error.message.code, code);
+            assert_eq!(error.message.detail.as_deref(), Some("cause"));
+        }
+    }
 
     fn open(state: &AppState) -> Preferences {
         read_preferences_config(state, false).unwrap()
@@ -331,7 +361,7 @@ mod tests {
         state: &AppState,
         revision: u32,
         values: PreferenceValues,
-    ) -> Result<Preferences, PreferenceError> {
+    ) -> Result<Preferences, CommandError> {
         super::save_config(state, revision, values, false)
     }
     use std::fs;
@@ -465,9 +495,9 @@ mod tests {
             draft.archive_months = months;
             let error = save_config(&state, opened.revision, draft).unwrap_err();
             let json = serde_json::to_value(error).unwrap();
-            assert_eq!(json["kind"], "validation", "{months}");
-            assert_eq!(json["failure"]["localized"]["code"], "preferenceValidation");
-            assert_eq!(json["failure"]["localized"]["field"], "archive-months");
+            assert_eq!(json["kind"], "failed", "{months}");
+            assert_eq!(json["message"]["code"], "preferenceValidation");
+            assert_eq!(json["message"]["field"], "archive-months");
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
         }
         for months in [1, 99] {
@@ -536,8 +566,8 @@ mod tests {
             draft.log_file = Some(invalid);
             let error = save_config(&app, opened.revision, draft).unwrap_err();
             let json = serde_json::to_value(error).unwrap();
-            assert_eq!(json["kind"], "validation");
-            let message = &json["failure"]["localized"];
+            assert_eq!(json["kind"], "failed");
+            let message = &json["message"];
             assert_eq!(message["code"], code);
             assert_eq!(message["field"], "log-file");
             assert_eq!(message["path"], path.to_str().unwrap());
@@ -683,10 +713,12 @@ mod tests {
             } else {
                 fs::write(&path, [0xff]).unwrap();
             }
-            assert!(matches!(
-                save_config(&state, prefs.revision, prefs.values),
-                Err(PreferenceError::Conflict(_))
-            ));
+            assert_eq!(
+                save_config(&state, prefs.revision, prefs.values)
+                    .unwrap_err()
+                    .kind,
+                CommandErrorKind::Conflict
+            );
         }
     }
 
@@ -700,10 +732,12 @@ mod tests {
         let prefs = open(&state);
         fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(dir.path().join("missing"), &path).unwrap();
-        assert!(matches!(
-            save_config(&state, prefs.revision, prefs.values),
-            Err(PreferenceError::Conflict(_))
-        ));
+        assert_eq!(
+            save_config(&state, prefs.revision, prefs.values)
+                .unwrap_err()
+                .kind,
+            CommandErrorKind::Conflict
+        );
     }
 
     #[cfg(unix)]
@@ -721,7 +755,9 @@ mod tests {
         }
         let failed = save_config(&state, prefs.revision, prefs.values.clone());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(matches!(failed, Err(PreferenceError::Io(_))), "{failed:?}");
+        let error = failed.unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::PreferenceIo);
         save_config(&state, prefs.revision, prefs.values).unwrap();
     }
     #[test]
@@ -743,10 +779,12 @@ mod tests {
             assert!(state.lock().settings_error.is_some());
             assert!(!state.has_log_cache());
             assert!(!state.has_log_watcher());
-            assert!(matches!(
-                save_config(&state, initial.revision, initial.values),
-                Err(PreferenceError::Conflict(_))
-            ));
+            assert_eq!(
+                save_config(&state, initial.revision, initial.values)
+                    .unwrap_err()
+                    .kind,
+                CommandErrorKind::Conflict
+            );
             assert!(crate::input::suggestions(&state, "Review").is_err());
             assert!(
                 crate::commands::open_active_log(&state, |_| { panic!("opened the old log") })
@@ -773,7 +811,7 @@ mod tests {
             panic!("opened the log through the settings alias")
         })
         .unwrap_err();
-        assert_eq!(error.localized.code, Code::SettingsLogAlias);
+        assert_eq!(error.message.code, Code::SettingsLogAlias);
 
         with_system_env(|env| {
             let retry = crate::commands::retry_config(&state, env, || panic!("import"));
@@ -786,7 +824,7 @@ mod tests {
             panic!("opened the log through the settings alias after retry")
         })
         .unwrap_err();
-        assert_eq!(error.localized.code, Code::SettingsLogAlias);
+        assert_eq!(error.message.code, Code::SettingsLogAlias);
         assert_eq!(fs::read_to_string(log).unwrap(), log_bytes);
         assert_eq!(fs::read_to_string(path).unwrap(), log_bytes);
     }
@@ -833,10 +871,8 @@ mod tests {
         fs::hard_link(&log, &path).unwrap();
 
         let error = save_config(&state, opened.revision, opened.values).unwrap_err();
-        let PreferenceError::Conflict(failure) = error else {
-            panic!("expected a conflict, got {error:?}");
-        };
-        assert_eq!(failure.localized.code, Code::SettingsLogAlias);
+        assert_eq!(error.kind, CommandErrorKind::Conflict);
+        assert_eq!(error.message.code, Code::SettingsLogAlias);
         assert_eq!(fs::read_to_string(path).unwrap(), bytes);
         assert_eq!(fs::read_to_string(log).unwrap(), bytes);
     }
@@ -849,10 +885,12 @@ mod tests {
         let initial = open(&state);
         fs::remove_file(&path).unwrap();
 
-        assert!(matches!(
-            save_config(&state, initial.revision, initial.values),
-            Err(PreferenceError::Conflict(_))
-        ));
+        assert_eq!(
+            save_config(&state, initial.revision, initial.values)
+                .unwrap_err()
+                .kind,
+            CommandErrorKind::Conflict
+        );
         assert!(state.lock().is_ready());
         assert!(read_preferences(&state, true, |_| {}).is_none());
         assert!(state.lock().active_log_path().is_err());
@@ -1012,12 +1050,9 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(
-            report::export_report(&state, Some(b.clone()), "export")
-                .unwrap_err()
-                .message
-                .contains("log file")
-        );
+        let error = report::export_report(&state, Some(b.clone()), "export").unwrap_err();
+        assert_eq!(error.message.code, Code::ReportPathIsLog);
+        assert_eq!(error.message.path.as_deref(), b.to_str());
 
         writeln!(
             fs::OpenOptions::new().append(true).open(&b).unwrap(),
@@ -1068,10 +1103,12 @@ mod tests {
         let applied = save_config(&state, rev, changes.clone()).unwrap();
         assert_eq!(state.log_path(), b);
         fs::write(&path, "hours = 7\n").unwrap();
-        assert!(matches!(
-            save_config(&state, applied.revision, changes),
-            Err(PreferenceError::Conflict(_))
-        ));
+        assert_eq!(
+            save_config(&state, applied.revision, changes)
+                .unwrap_err()
+                .kind,
+            CommandErrorKind::Conflict
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "hours = 7\n");
     }
 
@@ -1084,15 +1121,11 @@ mod tests {
         AppState::new(Config::load(path))
     }
 
-    fn unrelated_refusal(result: Result<Preferences, PreferenceError>) -> MessageView {
-        match result {
-            Err(PreferenceError::Validation(failure))
-                if failure.localized.code == Code::UnrelatedLogFile =>
-            {
-                failure.localized
-            }
-            other => panic!("not refused as unrelated: {other:?}"),
-        }
+    fn unrelated_refusal(result: Result<Preferences, CommandError>) -> MessageView {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind, CommandErrorKind::Failed);
+        assert_eq!(error.message.code, Code::UnrelatedLogFile);
+        *error.message
     }
 
     #[test]
@@ -1175,11 +1208,9 @@ mod tests {
         };
 
         let refusal = check_unrelated_log(&state.lock(), &back, &env, false).unwrap_err();
-        let PreferenceError::Validation(failure) = refusal else {
-            panic!("not a validation failure");
-        };
-        assert_eq!(failure.localized.code, Code::UnrelatedLogFile);
-        assert_eq!(failure.localized.path, Some(default.display().to_string()));
+        assert_eq!(refusal.kind, CommandErrorKind::Failed);
+        assert_eq!(refusal.message.code, Code::UnrelatedLogFile);
+        assert_eq!(refusal.message.path.as_deref(), default.to_str());
         check_unrelated_log(&state.lock(), &back, &env, true).unwrap();
     }
 
@@ -1241,10 +1272,8 @@ mod tests {
         }
 
         // Saving reports the file as it did before, without asking.
-        if let Err(PreferenceError::Validation(failure)) =
-            save_config(&state, opened.revision, changes)
-        {
-            assert_ne!(failure.localized.code, Code::UnrelatedLogFile);
+        if let Err(error) = save_config(&state, opened.revision, changes) {
+            assert_ne!(error.message.code, Code::UnrelatedLogFile);
         }
     }
 }

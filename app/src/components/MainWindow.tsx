@@ -623,9 +623,7 @@ function LogWindow({
       )}
       {addProblem && (
         <p role="alert" className="banner banner-error">
-          {typeof addProblem === 'string'
-            ? addProblem
-            : addProblem.map((warning) => localizeMessage(warning, language)).join('\n')}
+          {addProblem.map((warning) => localizeMessage(warning, language)).join('\n')}
         </p>
       )}
       {listenError && (

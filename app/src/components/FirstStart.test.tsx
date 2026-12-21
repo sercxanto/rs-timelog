@@ -4,7 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { describe, expect, it, vi } from 'vitest'
 import { completeFirstStart } from '../api'
 import type { FirstStartInfo } from '../bindings/FirstStartInfo'
-import { deferred, firstStartInfo } from '../testData'
+import { commandError, deferred, firstStartInfo } from '../testData'
 import { FirstStart } from './FirstStart'
 
 vi.mock('../api')
@@ -32,9 +32,8 @@ function choices() {
 /** How the first start refuses the file at `path` as unrelated to a time log. */
 function unrelated(path: string) {
   return {
-    kind: 'io',
-    message: `${path} contains no log entries`,
-    localized: { code: 'unrelatedLogFile', path, value: null, detail: null, field: null },
+    kind: 'failed',
+    message: { code: 'unrelatedLogFile', path, value: null, detail: null, field: null },
   }
 }
 
@@ -147,10 +146,12 @@ describe('FirstStart', () => {
 
   it('stays_with_the_message_when_it_fails_and_can_be_tried_again', async () => {
     const { user, onDone } = setup({ candidates: [OLD] })
-    const failure = { kind: 'io', message: 'Could not save the settings to /c/settings.toml' }
+    const failure = commandError('firstStartSaveSettings', { path: '/c/settings.toml' })
     vi.mocked(completeFirstStart).mockRejectedValueOnce(failure)
     await user.click(continueButton())
-    expect(screen.getByRole('alert').textContent).toBe(failure.message)
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not save the settings to /c/settings.toml.',
+    )
     expect(onDone).not.toHaveBeenCalled()
     expect(choices()).toEqual([`* Use ${OLD}`, `Create new file at ${XDG}`])
 

@@ -5,8 +5,4 @@ import type { MessageView } from "./MessageView";
 /**
  * Why a command failed.
  */
-export type CommandError = { kind: CommandErrorKind, 
-/**
- * Says what happened, ready to be shown.
- */
-message: string, localized: MessageView, };
+export type CommandError = { kind: CommandErrorKind, message: MessageView, };

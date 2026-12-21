@@ -192,8 +192,6 @@ describe('App', () => {
 
     await act(async () =>
       writing.resolve({
-        view: null,
-        problem: null,
         warnings: [
           {
             code: 'appendWrittenNotSynced',
@@ -249,8 +247,8 @@ describe('App', () => {
     ['IPC connection failed', 'IPC connection failed'],
     [
       {
-        message: 'Could not open the settings file.',
-        localized: {
+        kind: 'failed',
+        message: {
           code: 'firstStartOpenSettings',
           path: '/config/settings.toml',
           detail: null,

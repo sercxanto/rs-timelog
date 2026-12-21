@@ -7,29 +7,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Everything the main window shows about one virtual day.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DayView {
-    /// The day shown, as `YYYY-MM-DD`.
-    pub date: String,
-    /// The day before, as `YYYY-MM-DD`.
-    pub prev_date: String,
-    /// The day after, as `YYYY-MM-DD`.
-    pub next_date: String,
-    /// Whether the day shown is the current virtual day.
-    pub is_today: bool,
-    /// The log file the view was read from.
-    pub log_path: String,
-    /// Whether that file is there.
-    pub log_file_status: LogFileStatusView,
-    /// The entries of the day in the order of time.
-    pub entries: Vec<DayEntryView>,
-    /// Findings about the whole log file, not only about this day.
-    pub diagnostics: Vec<DiagnosticView>,
-}
-
 /// The requested selection in the main window.
 #[derive(Debug, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -290,11 +267,7 @@ impl From<ReportStyleView> for timelog_core::ReportStyle {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AddEntryResult {
-    /// The view of the day the entry belongs to. `None` if the entry was added
-    /// but the log file could not be read again afterwards.
-    pub view: Option<DayView>,
-    /// What is wrong although the entry is in the file, ready to be shown.
-    pub problem: Option<String>,
+    /// What is wrong although the entry is in the file, ready to be localized.
     pub warnings: Vec<MessageView>,
 }
 
@@ -621,18 +594,28 @@ impl MessageView {
 #[ts(export)]
 pub struct CommandError {
     pub kind: CommandErrorKind,
-    /// Says what happened, ready to be shown.
-    pub message: String,
-    pub localized: Box<MessageView>,
+    pub message: Box<MessageView>,
 }
 
 impl CommandError {
-    /// A failure of the sort [`CommandErrorKind::Io`].
-    pub fn io(message: impl Into<String>, localized: MessageView) -> Self {
+    pub fn failed(message: MessageView) -> Self {
         Self {
-            kind: CommandErrorKind::Io,
-            message: message.into(),
-            localized: Box::new(localized),
+            kind: CommandErrorKind::Failed,
+            message: Box::new(message),
+        }
+    }
+
+    pub fn maybe_written(message: MessageView) -> Self {
+        Self {
+            kind: CommandErrorKind::MaybeWritten,
+            message: Box::new(message),
+        }
+    }
+
+    pub fn conflict(message: MessageView) -> Self {
+        Self {
+            kind: CommandErrorKind::Conflict,
+            message: Box::new(message),
         }
     }
 }
@@ -642,16 +625,12 @@ impl CommandError {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum CommandErrorKind {
-    /// There is nothing but whitespace to enter.
-    EmptyText,
-    /// The text to enter does not fit on one line.
-    ContainsLineBreak,
-    /// A file could not be read or written, or another failure outside the
-    /// entry text. When an entry was being added, nothing of it was written.
-    Io,
-    /// Adding the entry failed while writing, and some or all of it may be in
-    /// the file.
+    /// The command failed. For an entry being added, nothing of it was written.
+    Failed,
+    /// Adding the entry failed while writing. Some or all of it may be in the file.
     MaybeWritten,
+    /// Settings changed since the dialog read them. Reload before saving.
+    Conflict,
 }
 
 /// One entry of the list of suggestions for what is typed.
@@ -770,31 +749,6 @@ pub struct Preferences {
     pub status: SettingsStatusView,
     pub unknown_keys: Vec<String>,
 }
-
-#[derive(Debug, Serialize, TS)]
-#[serde(tag = "kind", content = "failure", rename_all = "camelCase")]
-#[ts(export)]
-pub enum PreferenceError {
-    Validation(Box<PreferenceFailure>),
-    Conflict(Box<PreferenceFailure>),
-    Io(Box<PreferenceFailure>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct PreferenceFailure {
-    pub message: String,
-    pub localized: MessageView,
-}
-
-impl std::fmt::Display for PreferenceFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for PreferenceFailure {}
 
 #[derive(Debug, Serialize, TS)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]

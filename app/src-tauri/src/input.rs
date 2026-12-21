@@ -162,6 +162,7 @@ fn totals_view(totals: &Totals) -> TotalsView {
 
 #[cfg(test)]
 mod tests {
+    use crate::dto::MessageCode as Code;
     use std::fs;
     use std::path::Path;
 
@@ -238,12 +239,12 @@ mod tests {
         // A directory cannot be read as a file.
         let directory = TempDir::new().unwrap();
         let state = state_for(directory.path());
-        let start = format!("Could not read {}: ", directory.path().display());
         for error in [
             suggestions(&state, "Ma").unwrap_err(),
             history_step(&state, "", 0, 1).unwrap_err(),
         ] {
-            assert!(error.message.starts_with(&start), "{}", error.message);
+            assert_eq!(error.message.code, Code::ReadLog);
+            assert_eq!(error.message.path.as_deref(), directory.path().to_str());
         }
     }
 
@@ -340,7 +341,8 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, expected);
-        assert_eq!(error.message, "not a date: \"tomorrow\"");
+        assert_eq!(error.message.code, Code::InvalidDate);
+        assert_eq!(error.message.value.as_deref(), Some("tomorrow"));
     }
 
     #[test]
@@ -395,7 +397,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let state = state_for(directory.path());
         let error = footer_at(&state, "2026-11-26", "", at(2026, 11, 26, 10, 0)).unwrap_err();
-        let start = format!("Could not read {}: ", directory.path().display());
-        assert!(error.message.starts_with(&start), "{}", error.message);
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert_eq!(error.message.path.as_deref(), directory.path().to_str());
     }
 }

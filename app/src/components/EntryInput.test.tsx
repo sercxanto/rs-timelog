@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { browseHistory, getSuggestions } from '../api'
 import type { SuggestionView } from '../bindings/SuggestionView'
-import { deferred } from '../testData'
+import { commandError, deferred } from '../testData'
 import { useEntryDraft } from '../useEntryDraft'
 import { EntryInput } from './EntryInput'
 
@@ -78,19 +78,23 @@ describe('EntryInput', () => {
   })
 
   it('keeps_text_when_submit_fails', async () => {
-    const failure = { kind: 'io', message: 'Could not save the entry to /logs/timelog.txt' }
+    const failure = commandError('appendNotWritten', { path: '/logs/timelog.txt' })
     const { user, field, onSubmit } = setup(vi.fn<Submit>().mockRejectedValue(failure))
     await user.type(field, 'Mail{Enter}')
     expect(onSubmit).toHaveBeenCalledOnce()
     expect(field.value).toBe('Mail')
-    expect(screen.getByRole('alert').textContent).toBe(failure.message)
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not save the entry to /logs/timelog.txt. Nothing was written. You can try again.',
+    )
     expect(document.activeElement).toBe(field)
   })
 
   it('removes_the_error_once_a_submit_succeeds', async () => {
     const onSubmit = vi
       .fn<Submit>()
-      .mockRejectedValueOnce({ kind: 'io', message: 'disk full' })
+      .mockRejectedValueOnce(
+        commandError('appendNotWritten', { path: '/logs/timelog.txt', detail: 'disk full' }),
+      )
       .mockResolvedValue(undefined)
     const { user, field } = setup(onSubmit)
     await user.type(field, 'Mail{Enter}')
@@ -199,9 +203,13 @@ describe('EntryInput', () => {
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
     expect(field.value).toBe('')
-    await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
+    await act(async () =>
+      pending.reject(
+        commandError('appendNotWritten', { path: '/logs/timelog.txt', detail: 'disk full' }),
+      ),
+    )
     expect(field.value).toBe('Mail')
-    expect(screen.getByRole('alert').textContent).toBe('disk full')
+    expect(screen.getByRole('alert').textContent).toContain('disk full')
     expect(document.activeElement).toBe(field)
   })
 
@@ -210,7 +218,11 @@ describe('EntryInput', () => {
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
     await user.type(field, 'Next')
-    await act(async () => pending.reject({ kind: 'io', message: 'disk full' }))
+    await act(async () =>
+      pending.reject(
+        commandError('appendNotWritten', { path: '/logs/timelog.txt', detail: 'disk full' }),
+      ),
+    )
     expect(field.value).toBe('Next')
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('disk full')
@@ -223,11 +235,11 @@ describe('EntryInput', () => {
     const { user, field } = setup(vi.fn<Submit>().mockReturnValue(pending.promise))
     await user.type(field, 'Mail{Enter}')
     await user.type(field, 'Next')
-    const message = 'Part of it may be in the file now: look at its end before trying again.'
-    await act(async () => pending.reject({ kind: 'maybeWritten', message }))
+    const failure = commandError('appendMaybeWritten', { path: '/log' }, 'maybeWritten')
+    await act(async () => pending.reject(failure))
     expect(field.value).toBe('Next')
     const alert = screen.getByRole('alert')
-    expect(alert.textContent).toContain(message)
+    expect(alert.textContent).toContain('Some or all of it may have been written.')
     expect(alert.textContent).toContain('Maybe not added: Mail')
     expect(alert.textContent).not.toContain('Not added')
   })
@@ -566,13 +578,17 @@ describe('EntryInput', () => {
     })
 
     it('leaves_the_error_of_a_submit_standing', async () => {
-      const onSubmit = vi.fn<Submit>().mockRejectedValue({ kind: 'io', message: 'disk full' })
+      const onSubmit = vi
+        .fn<Submit>()
+        .mockRejectedValue(
+          commandError('appendNotWritten', { path: '/logs/timelog.txt', detail: 'disk full' }),
+        )
       const { user, field } = setup(onSubmit)
       await user.type(field, 'Mail{Enter}')
       await user.paste('a\nb')
       expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
         refusal,
-        'disk full',
+        expect.stringContaining('disk full'),
       ])
     })
   })

@@ -121,9 +121,8 @@ describe('ArchiveDialog', () => {
     const { user, onArchived, onFailed, onClose } = setup()
     await dialog().findByText(/34,120 entries/)
     vi.mocked(archiveOldEntries).mockRejectedValue({
-      kind: 'io',
-      message: 'raw English',
-      localized: {
+      kind: 'failed',
+      message: {
         code: 'archiveOverlap',
         path: '/logs/archive/2026/timelog_2026-09.txt',
         value: '2026-09-30 10:00 / 2026-09-01 08:00',
@@ -148,9 +147,8 @@ describe('ArchiveDialog', () => {
 
   it('shows why the preview cannot be had and cannot archive', async () => {
     vi.mocked(getArchivePreview).mockRejectedValue({
-      kind: 'io',
-      message: 'off',
-      localized: {
+      kind: 'failed',
+      message: {
         code: 'archiveDisabled',
         path: null,
         value: null,

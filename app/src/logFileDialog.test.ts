@@ -2,7 +2,6 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDesktopPlatform } from './api'
 import type { CommandError } from './bindings/CommandError'
-import type { PreferenceError } from './bindings/PreferenceError'
 import { catalogFor } from './i18n'
 import { chooseLogFile, unrelatedLogPath } from './logFileDialog'
 
@@ -45,7 +44,7 @@ describe('chooseLogFile', () => {
 describe('unrelatedLogPath', () => {
   const message = (code: 'unrelatedLogFile' | 'readLog') => ({
     code,
-    path: '/home/u/shopping.txt',
+    path: '/x',
     value: null,
     detail: null,
     field: null,
@@ -53,23 +52,14 @@ describe('unrelatedLogPath', () => {
 
   it('finds_the_path_of_a_command_error', () => {
     const error: CommandError = {
-      kind: 'io',
-      message: 'contains no log entries',
-      localized: message('unrelatedLogFile'),
+      kind: 'failed',
+      message: message('unrelatedLogFile'),
     }
-    expect(unrelatedLogPath(error)).toBe('/home/u/shopping.txt')
-  })
-
-  it('finds_the_path_of_a_preference_error', () => {
-    const error: PreferenceError = {
-      kind: 'validation',
-      failure: { message: 'contains no log entries', localized: message('unrelatedLogFile') },
-    }
-    expect(unrelatedLogPath(error)).toBe('/home/u/shopping.txt')
+    expect(unrelatedLogPath(error)).toBe('/x')
   })
 
   it('ignores_other_failures', () => {
-    const error: CommandError = { kind: 'io', message: 'x', localized: message('readLog') }
+    const error: CommandError = { kind: 'failed', message: message('readLog') }
     expect(unrelatedLogPath(error)).toBeNull()
     expect(unrelatedLogPath(new Error('x'))).toBeNull()
     expect(unrelatedLogPath(null)).toBeNull()
