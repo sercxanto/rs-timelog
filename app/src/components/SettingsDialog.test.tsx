@@ -115,28 +115,58 @@ it('keeps edits on a failed save and allows an explicit retry', async () => {
   expect(onClose).toHaveBeenCalledOnce()
 })
 
-it('marks the loaded value and draft on conflict until the user reloads', async () => {
-  vi.mocked(getPreferences).mockResolvedValue(preferences({ name: 'Loaded' }))
-  vi.mocked(savePreferences).mockRejectedValue(
-    commandError('preferenceConflict', { path: '/settings.toml' }, 'conflict'),
-  )
-  vi.mocked(reloadPreferences).mockResolvedValue(preferences({ name: 'On disk' }))
+it('keeps a conflicting draft through failed reload', async () => {
+  vi.mocked(getPreferences).mockResolvedValue(preferences({ archive: true }))
+  vi.mocked(savePreferences).mockRejectedValue(commandError('preferenceConflict', {}, 'conflict'))
+  vi.mocked(reloadPreferences)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(preferences({ name: 'On disk' }))
   const { user, dialog } = await setup()
   const name = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
-  await user.clear(name)
+  const months = dialog.getByRole<HTMLInputElement>('spinbutton', { name: 'Months to keep' })
+  const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+  const reload = dialog.getByRole('button', { name: 'Reload settings' })
   await user.type(name, 'My draft')
-  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await user.clear(months)
+  await user.type(months, '5')
+  function expectBlockedDraft() {
+    expect(dialog.queryByRole('table')).toBeNull()
+    expect(
+      dialog.getByText('Reload settings to discard this draft and open the current file.'),
+    ).toBeTruthy()
+    expect([name.value, months.value, save.disabled]).toEqual(['My draft', '5', true])
+  }
+  await user.click(save)
   expect(
     await dialog.findByText('Settings have changed. Reload settings before saving.'),
   ).toBeTruthy()
-  expect(dialog.getByText('Loaded settings')).toBeTruthy()
-  expect(dialog.getByText('Loaded')).toBeTruthy()
-  expect(dialog.getByText('Unsaved changes')).toBeTruthy()
-  expect(dialog.getByText('My draft')).toBeTruthy()
-  expect(name.value).toBe('My draft')
-  expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
-  await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
+  expectBlockedDraft()
+  await user.click(reload)
+  expect(dialog.getByRole('alert').textContent).toContain('offline')
+  expectBlockedDraft()
+  await user.click(reload)
   expect(name.value).toBe('On disk')
+  expect(save.disabled).toBe(false)
+})
+
+it('remembers the last picked path', async () => {
+  vi.mocked(open).mockResolvedValueOnce('/logs/b.txt').mockResolvedValueOnce(null)
+  vi.mocked(savePreferences).mockResolvedValue(preferences())
+  const { user, dialog } = await setup()
+  const custom = dialog.getByRole('radio', { name: 'Use a different log file' })
+  const choose = dialog.getByRole('button', { name: 'Choose file…' })
+  const save = dialog.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+  await user.click(custom)
+  expect(save.disabled).toBe(true)
+  await user.click(choose)
+  await user.click(dialog.getByRole('radio', { name: /Use default log file/ }))
+  await user.click(custom)
+  await user.click(choose)
+  await user.click(save)
+  expect(savePreferences).toHaveBeenCalledWith(
+    1,
+    expect.objectContaining({ logFile: '/logs/b.txt' }),
+  )
 })
 
 it('explains the Dock convention and preserves the existing tray setting on macOS', async () => {
@@ -500,34 +530,4 @@ it('changes nothing when the archive folder dialog is cancelled', async () => {
     1,
     expect.objectContaining({ archiveFolder: '/a/old' }),
   )
-})
-
-it('lists the archive fields in the summary of changes on conflict', async () => {
-  vi.mocked(open).mockResolvedValue('/x/archive')
-  vi.mocked(savePreferences).mockRejectedValue(
-    commandError('preferenceConflict', { path: '/settings.toml' }, 'conflict'),
-  )
-  const { user, dialog } = await setup()
-  await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
-  const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })
-  await user.clear(months)
-  await user.type(months, '5')
-  await user.click(dialog.getByRole('button', { name: 'Choose folder…' }))
-  await user.click(dialog.getByRole('button', { name: 'Save' }))
-  const row = (name: string) => within(dialog.getByRole('rowheader', { name }).closest('tr')!)
-  expect(
-    row('Archive old entries')
-      .getAllByRole('cell')
-      .map((c) => c.textContent),
-  ).toEqual(['Off', 'On'])
-  expect(
-    row('Months to keep')
-      .getAllByRole('cell')
-      .map((c) => c.textContent),
-  ).toEqual(['2', '5'])
-  expect(
-    row('Archive folder')
-      .getAllByRole('cell')
-      .map((c) => c.textContent),
-  ).toEqual(['Default folder: /logs/archive', '/x/archive'])
 })

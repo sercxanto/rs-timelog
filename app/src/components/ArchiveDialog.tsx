@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { archiveOldEntries, getArchivePreview } from '../api'
 import type { ArchivePreviewView } from '../bindings/ArchivePreviewView'
 import type { ArchiveResultView } from '../bindings/ArchiveResultView'
 import { localizedError, useLanguage, useTexts } from '../i18n'
+import { useDialogAction } from '../useDialogAction'
 import { Modal } from './Modal'
 
 /**
@@ -24,8 +25,7 @@ export function ArchiveDialog({
   const { archiveDialog: text } = useTexts()
   const [preview, setPreview] = useState<ArchivePreviewView | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [running, setRunning] = useState(false)
-  const busy = useRef(false)
+  const { busy, isRunning, run } = useDialogAction()
 
   useEffect(() => {
     let closed = false
@@ -43,24 +43,20 @@ export function ArchiveDialog({
   }, [language])
 
   function cancel() {
-    if (!busy.current) onClose()
+    if (!isRunning()) onClose()
   }
 
-  async function archive() {
-    if (busy.current) return
-    busy.current = true
-    setRunning(true)
-    setProblem(null)
-    try {
-      const result = await archiveOldEntries()
-      onArchived(result)
-    } catch (failure) {
-      setProblem(localizedError(failure, language))
-      onFailed()
-    } finally {
-      busy.current = false
-      setRunning(false)
-    }
+  function archive() {
+    return run(async () => {
+      setProblem(null)
+      try {
+        const result = await archiveOldEntries()
+        onArchived(result)
+      } catch (failure) {
+        setProblem(localizedError(failure, language))
+        onFailed()
+      }
+    })
   }
 
   return (
@@ -85,14 +81,14 @@ export function ArchiveDialog({
           <p>{text.folder(preview.folder)}</p>
         </>
       )}
-      <div className="archive-actions" aria-busy={running}>
-        <button type="button" data-initial-focus disabled={running} onClick={cancel}>
+      <div className="archive-actions" aria-busy={busy}>
+        <button type="button" data-initial-focus disabled={busy} onClick={cancel}>
           {text.cancel}
         </button>
         <button
           type="button"
           className="suggested-action"
-          disabled={running || preview?.kind !== 'due'}
+          disabled={busy || preview?.kind !== 'due'}
           onClick={() => void archive()}
         >
           {text.run}

@@ -82,7 +82,6 @@ export const de = {
   aboutLicense: 'Lizenz: Apache-2.0',
   about: 'Über rs-timelog',
   quit: 'rs-timelog beenden',
-  quitShortcut: 'Strg+Q',
   ctrlKey: 'Strg',
   keyboardShortcuts: 'Tastenkürzel',
   shortcutGroups: { navigation: 'Blättern', general: 'Allgemein' },
@@ -197,13 +196,9 @@ export const de = {
   logWillBeCreated: (path: string) => `Die Logdatei ${path} wird mit dem ersten Eintrag angelegt.`,
   preferences: {
     loading: 'Einstellungen werden geladen…',
-    loadedValues: 'Geladene Einstellungen',
-    draftValues: 'Ungespeicherte Änderungen',
     reloadDiscards:
       'Lade die Einstellungen neu, um diesen Entwurf zu verwerfen und die aktuelle Datei zu öffnen.',
     unset: 'Leer',
-    enabled: 'An',
-    disabled: 'Aus',
     noGoal: 'Gib 0 ein, um das jeweilige Ziel auszublenden.',
     hours: 'Arbeitszeit pro Tag (Stunden)',
     officeHours: 'Anwesenheit pro Tag (Stunden)',

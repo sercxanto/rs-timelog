@@ -5,9 +5,11 @@ import type { Preferences } from '../bindings/Preferences'
 import type { PreferenceValues } from '../bindings/PreferenceValues'
 import { type Catalog, localizedError, useLanguage, useTexts } from '../i18n'
 import { chooseArchiveFolder, chooseLogFile, unrelatedLogPath } from '../logFileDialog'
+import { useDialogAction } from '../useDialogAction'
 import { Modal } from './Modal'
 
-type Draft = Omit<PreferenceValues, 'hours' | 'officeHours' | 'archiveMonths'> & {
+type Draft = Omit<PreferenceValues, 'hours' | 'officeHours' | 'archiveMonths' | 'logFile'> & {
+  logFile: { custom: boolean; picked: string | null }
   hours: string
   officeHours: string
   archiveMonths: string
@@ -16,6 +18,7 @@ type Draft = Omit<PreferenceValues, 'hours' | 'officeHours' | 'archiveMonths'> &
 function draftFrom(values: PreferenceValues): Draft {
   return {
     ...values,
+    logFile: { custom: values.logFile !== null, picked: values.logFile },
     hours: String(values.hours),
     officeHours: String(values.officeHours),
     archiveMonths: String(values.archiveMonths),
@@ -29,33 +32,6 @@ function validMonths(value: string) {
 
 function languageOptions(text: Catalog) {
   return { system: text.preferences.systemLanguage, en: 'English', de: 'Deutsch' }
-}
-
-function changesBetween(original: Preferences, draft: Draft, text: Catalog) {
-  const { preferences: labels } = text
-  const loaded = draftFrom(original.values)
-  const fields: Record<keyof Draft, string> = { ...labels, logFile: text.logFile }
-  function display(field: keyof Draft, value: Draft[keyof Draft]) {
-    if (typeof value === 'boolean') return value ? labels.enabled : labels.disabled
-    if (field === 'logFile') return value ?? labels.defaultPath(original.defaultLogPath)
-    if (field === 'archiveFolder')
-      return value ?? labels.defaultArchiveFolder(original.defaultArchiveFolder)
-    if (field === 'language') {
-      if (value === 'en' || value === 'de') return languageOptions(text)[value]
-      return value === null ? labels.systemLanguage : value || labels.unset
-    }
-    if (field === 'detailLevel') return text.views[value as PreferenceValues['detailLevel']]
-    if (field === 'reportStyle') return text.reportStyles[value as PreferenceValues['reportStyle']]
-    if (field === 'logOrder') return labels.orders[value as keyof typeof labels.orders]
-    return value || labels.unset
-  }
-  return (Object.keys(draft) as (keyof Draft)[])
-    .filter((field) => loaded[field] !== draft[field])
-    .map((field) => ({
-      label: fields[field],
-      loaded: display(field, loaded[field]),
-      draft: display(field, draft[field]),
-    }))
 }
 
 export function SettingsDialog({
@@ -76,11 +52,8 @@ export function SettingsDialog({
   const [original, setOriginal] = useState<Preferences | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [platform, setPlatform] = useState<string | null>(null)
-  const [custom, setCustom] = useState(false)
-  const [picked, setPicked] = useState<string | null>(null)
-  const [operation, setOperation] = useState<'picker' | 'save' | 'reload' | null>(null)
+  const { busy, isRunning, run } = useDialogAction()
   const [problem, setProblem] = useState<{ failure: unknown; conflict: boolean } | null>(null)
-  const running = useRef(false)
   const opening = useRef<Promise<readonly [Preferences, string] | null> | null>(null)
   const hoursField = useRef<HTMLInputElement>(null)
   const choosePath = useRef<HTMLButtonElement>(null)
@@ -89,8 +62,6 @@ export function SettingsDialog({
   function setLoaded(values: Preferences) {
     setOriginal(values)
     setDraft(draftFrom(values.values))
-    setCustom(values.values.logFile !== null)
-    setPicked(values.values.logFile)
   }
 
   useEffect(() => {
@@ -135,42 +106,35 @@ export function SettingsDialog({
   }
 
   function cancel() {
-    if (!running.current) onClose()
+    if (!isRunning()) onClose()
   }
 
-  async function run(next: NonNullable<typeof operation>, action: () => Promise<void>) {
-    if (running.current) return
-    running.current = true
-    setOperation(next)
-    if (next === 'save') setProblem(null)
-    try {
-      await action()
-    } catch (failure) {
-      const conflict =
-        typeof failure === 'object' &&
-        failure !== null &&
-        'kind' in failure &&
-        failure.kind === 'conflict'
-      setProblem((previous) => ({ failure, conflict: conflict || previous?.conflict === true }))
-    } finally {
-      running.current = false
-      setOperation(null)
-    }
+  function attempt(action: () => Promise<void>) {
+    return run(async () => {
+      try {
+        await action()
+      } catch (failure) {
+        const conflict =
+          typeof failure === 'object' &&
+          failure !== null &&
+          'kind' in failure &&
+          failure.kind === 'conflict'
+        setProblem((previous) => ({ failure, conflict: conflict || previous?.conflict === true }))
+      }
+    })
   }
 
   async function pick() {
-    await run('picker', async () => {
+    await attempt(async () => {
       const path = await chooseLogFile(text)
       if (path === null) return
-      setPicked(path)
-      setCustom(true)
-      updateLogFile(path)
+      updateLogFile({ custom: true, picked: path })
     })
     requestAnimationFrame(() => choosePath.current?.focus())
   }
 
   async function pickArchiveFolder() {
-    await run('picker', async () => {
+    await attempt(async () => {
       const path = await chooseArchiveFolder(text)
       if (path !== null) update('archiveFolder', path)
     })
@@ -178,7 +142,7 @@ export function SettingsDialog({
   }
 
   function reload() {
-    return run('reload', async () => {
+    return attempt(async () => {
       const values = await reloadPreferences()
       if (values === null) {
         onUnavailable()
@@ -194,7 +158,7 @@ export function SettingsDialog({
     !original ||
     !draft ||
     problem?.conflict ||
-    (custom && !draft.logFile) ||
+    (draft.logFile.custom && !draft.logFile.picked) ||
     (draft.archive && !validMonths(draft.archiveMonths))
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -204,9 +168,11 @@ export function SettingsDialog({
 
   function save(confirmUnrelated: boolean) {
     if (blocked || !original || !draft) return
-    void run('save', async () => {
+    void attempt(async () => {
+      setProblem(null)
       const values = {
         ...draft,
+        logFile: draft.logFile.custom ? draft.logFile.picked : null,
         hours: Number(draft.hours),
         officeHours: Number(draft.officeHours),
         // Hidden while archiving is off: an invalid leftover keeps the saved value.
@@ -240,15 +206,15 @@ export function SettingsDialog({
         <div role="alert" className="banner banner-error">
           <p>{localizedError(problem.failure, language)}</p>
           {unrelatedLogPath(problem.failure) !== null && (
-            <button type="button" disabled={operation !== null} onClick={() => save(true)}>
+            <button type="button" disabled={busy} onClick={() => save(true)}>
               {text.useAnyway}
             </button>
           )}
         </div>
       )}
-      <form onSubmit={submit} aria-busy={operation !== null}>
+      <form onSubmit={submit} aria-busy={busy}>
         {original && draft && (
-          <fieldset className="settings-fields" disabled={operation !== null}>
+          <fieldset className="settings-fields" disabled={busy}>
             <div className="settings-grid">
               <label>
                 {labels.hours}
@@ -355,11 +321,8 @@ export function SettingsDialog({
                 <input
                   type="radio"
                   name={logChoices}
-                  checked={!custom}
-                  onChange={() => {
-                    setCustom(false)
-                    updateLogFile(null)
-                  }}
+                  checked={!draft.logFile.custom}
+                  onChange={() => updateLogFile({ ...draft.logFile, custom: false })}
                 />
                 {labels.defaultPath(original.defaultLogPath)}
               </label>
@@ -367,15 +330,14 @@ export function SettingsDialog({
                 <input
                   type="radio"
                   name={logChoices}
-                  checked={custom}
-                  onChange={() => {
-                    setCustom(true)
-                    updateLogFile(picked)
-                  }}
+                  checked={draft.logFile.custom}
+                  onChange={() => updateLogFile({ ...draft.logFile, custom: true })}
                 />
                 {labels.customPath}
               </label>
-              {custom && draft.logFile && <p className="settings-path">{draft.logFile}</p>}
+              {draft.logFile.custom && draft.logFile.picked && (
+                <p className="settings-path">{draft.logFile.picked}</p>
+              )}
               <button type="button" ref={choosePath} onClick={() => void pick()}>
                 {labels.choosePath}
               </button>
@@ -470,45 +432,19 @@ export function SettingsDialog({
             <AutostartControl />
           </fieldset>
         )}
-        {problem?.conflict && original && draft && (
-          <div className="settings-conflict">
-            <table>
-              <thead>
-                <tr>
-                  <td />
-                  <th scope="col">{labels.loadedValues}</th>
-                  <th scope="col">{labels.draftValues}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {changesBetween(original, draft, text).map((change) => (
-                  <tr key={change.label}>
-                    <th scope="row">{change.label}</th>
-                    <td>{change.loaded}</td>
-                    <td>{change.draft}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>{labels.reloadDiscards}</p>
-          </div>
-        )}
+        {problem?.conflict && <p>{labels.reloadDiscards}</p>}
         <div className="settings-actions">
           <button
             type="button"
             onClick={() => void reload()}
-            disabled={operation !== null || (!original && !problem)}
+            disabled={busy || (!original && !problem)}
           >
             {labels.reload}
           </button>
-          <button type="button" data-initial-focus onClick={cancel} disabled={operation !== null}>
+          <button type="button" data-initial-focus onClick={cancel} disabled={busy}>
             {labels.cancel}
           </button>
-          <button
-            type="submit"
-            className="suggested-action"
-            disabled={operation !== null || !!blocked}
-          >
+          <button type="submit" className="suggested-action" disabled={busy || !!blocked}>
             {labels.save}
           </button>
         </div>
