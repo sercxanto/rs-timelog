@@ -11,15 +11,11 @@ vi.mock('../api')
 
 type Submit = (text: string) => Promise<void>
 
-/** Renders the entry field with `onSubmit` and `onTextChange`. */
-function setup(
-  onSubmit = vi.fn<Submit>().mockResolvedValue(undefined),
-  onTextChange?: (text: string) => void,
-) {
+function setup(onSubmit = vi.fn<Submit>().mockResolvedValue(undefined)) {
   const user = userEvent.setup()
   function Field() {
     const draft = useEntryDraft()
-    return <EntryInput draft={draft} onSubmit={onSubmit} onTextChange={onTextChange} />
+    return <EntryInput draft={draft} onSubmit={onSubmit} />
   }
   render(<Field />)
   const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
@@ -440,13 +436,19 @@ describe('EntryInput', () => {
     expect(field.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('reports_text_changes', async () => {
-    const onTextChange = vi.fn<(text: string) => void>()
-    vi.mocked(browseHistory).mockResolvedValue({ position: 1, text: 'Mittag' })
-    const { user, field } = setup(undefined, onTextChange)
-    await user.type(field, 'Mi')
-    await user.keyboard('{PageUp}{Enter}')
-    expect(onTextChange.mock.calls).toEqual([['M'], ['Mi'], ['Mittag'], ['']])
+  it('editing invalidates the selected suggestion immediately', async () => {
+    const { user, field, onSubmit } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    await user.keyboard('{ArrowDown}')
+    expect(selectedOption()?.textContent).toBe('Pause')
+    const late = deferred<SuggestionView[]>()
+    vi.mocked(getSuggestions).mockReturnValueOnce(late.promise)
+    await user.keyboard('x{Enter}')
+    await act(async () => late.resolve(suggested))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('px')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
   })
 
   describe('text of several lines', () => {

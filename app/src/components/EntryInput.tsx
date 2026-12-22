@@ -42,19 +42,17 @@ export interface EntryInputHandle {
  * text of several lines.
  *
  * While typing it suggests earlier entries in a list above it, and Page Up and
- * Page Down page through them. `onTextChange` hears of every new text. `ref`
+ * Page Down page through them. `ref`
  * gives the parent a way to put the cursor into the field.
  */
 export function EntryInput({
   draft,
   onSubmit,
-  onTextChange,
   focusOnMount = true,
   ref,
 }: {
   draft: EntryDraft
   onSubmit: (text: string) => Promise<void>
-  onTextChange?: (text: string) => void
   focusOnMount?: boolean
   ref?: Ref<EntryInputHandle>
 }) {
@@ -64,7 +62,7 @@ export function EntryInput({
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([])
-  const [open, setOpen] = useState(false)
+  const open = suggestions.length > 0
   const [selected, setSelected] = useState<number | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -78,7 +76,6 @@ export function EntryInput({
   const edits = useRef(0)
   // The steps through the history, one after the other.
   const browsing = useRef(Promise.resolve())
-  const reported = useRef(text)
   // When a composition has just ended, as `timeStamp` of its event. Safari on
   // macOS sends the Enter that ends one only afterwards, as an ordinary Enter.
   const compositionEnded = useRef<number | null>(null)
@@ -88,6 +85,7 @@ export function EntryInput({
   useLayoutEffect(
     () => () => {
       edits.current += 1
+      latestSuggestions.current += 1
     },
     [],
   )
@@ -97,12 +95,6 @@ export function EntryInput({
 
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 
-  useEffect(() => {
-    if (text === reported.current) return
-    reported.current = text
-    onTextChange?.(text)
-  }, [text, onTextChange])
-
   useLayoutEffect(() => {
     if (selection) input.current?.setSelectionRange(selection.start, selection.end)
   }, [selection])
@@ -110,22 +102,19 @@ export function EntryInput({
   /** Closes the list until the user changes the text again. */
   function close() {
     latestSuggestions.current += 1
-    setOpen(false)
+    setSuggestions([])
     setSelected(null)
   }
 
   /** Asks for the suggestions for `typed`, and shows them if they are still wanted. */
   async function suggest(typed: string) {
-    const request = ++latestSuggestions.current
+    close()
+    const request = latestSuggestions.current
     try {
       const found = await getSuggestions(typed)
-      if (request !== latestSuggestions.current) return
-      setSuggestions(found)
-      setSelected(null)
-      setOpen(found.length > 0)
+      if (request === latestSuggestions.current) setSuggestions(found)
     } catch {
       // Typing goes on without suggestions.
-      if (request === latestSuggestions.current) setOpen(false)
     }
   }
 
