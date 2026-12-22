@@ -7,7 +7,9 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use timelog_core::{AppendError, ParsedLog, virtual_day};
-use timelog_file::{AppendFileError, WriteOutcome, append_entry, log_file_status, read_log};
+use timelog_file::{
+    AppendFileError, LogFileStatus, WriteOutcome, append_entry, log_file_status, read_log,
+};
 
 use crate::dto::{
     AboutLinkView, AddEntryResult, CommandError, FirstStartChoice, LogView, LogViewRequest,
@@ -15,7 +17,7 @@ use crate::dto::{
 };
 use crate::state::{AppState, with_system_env};
 use crate::view::{Source, build_log_view};
-use crate::{archive, first_start, gtimelog_env, watch_log_file};
+use crate::{archive, first_start, gtimelog_env};
 
 // The commands run outside the main thread, so a slow disk does not freeze the
 // window. Each holds the lock on the state while it works on the log file, which
@@ -27,8 +29,6 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
     let startup = with_system_env(|env| {
         first_start::startup_state(&mut state.lock(), env, gtimelog_env::read_gsettings)
     });
-    // A settings file that has appeared meanwhile may name another log file.
-    watch_log_file(&app);
     crate::desktop::update_menus(&app);
     startup
 }
@@ -36,7 +36,6 @@ pub fn get_startup_state(app: AppHandle, state: State<'_, AppState>) -> StartupS
 #[tauri::command(async)]
 pub fn retry_settings(app: AppHandle, state: State<'_, AppState>) -> StartupState {
     let startup = with_system_env(|env| retry_config(&state, env, gtimelog_env::read_gsettings));
-    watch_log_file(&app);
     crate::desktop::update_menus(&app);
     startup
 }
@@ -50,7 +49,7 @@ pub(crate) fn retry_config(
     if config.settings_error.is_some() {
         let (load, _) = config.read_settings();
         config.replace_settings(load);
-        state.clear_cache();
+        state.reset_log();
     }
     first_start::startup_state(&mut config, env, gsettings)
 }
@@ -58,49 +57,60 @@ pub(crate) fn retry_config(
 /// Saves the settings of the first start with the log file chosen.
 #[tauri::command(async)]
 pub fn complete_first_start(
-    app: AppHandle,
     state: State<'_, AppState>,
     choice: FirstStartChoice,
     confirm_unrelated: Option<bool>,
 ) -> Result<(), CommandError> {
     let confirm_unrelated = confirm_unrelated.unwrap_or(false);
-    with_system_env(|env| {
-        first_start::complete(&mut state.lock(), env, &choice, confirm_unrelated)
-    })?;
-    // The chosen file, or its folder, may be another one or new.
-    watch_log_file(&app);
-    Ok(())
+    with_system_env(|env| first_start::complete(&mut state.lock(), env, &choice, confirm_unrelated))
 }
 
 /// The selected period, filtered and grouped as requested.
 #[tauri::command(async)]
 pub fn get_log_view(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: LogViewRequest,
 ) -> Result<LogView, CommandError> {
-    log_view_at(&state, &request, now())
+    log_view_with_events(&state, &request, now(), crate::log_change_emitter(&app))
 }
 
+#[cfg(test)]
 pub(crate) fn log_view_at(
     state: &AppState,
     request: &LogViewRequest,
     now: NaiveDateTime,
 ) -> Result<LogView, CommandError> {
+    log_view_with_events(state, request, now, |_| {})
+}
+
+pub(crate) fn log_view_with_events(
+    state: &AppState,
+    request: &LogViewRequest,
+    now: NaiveDateTime,
+    emit: impl Fn(&'static str) + Send + 'static,
+) -> Result<LogView, CommandError> {
     let config = state.lock();
     let today = virtual_day(now, config.settings.virtual_midnight);
     let anchor = request.date.as_deref().map_or(Ok(today), parse_date)?;
     let path = config.active_log_path()?;
-    // First, as finishing an interrupted rewrite changes what is read below.
+    if request.refresh {
+        state.replace_watcher(&path, move || emit(crate::LOG_CHANGED_EVENT));
+    }
+    // Settle an interrupted rewrite before using the log.
     let archive_interrupted = config
         .settings
         .archive
         .then(|| archive::interrupted_backup(state, &config, &path))
         .flatten();
-    if request.refresh {
-        let log = read_log(&path).map_err(|error| read_error(&path, &error))?;
-        state.store_log(path.clone(), log);
+    let status = log_file_status(&path).map_err(|error| {
+        state.clear_cache();
+        read_error(&path, &error)
+    })?;
+    // Removal may be visible before the notification, or with no watcher.
+    if request.refresh || status != LogFileStatus::Exists {
+        state.clear_cache();
     }
-    let status = log_file_status(&path).map_err(|error| read_error(&path, &error))?;
     state
         .with_log(&path, |cache| {
             let mut view = build_log_view(
@@ -271,6 +281,7 @@ pub(crate) fn add_entry_at(
         };
         CommandError::failed(message)
     })?;
+    state.clear_cache();
     // Nothing may be appended to a log file that archiving has left in a state
     // only the user can judge. Only while archiving is on: without it, appending
     // does exactly what it always did.
@@ -278,23 +289,17 @@ pub(crate) fn add_entry_at(
         archive::guard_append(&config, &path)?;
     }
     let vm = config.settings.virtual_midnight;
-    // Whether the entry is in the file, however it ended.
     let not_synced = match append_entry(&path, now, text, vm) {
         Ok(()) => None,
         Err(error) => Some(append_error(&path, error)?),
     };
     let mut warnings = Vec::new();
-    match read(&path) {
-        Ok(log) => state.store_log(path, log),
-        Err(error) => {
-            // The next view must read again instead of showing the pre-append log.
-            state.clear_cache();
-            warnings.push(
-                MessageView::new(Code::AppendWrittenNotReread)
-                    .with_path(path.display())
-                    .with_detail(error),
-            );
-        }
+    if let Err(error) = state.reread_log(&path, read) {
+        warnings.push(
+            MessageView::new(Code::AppendWrittenNotReread)
+                .with_path(path.display())
+                .with_detail(error),
+        );
     }
     if let Some(warning) = not_synced {
         warnings.push(warning);
@@ -522,6 +527,214 @@ mod tests {
     }
 
     #[test]
+    fn failed_refresh_does_not_serve_old_search_results() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+        let view = |request| log_view_at(&state, &request, at(26, 10, 0));
+        view(LogViewRequest::default()).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let refresh = view(LogViewRequest {
+            refresh: true,
+            ..Default::default()
+        });
+        assert_eq!(refresh.unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+        let search = || {
+            view(LogViewRequest {
+                query: "Review".into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(search().unwrap_err().message.code, Code::ReadLog);
+        fs::remove_dir(&path).unwrap();
+        fs::write(
+            &path,
+            "2026-11-26 08:00: arrived\n2026-11-26 08:15: Review\n",
+        )
+        .unwrap();
+        assert_eq!(search().unwrap().totals.work_minutes, 15);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_status_discards_cache() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path.clone()));
+        let view = || log_view_at(&state, &LogViewRequest::default(), at(26, 10, 0));
+        view().unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert_eq!(view().unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn only_explicit_refresh_starts_watching() {
+        let (_dir, path) = log_file();
+        let state = AppState::new(config(path));
+        let now = at(26, 12, 0);
+        log_view_at(&state, &LogViewRequest::default(), now).unwrap();
+        assert!(!state.has_log_watcher());
+        log_view_at(
+            &state,
+            &LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+        assert!(state.has_log_watcher());
+    }
+
+    fn refresh(state: &AppState) -> (LogView, std::sync::mpsc::Receiver<&'static str>) {
+        let (send, events) = std::sync::mpsc::channel();
+        let view = log_view_with_events(
+            state,
+            &LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            at(26, 12, 0),
+            move |event| {
+                let _ = send.send(event);
+            },
+        )
+        .unwrap();
+        (view, events)
+    }
+
+    fn assert_refresh_and_external_edit(state: &AppState, target: &Path) {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+
+        let (refreshed, events) = refresh(state);
+        assert_eq!(entries(&refreshed).last().unwrap().text, "Mail");
+        // Some platforms also report changes made just before registration.
+        let start = Instant::now();
+        while events.recv_timeout(Duration::from_secs(1)).is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        writeln!(
+            fs::OpenOptions::new().append(true).open(target).unwrap(),
+            "2026-11-26 10:00: Review"
+        )
+        .unwrap();
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "log-changed"
+        );
+        let normal = log_view_at(state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert_eq!(entries(&normal).last().unwrap().text, "Review");
+    }
+
+    #[test]
+    fn refresh_finds_new_folder() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("new");
+        let path = folder.join("timelog.txt");
+        let state = AppState::new(config(path.clone()));
+        let (initial, _) = refresh(&state);
+        assert_eq!(initial.log_file_status, LogFileStatusView::FolderMissing);
+        assert!(!state.has_log_watcher());
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, LOG).unwrap();
+        log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert!(!state.has_log_watcher());
+        assert_refresh_and_external_edit(&state, &path);
+    }
+
+    #[test]
+    fn refresh_follows_recreated_folder() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("logs");
+        let path = folder.join("timelog.txt");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, "").unwrap();
+        let state = AppState::new(config(path.clone()));
+        refresh(&state);
+        fs::remove_dir_all(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(&path, LOG).unwrap();
+        assert_refresh_and_external_edit(&state, &path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_follows_retargeted_link() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        let link = dir.path().join("timelog.txt");
+        let first = dir.path().join("old.txt");
+        fs::write(&first, "").unwrap();
+        symlink(first, &link).unwrap();
+        let state = AppState::new(config(link.clone()));
+        refresh(&state);
+        let target = other.path().join("real.txt");
+        fs::write(&target, LOG).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink(&target, &link).unwrap();
+        assert_refresh_and_external_edit(&state, &target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_finds_dangling_link_target() {
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        let link = dir.path().join("timelog.txt");
+        let target = other.path().join("real.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = AppState::new(config(link));
+        let (initial, _) = refresh(&state);
+        assert_eq!(initial.log_file_status, LogFileStatusView::Missing);
+        assert!(state.has_log_watcher());
+        fs::write(&target, LOG).unwrap();
+        assert_refresh_and_external_edit(&state, &target);
+    }
+
+    #[test]
+    fn missing_file_or_folder_empties_cached_search_and_suggestions() {
+        for missing in [LogFileStatusView::Missing, LogFileStatusView::FolderMissing] {
+            let dir = TempDir::new().unwrap();
+            let folder = dir.path().join("logs");
+            let path = folder.join("timelog.txt");
+            fs::create_dir(&folder).unwrap();
+            fs::write(&path, LOG).unwrap();
+            let state = AppState::new(config(path.clone()));
+            let search = || {
+                log_view_at(
+                    &state,
+                    &LogViewRequest {
+                        query: "Mail".into(),
+                        ..Default::default()
+                    },
+                    at(26, 12, 0),
+                )
+                .unwrap()
+            };
+            assert_eq!(search().totals.work_minutes, 45);
+            assert_eq!(crate::input::suggestions(&state, "Mail").unwrap().len(), 1);
+            if missing == LogFileStatusView::Missing {
+                fs::remove_file(&path).unwrap();
+            } else {
+                fs::rename(&folder, dir.path().join("moved")).unwrap();
+            }
+            let view = search();
+            assert_eq!(view.log_file_status, missing);
+            assert_eq!(view.totals.work_minutes, 0);
+            assert!(entries(&view).is_empty());
+            assert!(
+                crate::input::suggestions(&state, "Mail")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn cached_search_rereads_only_on_refresh() {
         let (_dir, path) = log_file();
         fs::write(
@@ -690,6 +903,66 @@ mod tests {
         assert_eq!(view_of(&config, None, dec_8).unwrap().archive_due, None);
         // The file is not touched by looking.
         assert!(fs::read_to_string(&path).unwrap().starts_with("2026-09-01"));
+    }
+
+    fn unreadable_interrupted_log() -> (TempDir, AppState) {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, LOG.as_bytes());
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        (dir, state)
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_before_search() {
+        let (_dir, state) = unreadable_interrupted_log();
+        let request = LogViewRequest {
+            query: "Mail".into(),
+            ..Default::default()
+        };
+        let error = log_view_at(&state, &request, at(26, 12, 0)).unwrap_err();
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_when_append_is_blocked() {
+        let (_dir, state) = unreadable_interrupted_log();
+        let error = add_entry_at(&state, "Review", || at(26, 12, 0), read_log).unwrap_err();
+        assert_eq!(error.message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn failed_recovery_read_discards_cache_on_dismissal() {
+        let (_dir, state) = unreadable_interrupted_log();
+        assert!(archive::dismiss_interruption(&state).is_err());
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
+    fn recovery_before_rewrite_uses_the_log_that_matched_the_backup() {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        fs::write(&path, "").unwrap();
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, LOG.as_bytes());
+        let view = log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert_eq!(view.archive_interrupted, None);
+        assert_eq!(view.totals.work_minutes, 45);
+    }
+
+    #[test]
+    fn interrupted_rewrite_shows_the_actual_log_beside_the_warning() {
+        let (dir, path) = log_file();
+        let state = AppState::new(archiving(path.clone()));
+        state.with_log(&path, |_| ()).unwrap();
+        interrupted(&dir, &path, b"");
+        let view = log_view_at(&state, &LogViewRequest::default(), at(26, 12, 0)).unwrap();
+        assert!(view.archive_interrupted.is_some());
+        assert!(entries(&view).is_empty());
     }
 
     #[test]

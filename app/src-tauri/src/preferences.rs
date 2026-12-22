@@ -175,7 +175,7 @@ fn save_config(
     config.settings = settings;
     config.settings_error = None;
     config.first_start = None;
-    state.clear_cache();
+    state.reset_log();
     session.revision = session.revision.wrapping_add(1);
     Ok(preferences(
         session.revision,
@@ -226,7 +226,7 @@ fn read_preferences_config(state: &AppState, reload: bool) -> Option<Preferences
             Ok(unknown_keys) => {
                 if reload {
                     config.replace_settings(SettingsLoad::Loaded(settings.clone()));
-                    state.clear_cache();
+                    state.reset_log();
                 }
                 session.revision = session.revision.wrapping_add(1);
                 session.document = Some(document);
@@ -243,37 +243,13 @@ fn read_preferences_config(state: &AppState, reload: bool) -> Option<Preferences
     };
     config.replace_settings(load);
     session.document = None;
-    state.clear_cache();
+    state.reset_log();
     None
-}
-
-fn save(
-    state: &AppState,
-    revision: u32,
-    changes: PreferenceValues,
-    confirm_unrelated: bool,
-    emit: impl Fn(&'static str) + Send + 'static,
-) -> Result<Preferences, CommandError> {
-    let applied = save_config(state, revision, changes, confirm_unrelated)?;
-    crate::watch_log_events(state, emit);
-    Ok(applied)
-}
-
-fn read_preferences(
-    state: &AppState,
-    reload: bool,
-    emit: impl Fn(&'static str) + Send + 'static,
-) -> Option<Preferences> {
-    let applied = read_preferences_config(state, reload);
-    if reload || applied.is_none() {
-        crate::watch_log_events(state, emit);
-    }
-    applied
 }
 
 #[tauri::command(async)]
 pub fn get_preferences(app: AppHandle, state: State<'_, AppState>) -> Option<Preferences> {
-    let applied = read_preferences(&state, false, crate::log_change_emitter(&app));
+    let applied = read_preferences_config(&state, false);
     if applied.is_none() {
         crate::desktop::update_menus(&app);
     }
@@ -288,12 +264,11 @@ pub fn save_preferences(
     changes: PreferenceValues,
     confirm_unrelated: Option<bool>,
 ) -> Result<Preferences, CommandError> {
-    let applied = save(
+    let applied = save_config(
         &state,
         expected_revision,
         changes,
         confirm_unrelated.unwrap_or(false),
-        crate::log_change_emitter(&app),
     )?;
     crate::desktop::update_menus(&app);
     Ok(applied)
@@ -301,7 +276,7 @@ pub fn save_preferences(
 
 #[tauri::command(async)]
 pub fn reload_preferences(app: AppHandle, state: State<'_, AppState>) -> Option<Preferences> {
-    let applied = read_preferences(&state, true, crate::log_change_emitter(&app));
+    let applied = read_preferences_config(&state, true);
     crate::desktop::update_menus(&app);
     applied
 }
@@ -769,14 +744,18 @@ mod tests {
             let log = state.log_path();
             let path = state.lock().settings_path.clone();
             let initial = open(&state);
-            state.watch_log(|| {});
-            state.with_log(&log, |_| ()).unwrap();
+            let request = crate::dto::LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            };
+            crate::commands::log_view_at(&state, &request, now()).unwrap();
             assert!(state.has_log_cache());
             assert!(state.has_log_watcher());
 
             fs::write(&path, "hours = 25\n").unwrap();
-            assert!(read_preferences(&state, force_reload, |_| {}).is_none());
-            assert!(state.lock().settings_error.is_some());
+            assert!(read_preferences_config(&state, force_reload).is_none());
+            let error = crate::commands::log_view_at(&state, &request, now()).unwrap_err();
+            assert_eq!(Some(*error.message), state.lock().settings_error);
             assert!(!state.has_log_cache());
             assert!(!state.has_log_watcher());
             assert_eq!(
@@ -806,7 +785,7 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::hard_link(&log, &path).unwrap();
 
-        assert!(read_preferences(&state, false, |_| {}).is_none());
+        assert!(read_preferences_config(&state, false).is_none());
         let error = crate::commands::open_recovery_settings(&state, |_| {
             panic!("opened the log through the settings alias")
         })
@@ -842,9 +821,9 @@ mod tests {
         if fs::File::open(&log).is_ok() {
             return; // A privileged process can bypass file permissions.
         }
-        assert!(read_preferences(&state, false, |_| {}).is_some());
+        assert!(read_preferences_config(&state, false).is_some());
         fs::write(&path, "hours = 25\n").unwrap();
-        assert!(read_preferences(&state, false, |_| {}).is_none());
+        assert!(read_preferences_config(&state, false).is_none());
         crate::commands::open_recovery_settings(&state, |opened| {
             assert_eq!(opened, path.to_str().unwrap());
             Ok(())
@@ -892,7 +871,7 @@ mod tests {
             CommandErrorKind::Conflict
         );
         assert!(state.lock().is_ready());
-        assert!(read_preferences(&state, true, |_| {}).is_none());
+        assert!(read_preferences_config(&state, true).is_none());
         assert!(state.lock().active_log_path().is_err());
         let startup = with_system_env(|env| {
             crate::first_start::startup_state(&mut state.lock(), env, || None)
@@ -975,45 +954,47 @@ mod tests {
         .unwrap();
         fs::write(&path, config_for(&a)).unwrap();
         let state = AppState::new(Config::load(path));
-        let view = || {
-            commands::log_view_at(
+        let refresh = || {
+            let (send, events) = mpsc::channel();
+            let view = commands::log_view_with_events(
                 &state,
                 &LogViewRequest {
                     refresh: true,
                     ..Default::default()
                 },
                 now(),
+                move |event| {
+                    let _ = send.send(event);
+                },
             )
-            .unwrap()
+            .unwrap();
+            (view, events)
         };
-        assert_eq!(view().log_path, a.to_str().unwrap());
-        assert_eq!(
-            input::suggestions(&state, "Activity").unwrap()[0].text,
-            "Activity A"
-        );
-        let (old_send, old_events) = mpsc::channel();
-        let mut prefs = read_preferences(&state, true, move |event| {
-            let _ = old_send.send(event);
-        })
-        .unwrap();
+        let (first, old_events) = refresh();
+        assert_eq!(first.log_path, a.to_str().unwrap());
+        let mut prefs = open(&state);
+        assert!(save_config(&state, prefs.revision.wrapping_add(1), prefs.values.clone()).is_err());
         fs::write(&a, old).unwrap();
         assert_eq!(
             old_events.recv_timeout(Duration::from_secs(10)).unwrap(),
             "log-changed"
         );
-        let (send, recv) = mpsc::channel();
+        assert_eq!(
+            input::suggestions(&state, "Activity").unwrap()[0].text,
+            "Activity A"
+        );
         prefs.values.log_file = Some(b.to_str().unwrap().into());
-        save(&state, prefs.revision, prefs.values, false, move |event| {
-            let _ = send.send(event);
-        })
-        .unwrap();
+        save_config(&state, prefs.revision, prefs.values).unwrap();
+        assert!(!state.has_log_watcher());
+        assert!(!state.has_log_cache());
         // Drain duplicate notifications queued by a platform watcher.
         while old_events.try_recv().is_ok() {}
         assert_eq!(
             old_events.recv_timeout(Duration::from_secs(2)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         );
-        assert_eq!(view().log_path, b.to_str().unwrap());
+        let (second, recv) = refresh();
+        assert_eq!(second.log_path, b.to_str().unwrap());
         assert_eq!(
             input::suggestions(&state, "Activity").unwrap()[0].text,
             "Activity B"
@@ -1063,7 +1044,7 @@ mod tests {
             recv.recv_timeout(Duration::from_secs(10)).unwrap(),
             "log-changed"
         );
-        view();
+        commands::log_view_at(&state, &LogViewRequest::default(), now()).unwrap();
         assert_eq!(
             input::suggestions(&state, "External").unwrap()[0].text,
             "External B"

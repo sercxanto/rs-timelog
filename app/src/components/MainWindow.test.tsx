@@ -89,11 +89,6 @@ const yesterday = logView({
 const stopLogChanged = vi.fn<() => void>()
 const stopWindowFocus = vi.fn<() => void>()
 
-/**
- * Renders the window showing `view` and waits until it does. Once listening has
- * started the window reads the day a second time, which the counts of calls of
- * `getLogView` in the tests include.
- */
 function TestWindow({ settings }: { settings: SettingsStatusView }) {
   const draft = useEntryDraft()
   return <MainWindow settings={settings} draft={draft} onUnavailable={() => {}} />
@@ -361,7 +356,7 @@ describe('MainWindow', () => {
     // The view stays the same, so no new footer arrives to ask again.
     await act(async () => {})
     await act(async () => {})
-    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenCalledTimes(2)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
   })
 
@@ -373,10 +368,7 @@ describe('MainWindow', () => {
           : footerView({ date, day: { workMinutes: 0, slackMinutes: 0 } }),
       ),
     )
-    // The old day is read twice (see `setup`), then, as the footer says it is
-    // over, the new one.
     vi.mocked(getLogView)
-      .mockResolvedValueOnce(sample)
       .mockResolvedValueOnce(sample)
       .mockResolvedValue(
         logView({ anchorDate: '2026-11-27', previousDate: '2026-11-26', nextDate: '2026-11-28' }),
@@ -391,7 +383,7 @@ describe('MainWindow', () => {
     vi.mocked(getFooter).mockResolvedValue(footerView({ date: '2026-11-25', isToday: false }))
     await setup(yesterday)
     await act(async () => {})
-    expect(getLogView).toHaveBeenCalledTimes(2)
+    expect(getLogView).toHaveBeenCalledTimes(1)
   })
 
   it('shows no banner when all is well', async () => {
@@ -514,7 +506,7 @@ describe('MainWindow', () => {
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-11-27' }))
     await user.click(screen.getByRole('button', { name: 'Today' }))
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
-    expect(getLogView).toHaveBeenCalledTimes(5)
+    expect(getLogView).toHaveBeenCalledTimes(4)
   })
 
   it('shows the day it went to', async () => {
@@ -642,15 +634,17 @@ describe('MainWindow', () => {
     )
     await trigger(listen)
     // Today is followed, also over midnight, so no date is named.
-    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenCalledTimes(2)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
     expect(rows()).toEqual([['0 h 30 min', '(10:30–11:00)', 'from outside']])
 
     vi.mocked(getLogView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await trigger(listen)
-    expect(getLogView).toHaveBeenCalledTimes(5)
-    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-11-25' }))
+    expect(getLogView).toHaveBeenCalledTimes(4)
+    expect(getLogView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ date: '2026-11-25', refresh: listen === onWindowFocus }),
+    )
   })
 
   it('keeps_the_typed_text_and_the_focus_over_a_reload', async () => {
@@ -681,7 +675,8 @@ describe('MainWindow', () => {
     const windowFocus = deferred<() => void>()
     vi.mocked(onLogChanged).mockReturnValue(logChanged.promise)
     vi.mocked(onWindowFocus).mockReturnValue(windowFocus.promise)
-    const { unmount } = await setup()
+    vi.mocked(getLogView).mockResolvedValue(sample)
+    const { unmount } = render(<TestWindow settings={settingsStatus()} />)
     await act(async () => unmount())
     expect(stopLogChanged).not.toHaveBeenCalled()
     expect(stopWindowFocus).not.toHaveBeenCalled()
@@ -691,6 +686,7 @@ describe('MainWindow', () => {
     })
     expect(stopLogChanged).toHaveBeenCalledOnce()
     expect(stopWindowFocus).toHaveBeenCalledOnce()
+    expect(getLogView).not.toHaveBeenCalled()
   })
 
   it('focuses_the_entry_field_when_the_window_gets_the_focus', async () => {
@@ -929,19 +925,43 @@ describe('MainWindow', () => {
     )
   })
 
-  it('reads_the_day_again_once_listening_has_started', async () => {
+  it('loads_once_after_both_listeners_settle', async () => {
     const logChanged = deferred<() => void>()
     const windowFocus = deferred<() => void>()
     vi.mocked(onLogChanged).mockReturnValue(logChanged.promise)
     vi.mocked(onWindowFocus).mockReturnValue(windowFocus.promise)
-    await setup()
-    // A change between the first reading and the listening would be lost.
-    expect(getLogView).toHaveBeenCalledOnce()
+    vi.mocked(getLogView).mockResolvedValue(sample)
+    render(<TestWindow settings={settingsStatus()} />)
+    expect(getLogView).not.toHaveBeenCalled()
     await act(async () => logChanged.resolve(stopLogChanged))
-    expect(getLogView).toHaveBeenCalledOnce()
+    await trigger(onLogChanged)
+    expect(getLogView).not.toHaveBeenCalled()
     await act(async () => windowFocus.resolve(stopWindowFocus))
-    expect(getLogView).toHaveBeenCalledTimes(2)
-    expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: true }))
+  })
+
+  it('late_registration_after_settings_change', async () => {
+    const logChanged = deferred<() => void>()
+    const windowFocus = deferred<() => void>()
+    vi.mocked(onLogChanged).mockReturnValueOnce(logChanged.promise)
+    vi.mocked(onWindowFocus).mockReturnValueOnce(windowFocus.promise)
+    vi.mocked(getLogView).mockResolvedValue(sample)
+    render(<TestWindow settings={settingsStatus()} />)
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() }))
+    })
+    await screen.findByRole('heading', { name: sample.periodLabel })
+    const oldStopLog = vi.fn()
+    const oldStopFocus = vi.fn()
+    await act(async () => {
+      logChanged.resolve(oldStopLog)
+      windowFocus.resolve(oldStopFocus)
+      vi.mocked(onLogChanged).mock.calls[0][0]()
+      vi.mocked(onWindowFocus).mock.calls[0][0]()
+    })
+    expect(oldStopLog).toHaveBeenCalledOnce()
+    expect(oldStopFocus).toHaveBeenCalledOnce()
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: true }))
   })
 
   it('says_when_changes_cannot_be_noticed', async () => {
@@ -951,20 +971,19 @@ describe('MainWindow', () => {
     expect(alert.textContent).toBe(
       'Changes of the log file are not noticed by themselves: no event channel. Use “Reload log” in the menu.',
     )
-    // The rest keeps working, and the window is read again nevertheless.
-    expect(getLogView).toHaveBeenCalledTimes(2)
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: true }))
   })
 
   it('reads_the_day_shown_again_on_reload_log', async () => {
     const { user } = await setup()
     await chooseMenu(user, 'Reload log')
-    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenCalledTimes(2)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: null }))
 
     vi.mocked(getLogView).mockResolvedValue(yesterday)
     await user.click(screen.getByRole('button', { name: 'Previous day' }))
     await chooseMenu(user, 'Reload log')
-    expect(getLogView).toHaveBeenCalledTimes(5)
+    expect(getLogView).toHaveBeenCalledTimes(4)
     expect(getLogView).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-11-25' }))
   })
 
@@ -989,7 +1008,7 @@ describe('MainWindow', () => {
     // Every reload brings a new view.
     vi.mocked(getLogView).mockResolvedValue(structuredClone(sample))
     await trigger(onWindowFocus)
-    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('alert').textContent).toBe(message)
 
     vi.mocked(openInEditor).mockResolvedValue(undefined)
@@ -1006,7 +1025,7 @@ describe('MainWindow', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
     await chooseMenu(user, 'Reload log')
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(getLogView).toHaveBeenCalledTimes(3)
+    expect(getLogView).toHaveBeenCalledTimes(2)
   })
 
   describe('scrolling of the entry list', () => {
@@ -1146,6 +1165,7 @@ describe('MainWindow', () => {
     act(() =>
       window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
     )
+    await screen.findByRole('heading', { name: sample.periodLabel })
     const listener = vi.mocked(onLogChanged).mock.lastCall![0]
     vi.mocked(getLogView).mockResolvedValue(
       logView({
@@ -1331,13 +1351,32 @@ describe('MainWindow archiving', () => {
     await user.click(dialog.getByRole('button', { name: 'Archive' }))
     expect(archiveOldEntries).toHaveBeenCalledOnce()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(getLogView).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }))
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: false }))
     const status = await screen.findByText('412 entries moved to /logs/archive.')
     expect(status.className).toBe('settings-saved')
     expect(status.getAttribute('role')).toBe('status')
     // The bar is gone with the due months, and the focus is somewhere useful.
     expect(screen.queryByRole('button', { name: 'Archive…' })).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+  })
+
+  it('archive_failure_requests_a_normal_view', async () => {
+    vi.mocked(getArchivePreview).mockResolvedValue({
+      kind: 'due',
+      due: oneMonth,
+      folder: '/logs/archive',
+    })
+    vi.mocked(archiveOldEntries).mockRejectedValueOnce(
+      commandError('archiveChanged', { path: '/logs/timelog.txt' }),
+    )
+    const { user } = await setup(logView({ archiveEnabled: true, archiveDue: oneMonth }))
+    await user.click(within(bar()).getByRole('button', { name: 'Archive…' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Archive old entries' }))
+    vi.mocked(getLogView).mockClear()
+    await user.click(await dialog.findByRole('button', { name: 'Archive' }))
+    expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: false }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(dialog.getByRole('alert')).toBeTruthy()
   })
 
   it('opens the same dialog from the menu and Cancel closes it without archiving', async () => {

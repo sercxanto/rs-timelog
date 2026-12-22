@@ -20,8 +20,7 @@ use timelog_core::{
     virtual_day,
 };
 use timelog_file::{
-    ArchiveFileError, Recovery, archive_log, dismiss_interrupted_archiving, read_log,
-    recover_archiving,
+    ArchiveFileError, Recovery, archive_log, dismiss_interrupted_archiving, recover_archiving,
 };
 
 use crate::commands::{now, read_error};
@@ -88,7 +87,9 @@ pub(crate) fn archive_preview_at(
     let today = virtual_day(now, vm);
     let months = config.settings.archive_months;
     // Read afresh: what the cache holds may be older than the file.
-    let log = read_log(&target.log).map_err(|error| read_error(&target.log, &error))?;
+    let log = state
+        .read_fresh(&target.log)
+        .map_err(|error| read_error(&target.log, &error))?;
     let folder = target.dir.display().to_string();
     Ok(match archive_due(&log, archive_cutoff(today, months), vm) {
         Some(due) => ArchivePreviewView::Due {
@@ -102,8 +103,7 @@ pub(crate) fn archive_preview_at(
     })
 }
 
-/// Moves the entries of the months that are due out of the log file, and reads
-/// it again.
+/// Moves the entries of the months that are due and invalidates the display cache.
 #[tauri::command(async)]
 pub fn archive_old_entries(state: State<'_, AppState>) -> Result<ArchiveResultView, CommandError> {
     archive_old_entries_at(&state, now())
@@ -118,18 +118,7 @@ pub(crate) fn archive_old_entries_at(
     let vm = config.settings.virtual_midnight;
     let cutoff = archive_cutoff(virtual_day(now, vm), config.settings.archive_months);
     let outcome = archive_log(&target.log, &target.dir, cutoff, vm);
-    // Whatever came of it, the cache is to show the file as it is now. If it
-    // cannot be read, nothing stale stays: the next view reads it and says why.
-    match read_log(&target.log) {
-        Ok(log) => state.store_log(target.log.clone(), log),
-        Err(error) => {
-            log::warn!(
-                "Could not read {} after archiving: {error}",
-                target.log.display()
-            );
-            state.clear_cache();
-        }
-    }
+    state.clear_cache();
     match outcome {
         // Nothing was old enough after all: the file changed since the preview.
         Ok(archived) => Ok(ArchiveResultView {
@@ -218,6 +207,7 @@ pub(crate) fn dismiss_interruption(state: &AppState) -> Result<(), CommandError>
     let failed = |error: io::Error| CommandError::failed(io_error(&target.dir, &error));
     // Only a note that needs the user is removed. Looking first also settles
     // what can be settled, and leaves the note of another log file alone.
+    state.clear_cache();
     match recover_archiving(&target.log, &target.dir) {
         Ok(Recovery::NeedsUser { .. }) => {
             dismiss_interrupted_archiving(&target.dir).map_err(failed)
@@ -313,14 +303,10 @@ pub(crate) fn guard_append(config: &Config, log: &Path) -> Result<(), CommandErr
 /// A failure to look is logged and shown as no interruption: appending, which
 /// looks too, is where it is reported.
 pub(crate) fn interrupted_backup(state: &AppState, config: &Config, log: &Path) -> Option<String> {
-    match settle(config, log) {
+    let backup = match settle(config, log) {
+        Ok(Recovery::Clean) => return None,
         Ok(Recovery::NeedsUser { backup }) => Some(backup.display().to_string()),
-        // The log file is not what the cache holds, if a rewrite was finished.
-        Ok(Recovery::Finished) => {
-            state.clear_cache();
-            None
-        }
-        Ok(Recovery::Clean | Recovery::NotStarted) => None,
+        Ok(Recovery::Finished | Recovery::NotStarted) => None,
         Err((dir, error)) => {
             log::warn!(
                 "Could not look for an interrupted archiving in {}: {error}",
@@ -328,7 +314,11 @@ pub(crate) fn interrupted_backup(state: &AppState, config: &Config, log: &Path) 
             );
             None
         }
-    }
+    };
+    // Recovery may have seen a different or unreadable log. Let the view
+    // read it again even if only the archive directory was inaccessible.
+    state.clear_cache();
+    backup
 }
 
 /// What archiving would move out of `log` as of `today`, by the valid entries.
@@ -474,10 +464,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_preview_discards_cache() {
+        let (_dir, path, state) = setup();
+        state.with_log(&path, |_| ()).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let result = archive_preview_at(&state, dec_8());
+        assert_eq!(result.unwrap_err().message.code, Code::ReadLog);
+        assert!(!state.has_log_cache());
+    }
+
+    #[test]
     fn preview_reads_the_file_afresh() {
         let (_directory, log, state) = setup();
         // The cache holds the log as it is now.
-        state.store_log(log.clone(), timelog_file::read_log(&log).unwrap());
+        state.with_log(&log, |_| ()).unwrap();
         fs::write(&log, "2026-10-01 08:00: arrived\n").unwrap();
         assert!(matches!(
             archive_preview_at(&state, dec_8()).unwrap(),
@@ -510,10 +511,10 @@ mod tests {
     }
 
     #[test]
-    fn archive_command_moves_entries_and_refreshes_cache() {
+    fn archive_command_moves_entries_and_invalidates_cache() {
         let (directory, log, state) = setup();
         // What the cache knows before.
-        state.store_log(log.clone(), timelog_file::read_log(&log).unwrap());
+        state.with_log(&log, |_| ()).unwrap();
         let candidates = |state: &AppState| {
             state
                 .with_log(&log, |cache| cache.completion.candidates().to_vec())
@@ -522,6 +523,7 @@ mod tests {
         assert!(candidates(&state).contains(&"August job".to_owned()));
 
         let result = archive_old_entries_at(&state, dec_8()).unwrap();
+        assert!(!state.has_log_cache());
 
         let archive = directory.path().join("archive");
         assert_eq!(
@@ -560,7 +562,9 @@ mod tests {
     fn nothing_due_archives_nothing() {
         let (directory, log, state) = setup();
         fs::write(&log, "2026-11-01 08:00: arrived\n").unwrap();
+        state.with_log(&log, |_| ()).unwrap();
         let result = archive_old_entries_at(&state, dec_8()).unwrap();
+        assert!(!state.has_log_cache());
         assert_eq!((result.months, result.entries), (0, 0));
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
@@ -623,7 +627,9 @@ mod tests {
         let existing = archive.join("2026").join("timelog_2026-09.txt");
         fs::create_dir_all(existing.parent().unwrap()).unwrap();
         fs::write(&existing, "2026-09-20 10:00: late\n").unwrap();
+        state.with_log(&log, |_| ()).unwrap();
         let error = archive_old_entries_at(&state, dec_8()).unwrap_err();
+        assert!(!state.has_log_cache());
         assert_eq!(error.kind, CommandErrorKind::Failed);
         assert_eq!(error.message.code, Code::ArchiveOverlap);
         assert_eq!(error.message.path.as_deref(), existing.to_str());

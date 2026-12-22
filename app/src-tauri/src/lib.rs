@@ -76,7 +76,6 @@ pub fn run() {
                 app.handle(),
             )));
             app.manage(state);
-            watch_log_file(app.handle());
             desktop::setup(app.handle());
             Ok(())
         })
@@ -159,12 +158,6 @@ fn stderr_target() -> Target {
     Target::new(TargetKind::Dispatch(fern::Dispatch::new().chain(print)))
 }
 
-/// Watches the log file in use, in place of the one watched before, and tells
-/// the user interface about its changes.
-fn watch_log_file(app: &AppHandle) {
-    watch_log_events(&app.state::<AppState>(), log_change_emitter(app));
-}
-
 fn log_change_emitter(app: &AppHandle) -> impl Fn(&'static str) + Send + 'static {
     let handle = app.clone();
     move |event| {
@@ -172,9 +165,4 @@ fn log_change_emitter(app: &AppHandle) -> impl Fn(&'static str) + Send + 'static
             log::warn!("Could not send {event}: {error}");
         }
     }
-}
-
-fn watch_log_events(state: &AppState, emit: impl Fn(&'static str) + Send + 'static) {
-    // A callback must not acquire the config lock during watcher replacement.
-    state.watch_log(move || emit(LOG_CHANGED_EVENT));
 }

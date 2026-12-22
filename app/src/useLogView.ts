@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { addEntry, getLogView } from './api'
 import type { LogView } from './bindings/LogView'
 import type { LogViewRequest } from './bindings/LogViewRequest'
@@ -35,16 +35,12 @@ export function useLogView(
       const request = ++latest.current
       const selection = wanted.current
       let reading: Promise<LogView> | null = null
-      let refreshError: string | null = null
       try {
         // A cached selection must see an external change already being read.
         // Only the latest waiting selection needs to project the updated cache.
         if (!refresh && refreshing.current) {
-          try {
-            await refreshing.current
-          } catch (failure) {
-            refreshError = localizedError(failure, language)
-          }
+          // A failed refresh left the cache empty. This request retries the read.
+          await refreshing.current.catch(() => {})
           if (request !== latest.current) return
         }
         reading = getLogView({ ...selection, refresh })
@@ -53,7 +49,7 @@ export function useLogView(
         if (request !== latest.current) return
         if (view.followsToday && selection.date !== null) choose({ date: null })
         setDisplayed({ view, period: selection.period })
-        setError(refreshError)
+        setError(null)
       } catch (failure) {
         if (request === latest.current) setError(localizedError(failure, language))
       } finally {
@@ -63,6 +59,8 @@ export function useLogView(
     [choose, language],
   )
 
+  const loadView = useCallback(() => load(false), [load])
+
   /** Reads the selected period afresh. The last successful view stays on error. */
   const reload = useCallback(() => load(true), [load])
 
@@ -71,9 +69,9 @@ export function useLogView(
     (changes: Partial<Selection>) => {
       choices.current += 1
       choose(changes)
-      return load(false)
+      return loadView()
     },
-    [choose, load],
+    [choose, loadView],
   )
 
   /**
@@ -87,14 +85,10 @@ export function useLogView(
       const { warnings } = await addEntry(text)
       setAddProblem(warnings.length > 0 ? warnings : null)
       if (choices.current === choicesBefore) choose({ date: null })
-      void load(false)
+      void loadView()
     },
-    [choose, load, setAddProblem],
+    [choose, loadView, setAddProblem],
   )
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
 
   return {
     view: displayed?.view ?? null,
@@ -102,6 +96,7 @@ export function useLogView(
     selection,
     error,
     select,
+    loadView,
     reload,
     add,
   }

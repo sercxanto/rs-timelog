@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addEntry, getLogView } from './api'
 import type { AddEntryResult } from './bindings/AddEntryResult'
@@ -57,7 +57,7 @@ function useViewWithAppendStatus() {
 /** Renders the hook and waits for the first view. */
 async function setup() {
   const hook = renderHook(useViewWithAppendStatus)
-  await waitFor(() => expect(hook.result.current.view).not.toBeNull())
+  await act(() => hook.result.current.reload())
   return hook.result
 }
 
@@ -65,6 +65,36 @@ describe('useLogView', () => {
   beforeEach(() => {
     vi.mocked(getLogView).mockImplementation(onThe26th)
     vi.mocked(addEntry).mockResolvedValue({ warnings: [] })
+  })
+
+  it('mount_does_not_read', () => {
+    renderHook(useViewWithAppendStatus)
+    expect(getLogView).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['successful_search_after_failed_refresh_clears_the_error', true],
+    ['failed_search_after_failed_refresh_keeps_the_view', false],
+  ] as const)('%s', async (_name, succeeds) => {
+    const result = await setup()
+    const refresh = deferred<LogView>()
+    const failure = commandError('readLog', { path: '/l' })
+    vi.mocked(getLogView).mockReturnValueOnce(refresh.promise)
+    if (succeeds) vi.mocked(getLogView).mockResolvedValueOnce(added)
+    else vi.mocked(getLogView).mockRejectedValueOnce(failure)
+
+    await act(async () => {
+      const reload = result.current.reload()
+      const search = result.current.select({ query: 'Mail' })
+      expect(getLogView).toHaveBeenCalledTimes(2)
+      refresh.reject(failure)
+      await Promise.all([reload, search])
+    })
+    expect(getLogView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: 'Mail', refresh: false }),
+    )
+    expect(result.current.view).toEqual(succeeds ? added : today)
+    expect(result.current.error).toBe(succeeds ? null : 'Could not read /l.')
   })
 
   it('starts with today', async () => {
@@ -286,7 +316,7 @@ describe('useLogView', () => {
 it('a_late_search_cannot_replace_the_newer_view', async () => {
   vi.mocked(getLogView).mockResolvedValue(logView())
   const { result } = renderHook(useViewWithAppendStatus)
-  await waitFor(() => expect(result.current.view).not.toBeNull())
+  await act(() => result.current.reload())
 
   const olderSearch = deferred<LogView>()
   vi.mocked(getLogView).mockReturnValueOnce(olderSearch.promise)
@@ -311,7 +341,7 @@ it('an_append_does_not_undo_navigation', async () => {
   vi.mocked(addEntry).mockReturnValue(adding.promise)
   vi.mocked(getLogView).mockResolvedValue(logView())
   const { result } = renderHook(useViewWithAppendStatus)
-  await waitFor(() => expect(result.current.view).not.toBeNull())
+  await act(() => result.current.reload())
 
   let done!: Promise<void>
   act(() => void (done = result.current.add('Mail')))

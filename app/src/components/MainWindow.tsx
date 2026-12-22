@@ -182,7 +182,7 @@ function LogWindow({
   const { language } = settings
   const text = catalogFor(language)
   const { addProblem, setAddProblem } = draft
-  const { view, displayedPeriod, selection, error, select, reload, add } = useLogView(
+  const { view, displayedPeriod, selection, error, select, loadView, reload, add } = useLogView(
     setAddProblem,
     initialQuery,
     language,
@@ -276,15 +276,23 @@ function LogWindow({
   // the user wants to type.
   useEffect(() => {
     let ended = false
-    const listening = [onLogChanged(reload), onWindowFocus(refreshOnReturn)]
+    let ready = false
+    const listening = [
+      onLogChanged(() => {
+        if (ready && !ended) void loadView()
+      }),
+      onWindowFocus(() => {
+        if (ready && !ended) refreshOnReturn()
+      }),
+    ]
     void Promise.allSettled(listening).then((results) => {
       if (ended) return
       const reasons = results.flatMap((result) =>
         result.status === 'rejected' ? [localizedError(result.reason, language)] : [],
       )
       setListenError(reasons.length > 0 ? [...new Set(reasons)].join('; ') : null)
-      // What changed between the first reading and the start of the listening
-      // would be missed otherwise.
+      // The first refresh includes changes that arrived during registration.
+      ready = true
       void reload()
     })
     return () => {
@@ -296,7 +304,7 @@ function LogWindow({
           () => {},
         )
     }
-  }, [language, refreshOnReturn, reload])
+  }, [language, loadView, refreshOnReturn, reload])
 
   const runMenuAction = useCallback(
     async (action: () => Promise<void>, fromTray = false) => {
@@ -683,9 +691,10 @@ function LogWindow({
           onArchived={({ entries, folder }) => {
             setNotice({ kind: 'archived', entries, folder })
             setArchiving(false)
-            reloadAfresh()
+            setActionError(null)
+            void loadView()
           }}
-          onFailed={() => void reload()}
+          onFailed={() => void loadView()}
         />
       )}
       {notice && (

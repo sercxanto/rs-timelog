@@ -3,7 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use timelog_core::settings::{LogPathError, resolve_override};
 use timelog_core::{
@@ -166,8 +166,9 @@ pub(crate) fn resolve_archive_dir(
 
 /// The state shared by the commands.
 ///
-/// Whoever needs both locks takes the one on `config` first, then the one on
-/// `cache`.
+/// Commands take the config lock before changing the watcher or accessing
+/// the cache. Watch callbacks take only the cache lock and release it before
+/// emitting. Never hold it while replacing the watcher.
 pub struct AppState {
     config: Mutex<Config>,
     pub(crate) preferences: Mutex<crate::preferences::Session>,
@@ -175,7 +176,17 @@ pub struct AppState {
     watcher: Mutex<Option<LogWatcher>>,
     /// The log file as last read, for display only: nothing is ever appended
     /// on the grounds of it.
-    cache: Mutex<Option<LogCache>>,
+    cache: Arc<Mutex<Option<LogCache>>>,
+}
+
+fn invalidating(
+    cache: Arc<Mutex<Option<LogCache>>>,
+    on_change: impl Fn() + Send + 'static,
+) -> impl Fn() + Send + 'static {
+    move || {
+        *cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        on_change();
+    }
 }
 
 impl AppState {
@@ -184,7 +195,7 @@ impl AppState {
             config: Mutex::new(config),
             preferences: Mutex::default(),
             watcher: Mutex::new(None),
-            cache: Mutex::new(None),
+            cache: Arc::default(),
         }
     }
 
@@ -200,9 +211,21 @@ impl AppState {
         self.lock().active_log_path().unwrap()
     }
 
-    /// Keeps `log`, just read from `path`, in place of what was kept before.
-    pub fn store_log(&self, path: PathBuf, log: ParsedLog) {
-        *self.lock_cache() = Some(LogCache::new(path, log));
+    /// Keep invalidation serialized with the entire append read-back.
+    pub(crate) fn reread_log(
+        &self,
+        path: &Path,
+        read: impl FnOnce(&Path) -> io::Result<ParsedLog>,
+    ) -> io::Result<()> {
+        let mut cache = self.lock_cache();
+        *cache = None;
+        *cache = Some(LogCache::new(path.to_path_buf(), read(path)?));
+        Ok(())
+    }
+
+    /// Reports and previews always read independently of the display cache.
+    pub(crate) fn read_fresh(&self, path: &Path) -> io::Result<ParsedLog> {
+        read_log(path).inspect_err(|_| self.clear_cache())
     }
 
     /// Calls `f` with the log file at `path` as last read. If nothing is kept
@@ -216,6 +239,7 @@ impl AppState {
         if let Some(kept) = cache.as_ref().filter(|kept| kept.path == path) {
             return Ok(f(kept));
         }
+        *cache = None;
         let kept = cache.insert(LogCache::new(path.to_path_buf(), read_log(path)?));
         Ok(f(kept))
     }
@@ -239,19 +263,18 @@ impl AppState {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Watches the log file in use and calls `on_change` when it changes, in
-    /// place of any watching started before. If the file cannot be watched,
-    /// nothing is, and the user interface has to do with reading it again when
-    /// the window gets the focus.
-    pub fn watch_log(&self, on_change: impl Fn() + Send + 'static) {
-        // Held throughout, so that of two calls the later one wins.
-        let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
-        let config = self.lock();
-        *watcher = config.active_log_path().ok().and_then(|path| {
-            watch::watch_log(&path, on_change)
-                .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
-                .ok()
-        });
+    /// Called under the config lock, before reading the active log.
+    pub(crate) fn replace_watcher(&self, path: &Path, on_change: impl Fn() + Send + 'static) {
+        let next = watch::watch_log(path, invalidating(Arc::clone(&self.cache), on_change))
+            .inspect_err(|error| log::warn!("Not watching {}: {error}", path.display()))
+            .ok();
+        *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+
+    /// Retire the previous log while applying settings under the config lock.
+    pub(crate) fn reset_log(&self) {
+        *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.clear_cache();
     }
 }
 
@@ -398,11 +421,20 @@ mod tests {
     }
 
     /// Watches the log file of `state`; every change sends to the receiver.
-    fn watch(state: &AppState) -> Receiver<()> {
+    fn watch(state: &AppState) -> Receiver<&'static str> {
         let (sender, calls) = channel();
-        state.watch_log(move || {
-            let _ = sender.send(());
-        });
+        crate::commands::log_view_with_events(
+            state,
+            &crate::dto::LogViewRequest {
+                refresh: true,
+                ..Default::default()
+            },
+            crate::commands::now(),
+            move |event| {
+                let _ = sender.send(event);
+            },
+        )
+        .unwrap();
         calls
     }
 
@@ -423,8 +455,11 @@ mod tests {
         let path = directory.path().join("timelog.txt");
         let state = state_for(&path);
         let calls = watch(&state);
-        fs::write(&path, "# new\n").unwrap();
+        assert!(candidates(&state, &path).is_empty());
+        fs::write(&path, LOG).unwrap();
         calls.recv_timeout(ARRIVAL).expect("no call");
+        assert!(!state.has_log_cache());
+        assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
     }
 
     #[test]
@@ -446,26 +481,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_not_there_yet_is_watched_once_it_is() {
-        // As after a first start which creates the log file in a new folder.
-        let directory = TempDir::new().unwrap();
-        let folder = directory.path().join("gtimelog");
-        let path = folder.join("timelog.txt");
-        let state = state_for(&path);
-        let calls = watch(&state);
-        fs::create_dir(&folder).unwrap();
-        fs::write(&path, "# new\n").unwrap();
-        calls.recv_timeout(ARRIVAL).expect("no call");
-    }
-
-    #[test]
-    fn a_log_file_that_cannot_be_watched_ends_watching_the_old_one() {
+    fn a_missing_parent_ends_watching_the_old_log() {
         let directory = TempDir::new().unwrap();
         let state = state_for(&directory.path().join("timelog.txt"));
         let old_calls = watch(&state);
-        // A path that names no file.
-        state.lock().settings.log_file = Some(directory.path().join(".."));
+        state.lock().settings.log_file = Some(directory.path().join("missing/other.txt"));
         let _calls = watch(&state);
+        assert!(!state.has_log_watcher());
         assert_eq!(
             old_calls.recv_timeout(ARRIVAL),
             Err(RecvTimeoutError::Disconnected)
@@ -482,12 +504,51 @@ mod tests {
     }
 
     #[test]
+    fn change_during_read_back_invalidates_before_emitting() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("timelog.txt");
+        fs::write(&path, LOG).unwrap();
+        let state = state_for(&path);
+        state.with_log(&path, |_| ()).unwrap();
+        let (start, ready) = channel();
+        let (ack, started) = channel();
+        let (send, emitted) = channel();
+        let cache = Arc::clone(&state.cache);
+        let change = invalidating(Arc::clone(&cache), move || {
+            send.send(cache.try_lock().is_ok_and(|entry| entry.is_none()))
+                .unwrap();
+        });
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                ready.recv_timeout(ARRIVAL).unwrap();
+                ack.send(()).unwrap();
+                change();
+            });
+            crate::commands::add_entry_at(&state, "Lunch", crate::commands::now, |path| {
+                let old = read_log(path)?;
+                fs::write(path, "2026-11-26 10:00: Review\n")?;
+                start.send(()).unwrap();
+                started.recv_timeout(ARRIVAL).unwrap();
+                assert!(matches!(
+                    state.cache.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+                Ok(old)
+            })
+            .unwrap();
+            assert!(emitted.recv_timeout(ARRIVAL).unwrap());
+        });
+        assert!(!state.has_log_cache());
+        assert_eq!(candidates(&state, &path), ["Review"]);
+    }
+
+    #[test]
     fn suggestions_come_from_the_cache_without_reading_the_file() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("timelog.txt");
         fs::write(&path, LOG).unwrap();
         let state = state_for(&path);
-        state.store_log(path.clone(), read_log(&path).unwrap());
+        state.with_log(&path, |_| ()).unwrap();
         // Read again, the file would give no candidates at all.
         fs::remove_file(&path).unwrap();
         assert_eq!(candidates(&state, &path), ["Mail", "arrived"]);
@@ -512,7 +573,7 @@ mod tests {
         fs::write(&path, LOG).unwrap();
         fs::write(&other, "2026-11-26 10:00: Review\n").unwrap();
         let state = state_for(&path);
-        state.store_log(path.clone(), read_log(&path).unwrap());
+        state.with_log(&path, |_| ()).unwrap();
         assert_eq!(candidates(&state, &other), ["Review"]);
         // Which is kept from now on.
         fs::remove_file(&other).unwrap();
@@ -524,6 +585,7 @@ mod tests {
         // A directory cannot be read as a file.
         let directory = TempDir::new().unwrap();
         let state = state_for(&directory.path().join("timelog.txt"));
+        state.with_log(&state.log_path(), |_| ()).unwrap();
         assert!(state.with_log(directory.path(), |_| ()).is_err());
         assert!(state.cache.lock().unwrap().is_none());
     }
@@ -630,10 +692,16 @@ mod tests {
                 assert_eq!(error.line, Some(4));
             }
             assert!(state.lock().active_log_path().is_err());
-            state.watch_log(|| panic!("blocked watcher emitted an event"));
-            assert!(state.watcher.lock().unwrap().is_none());
             let errors = [
-                commands::log_view_at(&state, &LogViewRequest::default(), now).unwrap_err(),
+                commands::log_view_at(
+                    &state,
+                    &LogViewRequest {
+                        refresh: true,
+                        ..Default::default()
+                    },
+                    now,
+                )
+                .unwrap_err(),
                 commands::add_entry_at(
                     &state,
                     "Review",
@@ -667,7 +735,8 @@ mod tests {
             for rejected in errors {
                 assert_eq!(*rejected.message, error);
             }
-            assert!(state.lock_cache().is_none());
+            assert!(!state.has_log_watcher());
+            assert!(!state.has_log_cache());
             assert!(!directory.path().join("report.txt").exists());
             for log in [&explicit, &default] {
                 assert_eq!(fs::read(log).unwrap(), log_bytes);

@@ -31,7 +31,7 @@ against the code as it stands then.
 6. **Development environment** — review the dev container, toolchain and optional agent skills.
 7. **CI and tests** — review overlapping checks, builds and release procedures.
 
-## Decisions for the first two packages
+## Package decisions
 
 ### 1. Settings
 
@@ -62,5 +62,14 @@ One error type for all commands that carries only the translatable message;
 English error texts in Rust go. Adding an entry returns only its warnings.
 See the [package 3 design](2026-12-20-interface-consolidation-design.md).
 
-Packages 4 through 7 are review topics. No specific behavior changes have
+### 4. File watching and cache
+
+Rust invalidates the display cache before notifying the window and discards
+it on read errors. Start with one explicit refresh after listener registration.
+Keep `LogViewRequest.refresh`. Explicit refreshes, including focus and manual
+reload, renew watches on the configured and resolved directories. This replaces
+periodic recovery after directory or symlink changes.
+See the [package 4 design](2026-12-21-file-watching-cache-design.md).
+
+Packages 5 through 7 are review topics. No specific behavior changes have
 been agreed for them.
