@@ -14,6 +14,7 @@ import {
   getAutostartStatus,
   getPreferences,
   savePreferences,
+  reloadPreferences,
   getFooter,
   getSuggestions,
   onLogChanged,
@@ -24,6 +25,7 @@ import {
   quitApp,
 } from '../api'
 import type { DayEntryView } from '../bindings/DayEntryView'
+import type { Preferences } from '../bindings/Preferences'
 import type { LogView } from '../bindings/LogView'
 import type { LogViewRequest } from '../bindings/LogViewRequest'
 import type { SettingsStatusView } from '../bindings/SettingsStatusView'
@@ -114,6 +116,21 @@ async function trigger(listen: typeof onLogChanged) {
 async function chooseMenu(user: UserEvent, name: string, menu = 'Menu') {
   await user.click(screen.getByRole('button', { name: menu }))
   await user.click(screen.getByRole('menuitem', { name }))
+}
+
+async function reloadSettings(user: UserEvent, applied: Preferences): Promise<void> {
+  vi.mocked(getPreferences).mockResolvedValue(preferences({ name: 'Before' }))
+  vi.mocked(reloadPreferences).mockResolvedValue(applied)
+  await chooseMenu(user, 'Settings…')
+  const dialog = within(screen.getByRole('dialog'))
+  const name = await dialog.findByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
+  await user.click(dialog.getByRole('button', { name: 'Reload settings' }))
+  await waitFor(() => {
+    expect(name.value).toBe(applied.values.name)
+    expect(name.matches(':disabled')).toBe(false)
+  })
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
 }
 
 /** The texts of the cells of every row of the entry list. */
@@ -531,11 +548,11 @@ describe('MainWindow', () => {
     vi.mocked(getLogView).mockResolvedValue(
       logView({ periodLabel: 'Donnerstag, 31. Dezember 2020 · KW 53', followsToday: false }),
     )
-    await act(async () =>
-      window.dispatchEvent(
-        new CustomEvent('preferences-applied', { detail: settingsStatus({ language: 'de' }) }),
-      ),
-    )
+    await reloadSettings(user, {
+      ...preferences({ language: 'de' }),
+      revision: 2,
+      status: settingsStatus({ language: 'de' }),
+    })
     expect(
       await screen.findByRole('heading', { name: 'Donnerstag, 31. Dezember 2020 · KW 53' }),
     ).toBeTruthy()
@@ -943,9 +960,7 @@ describe('MainWindow', () => {
     vi.mocked(onWindowFocus).mockReturnValueOnce(windowFocus.promise)
     vi.mocked(getLogView).mockResolvedValue(sample)
     render(<TestWindow settings={settingsStatus()} />)
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() }))
-    })
+    await reloadSettings(userEvent.setup(), { ...preferences(), revision: 2 })
     await screen.findByRole('heading', { name: sample.periodLabel })
     const oldStopLog = vi.fn()
     const oldStopFocus = vi.fn()
@@ -957,6 +972,7 @@ describe('MainWindow', () => {
     })
     expect(oldStopLog).toHaveBeenCalledOnce()
     expect(oldStopFocus).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
     expect(getLogView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ refresh: true }))
   })
 
@@ -1116,9 +1132,7 @@ describe('MainWindow', () => {
     await user.type(field, 'draft')
     const next = logView({ periodLabel: 'Log B' })
     vi.mocked(getLogView).mockResolvedValue(next)
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     expect(await screen.findByRole('heading', { name: 'Log B' })).toBeTruthy()
     await act(() => late.resolve([{ text: 'draft A', label: 'draft A' }]))
     expect(screen.queryByText('draft A')).toBeNull()
@@ -1132,9 +1146,7 @@ describe('MainWindow', () => {
     vi.mocked(addEntry).mockReturnValue(waiting.promise)
     const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field(), 'unfinished{Enter}')
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     await act(() =>
       waiting.reject(commandError('appendMaybeWritten', { path: '/log' }, 'maybeWritten')),
     )
@@ -1149,18 +1161,14 @@ describe('MainWindow', () => {
     const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field(), 'draft{PageUp}')
     expect(browseHistory).toHaveBeenCalled()
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     await act(() => late.resolve({ text: 'draft from A', position: 1 }))
     expect(field().value).toBe('draft')
   })
 
   it('receives subsequent log changes through the new listener after applying preferences', async () => {
-    await setup()
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    const { user } = await setup()
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     await screen.findByRole('heading', { name: sample.periodLabel })
     const listener = vi.mocked(onLogChanged).mock.lastCall![0]
     vi.mocked(getLogView).mockResolvedValue(
@@ -1187,9 +1195,7 @@ describe('MainWindow', () => {
     vi.mocked(addEntry).mockReturnValue(writing.promise)
     const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
     await user.type(field(), 'first{Enter}')
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     await user.type(field(), 'second{Enter}')
     expect(addEntry).toHaveBeenCalledTimes(1)
     await act(() =>
@@ -1255,9 +1261,7 @@ describe('MainWindow archiving', () => {
     await act(async () => choose('reload'))
     await act(async () => trigger(onLogChanged))
     // Nor do changed settings, which show the window afresh.
-    act(() =>
-      window.dispatchEvent(new CustomEvent('preferences-applied', { detail: settingsStatus() })),
-    )
+    await reloadSettings(user, { ...preferences({ logFile: '/logs/b.txt' }), revision: 2 })
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Archive…' })).toBeNull()
     await act(async () => unmount())
@@ -1463,6 +1467,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
   await user.selectOptions(dialog.getByRole('combobox', { name: 'Language' }), 'de')
   await user.selectOptions(dialog.getByRole('combobox', { name: 'Default view' }), 'grouped')
   const changed = preferences({ language: 'de', detailLevel: 'grouped' })
+  changed.revision = 2
   changed.status.language = 'de'
   const pending = deferred<typeof changed>()
   vi.mocked(savePreferences).mockReturnValue(pending.promise)
@@ -1471,12 +1476,7 @@ it('applies saved preferences immediately and restores focus without clearing ei
     logView({ detail: 'grouped', logPath: '/logs/other.log' }),
   )
   vi.mocked(getFooter).mockResolvedValue(footerView({ atOffice: null, timeLeft: null }))
-  // The real API publishes the refreshed settings before its save promise
-  // completes. Flush both updates in one render to exercise the focus handoff.
-  await act(async () => {
-    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: changed.status }))
-    pending.resolve(changed)
-  })
+  await act(async () => pending.resolve(changed))
   expect(savePreferences).toHaveBeenCalledExactlyOnceWith(
     1,
     expect.objectContaining({ language: 'de', detailLevel: 'grouped' }),
@@ -1631,6 +1631,49 @@ describe('MainWindow shortcuts', () => {
       }
     },
   )
+
+  it('reload keeps Settings open and returns to search', async () => {
+    vi.mocked(reloadPreferences).mockResolvedValue({
+      ...preferences({ name: 'On disk' }),
+      revision: 2,
+    })
+    const { user } = await setup()
+    const old = screen.getByRole('searchbox')
+    await user.type(old, 'Review')
+    await user.keyboard('{Control>}p{/Control}')
+    const dialog = screen.getByRole('dialog')
+    await within(dialog).findByRole('textbox', { name: 'Name in reports' })
+    await user.click(within(dialog).getByRole('button', { name: 'Reload settings' }))
+    expect(await within(dialog).findByDisplayValue('On disk')).toBeTruthy()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await user.keyboard('{Escape}')
+    const search = screen.getByRole('searchbox', { name: 'Search' })
+    expect(search).not.toBe(old)
+    expect(document.activeElement).toBe(search)
+    expect(getLogView).toHaveBeenLastCalledWith({
+      date: null,
+      period: 'day',
+      detail: null,
+      query: 'Review',
+      refresh: true,
+    })
+    expect(screen.queryByText('Settings saved.')).toBeNull()
+  })
+
+  it('late open cannot replace the reopened form', async () => {
+    const first = deferred<Preferences>()
+    const second = deferred<Preferences>()
+    vi.mocked(getPreferences).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { user } = await setup()
+    await chooseMenu(user, 'Settings…')
+    await user.keyboard('{Escape}')
+    await chooseMenu(user, 'Settings…')
+    await act(async () => second.resolve({ ...preferences(), revision: 2 }))
+    const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
+    await user.type(name, 'My draft')
+    await act(async () => first.resolve(preferences({ name: 'Old' })))
+    expect(name.value).toBe('My draft')
+  })
 
   it('ctrl_f_goes_to_the_search_and_ctrl_l_back_to_the_entry_field', async () => {
     const { user } = await setup()

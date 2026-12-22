@@ -36,11 +36,11 @@ function languageOptions(text: Catalog) {
 
 export function SettingsDialog({
   onClose,
-  onSaved = onClose,
+  onApplied,
   onUnavailable,
 }: {
   onClose: () => void
-  onSaved?: () => void
+  onApplied: (preferences: Preferences, source: 'save' | 'reload') => void
   onUnavailable: () => void
 }) {
   const language = useLanguage()
@@ -54,7 +54,7 @@ export function SettingsDialog({
   const [platform, setPlatform] = useState<string | null>(null)
   const { busy, isRunning, run } = useDialogAction()
   const [problem, setProblem] = useState<{ failure: unknown; conflict: boolean } | null>(null)
-  const opening = useRef<Promise<readonly [Preferences, string] | null> | null>(null)
+  const opening = useRef(false)
   const hoursField = useRef<HTMLInputElement>(null)
   const choosePath = useRef<HTMLButtonElement>(null)
   const chooseFolder = useRef<HTMLButtonElement>(null)
@@ -65,28 +65,18 @@ export function SettingsDialog({
   }
 
   useEffect(() => {
-    let closed = false
-    opening.current ??= getPreferences().then(async (values) => {
-      if (values === null) {
-        onUnavailable()
-        return null
-      }
-      return [values, await getDesktopPlatform()] as const
-    })
-    void opening.current.then(
-      (loaded) => {
-        if (closed || !loaded) return
-        const [values, os] = loaded
-        setLoaded(values)
-        setPlatform(os)
+    if (opening.current) return
+    opening.current = true
+    // A valid result belongs only to this form. Recovery must also reach the
+    // app when the user has already dismissed it.
+    void getPreferences().then(
+      (values) => {
+        if (values === null) onUnavailable()
+        else setLoaded(values)
       },
-      (failure) => {
-        if (!closed) setProblem({ failure, conflict: false })
-      },
+      (failure) => setProblem({ failure, conflict: false }),
     )
-    return () => {
-      closed = true
-    }
+    void getDesktopPlatform().then(setPlatform, () => setPlatform(null))
   }, [onUnavailable])
 
   useLayoutEffect(() => {
@@ -149,7 +139,7 @@ export function SettingsDialog({
         return
       }
       setLoaded(values)
-      if (platform === null) setPlatform(await getDesktopPlatform())
+      onApplied(values, 'reload')
       setProblem(null)
     })
   }
@@ -180,9 +170,10 @@ export function SettingsDialog({
           ? Number(draft.archiveMonths)
           : original.values.archiveMonths,
       }
-      if (confirmUnrelated) await savePreferences(original.revision, values, true)
-      else await savePreferences(original.revision, values)
-      onSaved()
+      const applied = confirmUnrelated
+        ? await savePreferences(original.revision, values, true)
+        : await savePreferences(original.revision, values)
+      onApplied(applied, 'save')
     })
   }
 

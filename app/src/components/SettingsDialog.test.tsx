@@ -29,15 +29,16 @@ beforeEach(() => {
 async function setup(styles?: string) {
   const user = userEvent.setup()
   const onClose = vi.fn()
+  const onApplied = vi.fn()
   const { unmount } = render(
     <>
       {styles && <style>{styles}</style>}
-      <SettingsDialog onClose={onClose} onUnavailable={() => {}} />
+      <SettingsDialog onApplied={onApplied} onClose={onClose} onUnavailable={() => {}} />
     </>,
   )
   const dialog = within(screen.getByRole('dialog', { name: 'Settings' }))
   await dialog.findByRole('spinbutton', { name: 'Work per day (hours)' })
-  return { user, dialog, onClose, unmount }
+  return { user, dialog, onClose, onApplied, unmount }
 }
 
 it('focuses the first field, follows form order and wraps at the dialog edges', async () => {
@@ -100,7 +101,7 @@ it('keeps the custom path when the picker is cancelled and prevents duplicate ac
 it('keeps edits on a failed save and allows an explicit retry', async () => {
   const pending = deferred<ReturnType<typeof preferences>>()
   vi.mocked(savePreferences).mockReturnValueOnce(pending.promise).mockResolvedValue(preferences())
-  const { user, dialog, onClose } = await setup()
+  const { user, dialog, onApplied } = await setup()
   const name = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Name in reports' })
   await user.type(name, 'Ada')
   const save = dialog.getByRole('button', { name: 'Save' })
@@ -112,7 +113,7 @@ it('keeps edits on a failed save and allows an explicit retry', async () => {
   expect(name.value).toBe('Ada')
   await user.click(save)
   expect(savePreferences).toHaveBeenLastCalledWith(1, expect.objectContaining({ name: 'Ada' }))
-  expect(onClose).toHaveBeenCalledOnce()
+  expect(onApplied).toHaveBeenCalledExactlyOnceWith(preferences(), 'save')
 })
 
 it('keeps a conflicting draft through failed reload', async () => {
@@ -147,6 +148,20 @@ it('keeps a conflicting draft through failed reload', async () => {
   await user.click(reload)
   expect(name.value).toBe('On disk')
   expect(save.disabled).toBe(false)
+})
+
+it('applies a reload even if platform lookup fails', async () => {
+  vi.mocked(getDesktopPlatform).mockRejectedValue(new Error('no platform'))
+  vi.mocked(getPreferences).mockRejectedValueOnce(new Error('offline'))
+  const applied = { ...preferences({ name: 'Reloaded' }), revision: 2 }
+  vi.mocked(reloadPreferences).mockResolvedValue(applied)
+  const onApplied = vi.fn()
+  const user = userEvent.setup()
+  render(<SettingsDialog onApplied={onApplied} onClose={() => {}} onUnavailable={() => {}} />)
+  await screen.findByRole('alert')
+  await user.click(screen.getByRole('button', { name: 'Reload settings' }))
+  expect(onApplied).toHaveBeenCalledExactlyOnceWith(applied, 'reload')
+  expect(screen.getByDisplayValue('Reloaded')).toBeTruthy()
 })
 
 it('remembers the last picked path', async () => {
@@ -350,13 +365,13 @@ it('asks before saving an unrelated log file', async () => {
   vi.mocked(savePreferences)
     .mockRejectedValueOnce(unrelated('/home/u/shopping.txt'))
     .mockResolvedValue(preferences())
-  const { user, dialog, onClose } = await setup()
+  const { user, dialog, onApplied } = await setup()
   await user.click(dialog.getByRole('button', { name: 'Choose file…' }))
   await user.click(dialog.getByRole('button', { name: 'Save' }))
   expect(dialog.getByRole('alert').textContent).toContain(
     '/home/u/shopping.txt contains no time log entries. New entries would be appended to it.',
   )
-  expect(onClose).not.toHaveBeenCalled()
+  expect(onApplied).not.toHaveBeenCalled()
 
   await user.click(dialog.getByRole('button', { name: 'Use anyway' }))
   expect(savePreferences).toHaveBeenLastCalledWith(
@@ -365,7 +380,7 @@ it('asks before saving an unrelated log file', async () => {
     true,
   )
   expect(setAutostart).not.toHaveBeenCalled()
-  expect(onClose).toHaveBeenCalledOnce()
+  expect(onApplied).toHaveBeenCalledExactlyOnceWith(preferences(), 'save')
 })
 
 it('editing the log file clears the unrelated notice', async () => {
@@ -422,7 +437,7 @@ it('shows months and folder only while archiving is ticked', async () => {
 it('saves archive, folder and months', async () => {
   vi.mocked(open).mockResolvedValue('/x/archive')
   vi.mocked(savePreferences).mockResolvedValue(preferences())
-  const { user, dialog, onClose } = await setup()
+  const { user, dialog, onApplied } = await setup()
   await user.click(dialog.getByRole('checkbox', { name: archiveCheckbox }))
   const months = dialog.getByRole('spinbutton', { name: 'Months to keep' })
   await user.clear(months)
@@ -440,7 +455,7 @@ it('saves archive, folder and months', async () => {
     1,
     expect.objectContaining({ archive: true, archiveMonths: 3, archiveFolder: '/x/archive' }),
   )
-  expect(onClose).toHaveBeenCalledOnce()
+  expect(onApplied).toHaveBeenCalledExactlyOnceWith(preferences(), 'save')
 })
 
 it.each(['0', '100', '', '1.5', '-1'])(

@@ -16,9 +16,7 @@ import {
   dismissArchiveInterruption,
   getDesktopPlatform,
   type MenuAction,
-  onLogChanged,
   onMenuAction,
-  onWindowFocus,
   openArchiveFolder,
   openInEditor,
   quitApp,
@@ -33,6 +31,7 @@ import {
   useDocumentLanguage,
 } from '../i18n'
 import type { EntryDraft } from '../useEntryDraft'
+import { useLogListeners } from '../useLogListeners'
 import { useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
 import { type Navigation, type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
@@ -76,42 +75,35 @@ export function MainWindow({
   draft: EntryDraft
   onUnavailable: () => void
 }) {
-  const [applied, setApplied] = useState({ settings, generation: 0 })
+  const [applied, setApplied] = useState({ settings, generation: 0, initialQuery: '' })
   // Refreshing or focusing the log must leave an action error visible.
   const [actionError, setActionError] = useState<ActionError | null>(null)
-  const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<{ query: string; opener: string } | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   // The due notice stays away once the user chose "Later", until the app is started again.
   const [archiveLater, setArchiveLater] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
-  const returningFocus = useRef(false)
-  // Settings opened from the menu hand the focus back to the menu button, those
-  // opened by a shortcut to where it was.
-  const settingsFromMenu = useRef(true)
+  const returningFocus = useRef<string | null>(null)
+  const input = useRef<EntryInputHandle>(null)
   const language = applied.settings.language
   useDocumentLanguage(language)
 
   useLayoutEffect(() => {
-    if (!editing && returningFocus.current) {
-      returningFocus.current = false
-      menuButton.current?.focus()
-    }
+    const opener = returningFocus.current
+    if (editing || opener === null) return
+    returningFocus.current = null
+    // Modal restores the original element unless applying settings replaced it.
+    if (document.activeElement !== document.body) return
+    const target = opener === 'menu' ? menuButton.current : document.getElementById(opener)
+    if (target) target.focus()
+    else input.current?.focus()
   }, [editing])
 
   function finishEditing() {
-    returningFocus.current = settingsFromMenu.current
-    setEditing(false)
+    returningFocus.current = editing?.opener ?? null
+    setEditing(null)
   }
-  useEffect(() => {
-    function apply(event: Event) {
-      const status = (event as CustomEvent<SettingsStatusView>).detail
-      setActionError(null)
-      setApplied((previous) => ({ settings: status, generation: previous.generation + 1 }))
-    }
-    window.addEventListener('preferences-applied', apply)
-    return () => window.removeEventListener('preferences-applied', apply)
-  }, [])
+
   return (
     <LanguageContext value={language}>
       <ModalAlertContext value={actionError?.fromTray ? actionError.message : null}>
@@ -121,14 +113,17 @@ export function MainWindow({
           draft={draft}
           actionError={actionError}
           setActionError={setActionError}
-          initialQuery={query}
+          initialQuery={applied.initialQuery}
           focusEntryOnMount={applied.generation === 0}
-          onQuery={setQuery}
+          input={input}
           menuButton={menuButton}
-          onSettings={(fromMenu) => {
-            settingsFromMenu.current = fromMenu
+          onSettings={(query) => {
+            const opener =
+              document.activeElement === menuButton.current
+                ? 'menu'
+                : document.activeElement?.id || 'entry'
             setNotice(null)
-            setEditing(true)
+            setEditing({ query, opener })
           }}
           notice={notice}
           setNotice={setNotice}
@@ -139,9 +134,17 @@ export function MainWindow({
           <SettingsDialog
             onClose={finishEditing}
             onUnavailable={onUnavailable}
-            onSaved={() => {
-              setNotice({ kind: 'saved' })
-              finishEditing()
+            onApplied={({ status }, source) => {
+              setActionError(null)
+              setApplied({
+                settings: status,
+                generation: applied.generation + 1,
+                initialQuery: editing.query,
+              })
+              if (source === 'save') {
+                setNotice({ kind: 'saved' })
+                finishEditing()
+              }
             }}
           />
         )}
@@ -157,7 +160,7 @@ function LogWindow({
   setActionError,
   initialQuery,
   focusEntryOnMount,
-  onQuery,
+  input,
   menuButton,
   onSettings,
   notice,
@@ -171,9 +174,9 @@ function LogWindow({
   setActionError: (error: ActionError | null) => void
   initialQuery: string
   focusEntryOnMount: boolean
-  onQuery: (query: string) => void
+  input: RefObject<EntryInputHandle | null>
   menuButton: RefObject<HTMLButtonElement | null>
-  onSettings: (fromMenu: boolean) => void
+  onSettings: (query: string) => void
   notice: Notice | null
   setNotice: (notice: Notice | null) => void
   archiveLater: boolean
@@ -195,10 +198,6 @@ function LogWindow({
   const [shortcuts, setShortcuts] = useState(false)
   const searchField = useRef<HTMLInputElement>(null)
   const [archiving, setArchiving] = useState(false)
-  // Why the log file and the focus of the window are not listened to, if the
-  // listening could not be started.
-  const [listenError, setListenError] = useState<string | null>(null)
-  const input = useRef<EntryInputHandle>(null)
   // Where Ctrl+Q is ours to handle: unknown until the platform has answered.
   const [platform, setPlatform] = useState<string | null>(null)
   // Asked for again whenever the view is a new one, as the log may have changed.
@@ -228,45 +227,10 @@ function LogWindow({
     [previous, next, select],
   )
 
-  const refreshOnReturn = useCallback(() => {
-    void reload()
+  const focusEntry = useCallback(() => {
     if (!document.querySelector('dialog[open]')) input.current?.focus()
-  }, [reload])
-
-  // Other programs change the log file too. The focus is there for the cases in
-  // which the file cannot be watched. Coming back to the window also means that
-  // the user wants to type.
-  useEffect(() => {
-    let ended = false
-    let ready = false
-    const listening = [
-      onLogChanged(() => {
-        if (ready && !ended) void loadView()
-      }),
-      onWindowFocus(() => {
-        if (ready && !ended) refreshOnReturn()
-      }),
-    ]
-    void Promise.allSettled(listening).then((results) => {
-      if (ended) return
-      const reasons = results.flatMap((result) =>
-        result.status === 'rejected' ? [localizedError(result.reason, language)] : [],
-      )
-      setListenError(reasons.length > 0 ? [...new Set(reasons)].join('; ') : null)
-      // The first refresh includes changes that arrived during registration.
-      ready = true
-      void reload()
-    })
-    return () => {
-      ended = true
-      // Also ends a listening which is still about to start.
-      for (const started of listening)
-        void started.then(
-          (stop) => stop(),
-          () => {},
-        )
-    }
-  }, [language, loadView, refreshOnReturn, reload])
+  }, [input])
+  const listenError = useLogListeners(language, loadView, reload, focusEntry)
 
   const runMenuAction = useCallback(
     async (action: () => Promise<void>, fromTray = false) => {
@@ -343,7 +307,7 @@ function LogWindow({
         break
       case 'settings':
         toMenu()
-        onSettings(fromMenu)
+        onSettings(query)
         break
       case 'shortcuts':
         toMenu()
@@ -369,8 +333,10 @@ function LogWindow({
 
   useEffect(() => {
     const stop = onMenuAction((action) => {
-      if (action === 'show') refreshOnReturn()
-      else if (action === 'tray-editor') void runMenuAction(openInEditor, true)
+      if (action === 'show') {
+        void reload()
+        focusEntry()
+      } else if (action === 'tray-editor') void runMenuAction(openInEditor, true)
       else onNativeAction(action)
     })
     return () => {
@@ -379,7 +345,7 @@ function LogWindow({
         () => {},
       )
     }
-  }, [refreshOnReturn, runMenuAction])
+  }, [reload, focusEntry, runMenuAction])
 
   useEffect(() => {
     let ended = false
@@ -486,7 +452,6 @@ function LogWindow({
   ]
 
   function search(next: string) {
-    onQuery(next)
     void select({ query: next })
   }
 
@@ -542,6 +507,7 @@ function LogWindow({
         <label>
           {text.period}
           <select
+            id="log-period"
             value={period}
             onChange={(event) => void select({ period: event.target.value as PeriodView })}
           >
@@ -553,6 +519,7 @@ function LogWindow({
         <label>
           {text.view}
           <select
+            id="log-detail"
             value={detail ?? view?.detail ?? 'chronological'}
             onChange={(event) => void select({ detail: event.target.value as DetailLevelView })}
           >
@@ -564,6 +531,7 @@ function LogWindow({
         <label className="log-search">
           {text.search}
           <input
+            id="log-search"
             type="search"
             ref={searchField}
             value={query}
