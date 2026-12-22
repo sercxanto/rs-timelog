@@ -144,9 +144,14 @@ use the same commands and packages on disposable runners or VMs with their own d
 
 ## Windows cross-check
 
-The dev container can compile for Windows x86_64 with
-[cargo-xwin](https://github.com/rust-cross/cargo-xwin), but cannot run the result. cargo-xwin
-downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
+Run all commands below, including `mise run setup:windows`, from the repository root in a
+terminal **inside the running Linux Dev Container**. If VS Code is already connected to the
+Dev Container, use its integrated terminal.
+
+These commands compile for Windows x86_64 with
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin). Run the resulting programs on Windows.
+cargo-xwin downloads Microsoft's CRT and Windows SDK. Run the cross-build only if you accept
+their license terms.
 See [development setup](development.md#development-environment) for when to repeat the
 Windows tool installation.
 
