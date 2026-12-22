@@ -83,5 +83,12 @@ Remove the settings conflict comparison table. Keep the editable draft,
 blocked save and warning that reloading discards edits.
 See the [package 5 design](2026-12-22-frontend-consolidation-design.md).
 
-Packages 6 and 7 are review topics. No specific behavior changes have
-been agreed for them.
+### 6. Development environment
+
+Keep one dev container with Linux and E2E tools active by default. Prepare
+Windows x86_64 cross-builds on demand with `mise run setup:windows`.
+Install and verify optional project skills for Codex and Claude Code with
+`mise run skills:install` independently of container creation.
+See the [package 6 design](2026-12-22-development-environment-design.md).
+
+Package 7 remains a review topic. No specific behavior changes have been agreed for it.
