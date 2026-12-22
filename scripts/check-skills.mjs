@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const [specifier] = process.argv.slice(2)
@@ -19,6 +19,7 @@ assert.ok(
 assert.ok(skills['using-superpowers'], 'Missing Superpowers entry skill')
 const names = Object.keys(skills).sort()
 for (const root of ['.agents/skills', '.claude/skills']) {
+  assert.ok(existsSync(root), `Missing skill directory: ${root}. Run mise run skills:install.`)
   assert.deepEqual(readdirSync(root).sort(), names, `Unexpected skill set in ${root}`)
 }
 for (const name of names) {
@@ -32,6 +33,12 @@ for (const name of names) {
   const dir = `.agents/skills/${name}`
   const link = `.claude/skills/${name}`
   assert.ok(lstatSync(dir).isDirectory(), `Expected a directory: ${dir}`)
+  for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    assert.ok(
+      file.isFile() || file.isDirectory(),
+      `Unexpected file type: ${join(file.parentPath, file.name)}`,
+    )
+  }
   assert.ok(lstatSync(link).isSymbolicLink(), `Expected a symlink: ${link}`)
   assert.equal(realpathSync(link), realpathSync(dir), `Wrong link target: ${link}`)
   const content = readFileSync(`${dir}/SKILL.md`, 'utf8').replaceAll('\r\n', '\n')
