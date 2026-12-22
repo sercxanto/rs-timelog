@@ -1,8 +1,6 @@
 import {
   type ComponentProps,
-  type MouseEvent,
   type RefObject,
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -38,24 +36,26 @@ import { type Navigation, type ShortcutAction, shortcutFor, shortcutLabel } from
 import { AboutDialog } from './AboutDialog'
 import { ArchiveBar } from './ArchiveBar'
 import { ArchiveDialog } from './ArchiveDialog'
-import { AppMenu, type AppMenuAction, type AppMenuItem } from './AppMenu'
+import type { AppMenuAction, AppMenuItem } from './AppMenu'
 import { DiagnosticsBanner } from './DiagnosticsBanner'
 import { EntryInput, type EntryInputHandle } from './EntryInput'
 import { EntryList } from './EntryList'
 import { Footer, PeriodFooter, SearchTime } from './Footer'
-import { Icon } from './icons'
+import { LogHeader } from './LogHeader'
 import { LogFileNotice } from './LogFileNotice'
 import { ReportDialog } from './ReportDialog'
 import { SettingsDialog } from './SettingsDialog'
 import { ShortcutsDialog } from './ShortcutsDialog'
 
-/**
- * Keeps a click on a button from moving the focus away from the entry field.
- * The buttons can still be reached by the keyboard.
- */
-function keepFocus(event: MouseEvent) {
-  event.preventDefault()
-}
+type ReportStart = Pick<
+  ComponentProps<typeof ReportDialog>,
+  'period' | 'anchorDate' | 'reportStyle'
+>
+type Surface =
+  | null
+  | { kind: 'menu' | 'about' | 'shortcuts' | 'archive' }
+  | { kind: 'reports'; start: ReportStart }
+  | { kind: 'settings'; query: string; opener: string }
 
 type ActionError = { message: string; fromTray: boolean }
 
@@ -78,7 +78,9 @@ export function MainWindow({
   const [applied, setApplied] = useState({ settings, generation: 0, initialQuery: '' })
   // Refreshing or focusing the log must leave an action error visible.
   const [actionError, setActionError] = useState<ActionError | null>(null)
-  const [editing, setEditing] = useState<{ query: string; opener: string } | null>(null)
+  const [surface, setSurface] = useState<Surface>(null)
+  const editing = surface?.kind === 'settings' ? surface : null
+  const [platform, setPlatform] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   // The due notice stays away once the user chose "Later", until the app is started again.
   const [archiveLater, setArchiveLater] = useState(false)
@@ -87,6 +89,22 @@ export function MainWindow({
   const input = useRef<EntryInputHandle>(null)
   const language = applied.settings.language
   useDocumentLanguage(language)
+
+  useEffect(() => {
+    let ended = false
+    getDesktopPlatform().then(
+      (name) => {
+        if (!ended) setPlatform(name)
+      },
+      () => {
+        // Unknown, so not macOS, where the native menu bar keeps its own Quit.
+        if (!ended) setPlatform('unknown')
+      },
+    )
+    return () => {
+      ended = true
+    }
+  }, [])
 
   useLayoutEffect(() => {
     const opener = returningFocus.current
@@ -101,7 +119,7 @@ export function MainWindow({
 
   function finishEditing() {
     returningFocus.current = editing?.opener ?? null
-    setEditing(null)
+    setSurface(null)
   }
 
   return (
@@ -117,14 +135,9 @@ export function MainWindow({
           focusEntryOnMount={applied.generation === 0}
           input={input}
           menuButton={menuButton}
-          onSettings={(query) => {
-            const opener =
-              document.activeElement === menuButton.current
-                ? 'menu'
-                : document.activeElement?.id || 'entry'
-            setNotice(null)
-            setEditing({ query, opener })
-          }}
+          surface={surface}
+          setSurface={setSurface}
+          platform={platform}
           notice={notice}
           setNotice={setNotice}
           archiveLater={archiveLater}
@@ -162,7 +175,9 @@ function LogWindow({
   focusEntryOnMount,
   input,
   menuButton,
-  onSettings,
+  surface,
+  setSurface,
+  platform,
   notice,
   setNotice,
   archiveLater,
@@ -176,7 +191,9 @@ function LogWindow({
   focusEntryOnMount: boolean
   input: RefObject<EntryInputHandle | null>
   menuButton: RefObject<HTMLButtonElement | null>
-  onSettings: (query: string) => void
+  surface: Surface
+  setSurface: (surface: Surface) => void
+  platform: string | null
   notice: Notice | null
   setNotice: (notice: Notice | null) => void
   archiveLater: boolean
@@ -191,15 +208,10 @@ function LogWindow({
     language,
   )
   const { period, detail, query } = selection
-  const [report, setReport] = useState<Omit<ComponentProps<typeof ReportDialog>, 'onClose'> | null>(
-    null,
-  )
-  const [about, setAbout] = useState(false)
-  const [shortcuts, setShortcuts] = useState(false)
   const searchField = useRef<HTMLInputElement>(null)
-  const [archiving, setArchiving] = useState(false)
-  // Where Ctrl+Q is ours to handle: unknown until the platform has answered.
-  const [platform, setPlatform] = useState<string | null>(null)
+  const menuOpen = surface?.kind === 'menu'
+  const modalOpen = surface !== null && !menuOpen
+  const mac = platform === 'macos'
   // Asked for again whenever the view is a new one, as the log may have changed.
   const isDay = displayedPeriod === 'day'
   const footer = useFooter(
@@ -219,30 +231,24 @@ function LogWindow({
 
   const previous = displayedPeriod === period ? view?.previousDate : null
   const next = displayedPeriod === period ? view?.nextDate : null
-  const navigate = useCallback(
-    (target: Navigation) => {
-      const date = target === 'previous' ? previous : target === 'next' ? next : null
-      if (date || target === 'today') void select({ date: date ?? null })
-    },
-    [previous, next, select],
-  )
+  function navigate(target: Navigation) {
+    const date = target === 'previous' ? previous : target === 'next' ? next : null
+    if (date || target === 'today') void select({ date: date ?? null })
+  }
 
-  const focusEntry = useCallback(() => {
-    if (!document.querySelector('dialog[open]')) input.current?.focus()
-  }, [input])
+  function focusEntry() {
+    if (!modalOpen) input.current?.focus()
+  }
   const listenError = useLogListeners(language, loadView, reload, focusEntry)
 
-  const runMenuAction = useCallback(
-    async (action: () => Promise<void>, fromTray = false) => {
-      setActionError(null)
-      try {
-        await action()
-      } catch (failure) {
-        setActionError({ message: localizedError(failure, language), fromTray })
-      }
-    },
-    [language, setActionError],
-  )
+  async function runMenuAction(action: () => Promise<void>, fromTray = false) {
+    setActionError(null)
+    try {
+      await action()
+    } catch (failure) {
+      setActionError({ message: localizedError(failure, language), fromTray })
+    }
+  }
 
   /** Reads the log again at the request of the user. */
   function reloadAfresh() {
@@ -252,7 +258,7 @@ function LogWindow({
 
   function openArchiveDialog() {
     setNotice(null)
-    setArchiving(true)
+    setSurface({ kind: 'archive' })
   }
 
   /** The bar has no menu button to hand the focus back to: the entry field gets it. */
@@ -274,106 +280,21 @@ function LogWindow({
     })
   }
 
-  /**
-   * What choosing an entry of the menu does, whether in the menu button or in the
-   * native menu bar of macOS. The dialogs hand the focus back to the menu button,
-   * or with `fromMenu` false, as for a shortcut, to where it was.
-   */
-  function chooseAction(action: AppMenuAction, fromMenu = true) {
-    const toMenu = () => {
-      if (fromMenu) menuButton.current?.focus()
-    }
-    switch (action) {
-      case 'reload':
-        reloadAfresh()
-        input.current?.focus()
-        break
-      case 'editor':
-        void runMenuAction(openInEditor)
-        input.current?.focus()
-        break
-      case 'reports':
-        if (!view || !displayedPeriod) break
-        toMenu()
-        setReport({
-          period: displayedPeriod,
-          anchorDate: view.anchorDate,
-          reportStyle: view.reportStyle,
-        })
-        break
-      case 'archive':
-        toMenu()
-        openArchiveDialog()
-        break
-      case 'settings':
-        toMenu()
-        onSettings(query)
-        break
-      case 'shortcuts':
-        toMenu()
-        setShortcuts(true)
-        break
-      case 'about':
-        toMenu()
-        setAbout(true)
-        break
-      case 'quit':
-        void runMenuAction(quitApp)
-        break
-    }
-  }
-  // Listening stays the same while the view, which the actions use, changes.
-  const onNativeAction = useEffectEvent((action: Exclude<MenuAction, 'show' | 'tray-editor'>) => {
-    if (document.querySelector('dialog[open]')) return
-    // The native menu can be used while the menu of the menu button is open.
-    const button = menuButton.current
-    if (button?.getAttribute('aria-expanded') === 'true') button.click()
-    chooseAction(action)
-  })
-
-  useEffect(() => {
-    const stop = onMenuAction((action) => {
-      if (action === 'show') {
-        void reload()
-        focusEntry()
-      } else if (action === 'tray-editor') void runMenuAction(openInEditor, true)
-      else onNativeAction(action)
-    })
-    return () => {
-      void stop.then(
-        (unlisten) => unlisten(),
-        () => {},
-      )
-    }
-  }, [reload, focusEntry, runMenuAction])
-
-  useEffect(() => {
-    let ended = false
-    getDesktopPlatform().then(
-      (name) => {
-        if (!ended) setPlatform(name)
-      },
-      () => {
-        // Unknown, so not macOS, where the native menu bar keeps its own Quit.
-        if (!ended) setPlatform('unknown')
-      },
-    )
-    return () => {
-      ended = true
-    }
-  }, [])
-
-  const mac = platform === 'macos'
-  // Uses the view and the state of the menu as they are at the press.
-  const runShortcut = useEffectEvent((action: ShortcutAction) => {
-    const button = menuButton.current
+  function dispatchAction(
+    action: ShortcutAction | AppMenuAction,
+    source: 'keyboard' | 'menu' | 'native',
+  ): void {
+    if (modalOpen) return
     if (action === 'menu') {
-      // Opens the menu, or closes it again, as F10 does in gtimelog.
-      button?.focus()
-      button?.click()
+      menuButton.current?.focus()
+      setSurface(menuOpen ? null : { kind: 'menu' })
       return
     }
-    if (button?.getAttribute('aria-expanded') === 'true') button.click()
+    if (menuOpen) {
+      menuButton.current?.focus()
+      setSurface(null)
+    }
+    if (source === 'native') menuButton.current?.focus()
     switch (action) {
       case 'previous':
       case 'next':
@@ -395,31 +316,83 @@ function LogWindow({
         searchField.current?.select()
         break
       case 'entry':
-        input.current?.focus()
+        focusEntry()
         break
-      default:
-        chooseAction(action, false)
+      case 'reload':
+        reloadAfresh()
+        focusEntry()
+        break
+      case 'editor':
+        void runMenuAction(openInEditor)
+        focusEntry()
+        break
+      case 'reports':
+        if (view && displayedPeriod)
+          setSurface({
+            kind: 'reports',
+            start: {
+              period: displayedPeriod,
+              anchorDate: view.anchorDate,
+              reportStyle: view.reportStyle,
+            },
+          })
+        break
+      case 'archive':
+        openArchiveDialog()
+        break
+      case 'settings': {
+        const opener =
+          document.activeElement === menuButton.current
+            ? 'menu'
+            : document.activeElement?.id || 'entry'
+        setNotice(null)
+        setSurface({ kind: 'settings', query, opener })
+        break
+      }
+      case 'shortcuts':
+      case 'about':
+        setSurface({ kind: action })
+        break
+      case 'quit':
+        void runMenuAction(quitApp)
+        break
     }
-  })
+  }
 
-  // Shortcuts work in the entry field too, where the focus nearly always is.
-  // Which keys they are depends on the platform, so they wait for it.
+  const onNativeAction = useEffectEvent((action: MenuAction) => {
+    if (action === 'show') {
+      void reload()
+      focusEntry()
+    } else if (action === 'tray-editor') void runMenuAction(openInEditor, true)
+    else dispatchAction(action, 'native')
+  })
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (platform === null || modalOpen || event.defaultPrevented) return
+    const target = event.target
+    const editable =
+      target instanceof HTMLElement &&
+      (target.isContentEditable || !!target.closest('input, textarea, select'))
+    const action = shortcutFor(event, mac, editable)
+    if (!action) return
+    event.preventDefault()
+    dispatchAction(action, 'keyboard')
+  })
   useEffect(() => {
-    if (platform === null) return
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || document.querySelector('dialog[open]')) return
-      const target = event.target
-      const editable =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || !!target.closest('input, textarea, select'))
-      const action = shortcutFor(event, platform === 'macos', editable)
-      if (!action) return
-      event.preventDefault()
-      runShortcut(action)
-    }
+    let ended = false
+    const stop = onMenuAction((action) => {
+      if (!ended) onNativeAction(action)
+    })
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [platform])
+    return () => {
+      ended = true
+      window.removeEventListener('keydown', onKeyDown)
+      void stop.then(
+        (unlisten) => unlisten(),
+        () => {},
+      )
+    }
+  }, [])
+
   const keys = (action: ShortcutAction) => shortcutLabel(action, mac, text.ctrlKey) ?? undefined
 
   const menuItems: AppMenuItem[] = [
@@ -457,52 +430,21 @@ function LogWindow({
 
   return (
     <div className="main-window">
-      <header className="log-navigation">
-        <div className="nav-group">
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            aria-label={text.previous(period)}
-            title={text.previous(period)}
-            aria-keyshortcuts="Alt+ArrowLeft"
-            disabled={!previous}
-            onClick={() => navigate('previous')}
-          >
-            <Icon name="previous" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            aria-label={text.today}
-            title={text.today}
-            aria-keyshortcuts="Alt+Home"
-            onClick={() => navigate('today')}
-          >
-            <Icon name="today" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            aria-label={text.next(period)}
-            title={text.next(period)}
-            aria-keyshortcuts="Alt+ArrowRight"
-            disabled={!next}
-            onClick={() => navigate('next')}
-          >
-            <Icon name="next" />
-          </button>
-        </div>
-        <h1>{view?.periodLabel}</h1>
-        <AppMenu
-          label={text.menu}
-          items={menuItems}
-          onChoose={chooseAction}
-          buttonRef={menuButton}
-        />
-      </header>
+      <LogHeader
+        period={period}
+        heading={view?.periodLabel}
+        canPrevious={!!previous}
+        canNext={!!next}
+        navigate={navigate}
+        menu={{
+          label: text.menu,
+          items: menuItems,
+          buttonRef: menuButton,
+          open: menuOpen,
+          onOpenChange: (open) => setSurface(open ? { kind: 'menu' } : null),
+          onChoose: (action) => dispatchAction(action, 'menu'),
+        }}
+      />
       <div className="log-controls">
         <label>
           {text.period}
@@ -598,17 +540,27 @@ function LogWindow({
             {formatDuration(dayFooter.sinceLastMinutes)}
           </span>
         )}
-        <EntryInput ref={input} onSubmit={add} draft={draft} focusOnMount={focusEntryOnMount} />
+        <EntryInput
+          modalOpen={modalOpen}
+          ref={input}
+          onSubmit={add}
+          draft={draft}
+          focusOnMount={focusEntryOnMount}
+        />
       </div>
-      {report && <ReportDialog {...report} onClose={() => setReport(null)} />}
-      {about && <AboutDialog onClose={() => setAbout(false)} />}
-      {shortcuts && <ShortcutsDialog mac={mac} onClose={() => setShortcuts(false)} />}
-      {archiving && (
+      {surface?.kind === 'reports' && (
+        <ReportDialog {...surface.start} onClose={() => setSurface(null)} />
+      )}
+      {surface?.kind === 'about' && <AboutDialog onClose={() => setSurface(null)} />}
+      {surface?.kind === 'shortcuts' && (
+        <ShortcutsDialog mac={mac} onClose={() => setSurface(null)} />
+      )}
+      {surface?.kind === 'archive' && (
         <ArchiveDialog
-          onClose={() => setArchiving(false)}
+          onClose={() => setSurface(null)}
           onArchived={({ entries, folder }) => {
             setNotice({ kind: 'archived', entries, folder })
-            setArchiving(false)
+            setSurface(null)
             setActionError(null)
             void loadView()
           }}

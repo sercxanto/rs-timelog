@@ -2,11 +2,10 @@ import {
   Fragment,
   type KeyboardEvent,
   type RefObject,
-  useCallback,
+  useEffectEvent,
   useEffect,
   useId,
   useRef,
-  useState,
 } from 'react'
 import { Icon } from './icons'
 
@@ -24,47 +23,46 @@ export type AppMenuItem = {
 /** A menu button that opens a menu below it. Choosing an item hands focus back to the button. */
 export function AppMenu({
   label,
+  open,
+  onOpenChange,
   items,
   onChoose,
   buttonRef,
 }: {
   label: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
   items: AppMenuItem[]
   onChoose: (action: AppMenuAction) => void
   buttonRef: RefObject<HTMLButtonElement | null>
 }) {
-  const [open, setOpen] = useState(false)
   const menuId = useId()
   const root = useRef<HTMLDivElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
 
-  const enabledItems = useCallback(
-    () =>
-      Array.from(
-        menu.current?.querySelectorAll<HTMLElement>(
-          '[role="menuitem"]:not([aria-disabled="true"])',
-        ) ?? [],
-      ),
-    [],
-  )
+  function enabledItems() {
+    return buttons.current.filter(
+      (button, index): button is HTMLButtonElement => !!button && !items[index].disabled,
+    )
+  }
 
-  // The menu starts at its first item, whichever way it was opened.
+  const focusFirst = useEffectEvent(() => enabledItems()[0]?.focus())
   useEffect(() => {
-    if (open) enabledItems()[0]?.focus()
-  }, [open, enabledItems])
+    if (open) focusFirst()
+  }, [open])
 
   // A press anywhere else closes the menu and leaves the focus where the press puts it.
   useEffect(() => {
     if (!open) return
     function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false)
+      if (event.target instanceof Node && !root.current?.contains(event.target)) onOpenChange(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
+  }, [open, onOpenChange])
 
   function close() {
-    setOpen(false)
+    onOpenChange(false)
     buttonRef.current?.focus()
   }
 
@@ -78,13 +76,13 @@ export function AppMenu({
     // Enter and Space already open it through the click they cause.
     if (event.key !== 'ArrowDown' || event.altKey || event.nativeEvent.isComposing) return
     event.preventDefault()
-    setOpen(true)
+    onOpenChange(true)
   }
 
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return
     const stops = enabledItems()
-    const current = stops.indexOf(document.activeElement as HTMLElement)
+    const current = stops.findIndex((button) => button === document.activeElement)
     let target: HTMLElement | undefined
     switch (event.key) {
       case 'ArrowDown':
@@ -125,7 +123,7 @@ export function AppMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        onClick={() => setOpen(!open)}
+        onClick={() => onOpenChange(!open)}
         onKeyDown={onButtonKeyDown}
       >
         <Icon name="menu" />
@@ -136,15 +134,17 @@ export function AppMenu({
           id={menuId}
           role="menu"
           aria-label={label}
-          ref={menu}
           onKeyDown={onMenuKeyDown}
         >
-          {items.map((item) => (
+          {items.map((item, index) => (
             <Fragment key={item.action}>
               {item.separatorBefore && <div role="separator" className="app-menu-separator" />}
               <button
                 type="button"
                 role="menuitem"
+                ref={(button) => {
+                  buttons.current[index] = button
+                }}
                 className="app-menu-item"
                 data-menu-action={item.action}
                 aria-label={item.label}

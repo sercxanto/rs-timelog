@@ -727,6 +727,49 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
+  it('append finishes behind Reports', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValueOnce(pending.promise)
+    const { user } = await setup()
+    await user.type(screen.getByRole('combobox', { name: 'New entry' }), 'Review{Enter}')
+    await user.keyboard('{Control>}d{/Control}')
+    const focused = document.activeElement
+    expect(screen.getByRole('dialog', { name: 'Reports' }).contains(focused)).toBe(true)
+    vi.mocked(getLogView).mockResolvedValue(yesterday)
+    await trigger(onLogChanged)
+    await trigger(onWindowFocus)
+    await act(async () =>
+      pending.resolve({
+        warnings: [commandError('appendWrittenNotSynced', { path: '/logs/timelog.txt' }).message],
+      }),
+    )
+    expect(document.activeElement).toBe(focused)
+    expect(getReport).toHaveBeenLastCalledWith({
+      range: { kind: 'period', period: 'day', date: sample.anchorDate },
+      style: 'plain',
+    })
+    await user.keyboard('{Escape}')
+    expect(screen.getByText(/could not confirm that it is safely on disk/)).toBeTruthy()
+  })
+
+  it('ignores a late native menu listener from a replaced log', async () => {
+    const registration = deferred<() => void>()
+    vi.mocked(onMenuAction).mockReturnValueOnce(registration.promise)
+    const { user } = await setup()
+    const [[oldAction]] = vi.mocked(onMenuAction).mock.calls
+    await reloadSettings(user, { ...preferences(), revision: 2 })
+    const stop = vi.fn()
+    await act(async () => {
+      registration.resolve(stop)
+      oldAction('show')
+      oldAction('about')
+    })
+    expect(stop).toHaveBeenCalledOnce()
+    expect(getLogView).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Menu' }))
+  })
+
   it('keeps focus inside an open dialog while showing the window and reloading', async () => {
     const { user } = await setup()
     await chooseMenu(user, 'About rs-timelog')

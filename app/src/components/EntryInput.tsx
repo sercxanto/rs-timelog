@@ -49,11 +49,13 @@ export function EntryInput({
   draft,
   onSubmit,
   focusOnMount = true,
+  modalOpen = false,
   ref,
 }: {
   draft: EntryDraft
   onSubmit: (text: string) => Promise<void>
   focusOnMount?: boolean
+  modalOpen?: boolean
   ref?: Ref<EntryInputHandle>
 }) {
   const language = useLanguage()
@@ -66,6 +68,14 @@ export function EntryInput({
   const [selected, setSelected] = useState<number | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const blocked = useRef(modalOpen)
+  useLayoutEffect(() => {
+    blocked.current = modalOpen
+  }, [modalOpen])
+
+  function focus() {
+    if (!blocked.current && input.current?.isConnected) input.current.focus()
+  }
   // Number of the latest request for suggestions whose response may be shown.
   const latestSuggestions = useRef(0)
   // Where paging through the history has got to, 0 for the text as typed, and
@@ -90,10 +100,10 @@ export function EntryInput({
     [],
   )
   useEffect(() => {
-    if (focusOnMount && !document.querySelector('dialog[open]')) input.current?.focus()
+    if (focusOnMount) focus()
   }, [focusOnMount])
 
-  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
+  useImperativeHandle(ref, () => ({ focus }), [])
 
   useLayoutEffect(() => {
     if (selection) input.current?.setSelectionRange(selection.start, selection.end)
@@ -194,7 +204,7 @@ export function EntryInput({
     close()
     forgetHistory()
     await draft.submit(onSubmit)
-    if (!document.querySelector('dialog[open]')) input.current?.focus()
+    focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -263,6 +273,7 @@ export function EntryInput({
           )}
           <input
             ref={input}
+            id="entry"
             type="text"
             role="combobox"
             aria-label={labels.newEntry}
