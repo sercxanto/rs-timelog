@@ -53,6 +53,17 @@ async function waitForAdded(end: string): Promise<void> {
 }
 const suggestions = () => $('[role="listbox"][aria-label="Suggestions"]')
 
+// WebKit can lose the element handle while React removes the dialog after Save.
+// Return only the result of the check from the webview.
+async function waitForDialogToClose(): Promise<void> {
+  await browser.waitUntil(
+    () => browser.execute("return document.querySelector('dialog[open]') === null"),
+    {
+      timeoutMsg: 'The dialog is still open.',
+    },
+  )
+}
+
 /** Opens the menu of the header bar and chooses `item`. */
 async function chooseFromMenu(item: string, label = 'Menu'): Promise<void> {
   await menuButton(label).click()
@@ -153,7 +164,7 @@ describe('rs-timelog', () => {
     await expect(preview).toHaveValue(expect.stringMatching(/^Projekt Alpha: Workshop +45 min$/m))
     await expect(preview).toHaveValue(expect.stringMatching(/^Mail +30 min$/m))
     await dialog.$('button=Close').click()
-    await expect($('dialog[open]')).not.toExist()
+    await waitForDialogToClose()
     await expect(menuButton()).toBeFocused()
 
     await $('button=Clear search').click()
@@ -231,7 +242,7 @@ describe('rs-timelog', () => {
     await $('//label[contains(., "Use default log file:")]/input').click()
     await selection('Default view').selectByAttribute('value', 'grouped')
     await dialog().$('button=Save').click()
-    await expect(dialog()).not.toExist()
+    await waitForDialogToClose()
     await expect(entries()).toHaveText(expect.stringContaining('Project: Review'))
     await expect(entries()).not.toHaveText(expect.stringContaining('Projekt Alpha'))
     await expect(selection('View')).toHaveValue('grouped')
@@ -247,7 +258,7 @@ describe('rs-timelog', () => {
     await chooseFromMenu('Settings…')
     await selection('Language').selectByAttribute('value', 'de')
     await dialog().$('button=Save').click()
-    await expect(dialog()).not.toExist()
+    await waitForDialogToClose()
     const germanEntries = $('table[aria-label="Einträge"]')
     const germanInput = $('[role="combobox"][aria-label="Neuer Eintrag"]')
     await expect(germanEntries).toHaveText(expect.stringContaining('Project: Review'))
