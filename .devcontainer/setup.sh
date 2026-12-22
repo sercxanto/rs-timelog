@@ -23,9 +23,3 @@ done
 
 # Cargo's source builds of the developer tools need not live in the app's target volume.
 env -u CARGO_TARGET_DIR mise install --locked
-
-# Opt in to project-local agent skills when creating the container.
-if [ "${INSTALL_SUPERPOWERS:-0}" = 1 ]; then
-    mise run skills:install
-    mise run skills:check
-fi
