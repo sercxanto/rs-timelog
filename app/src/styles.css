@@ -868,12 +868,6 @@ a {
   margin-right: auto;
 }
 
-.settings-conflict th,
-.settings-conflict td {
-  padding: 0.35rem 0.5rem;
-  text-align: left;
-}
-
 .settings-saved {
   margin: 0;
   padding: 0.35rem 0.75rem;

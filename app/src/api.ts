@@ -176,16 +176,6 @@ export function getPreferences(): Promise<Preferences | null> {
   return invoke('get_preferences')
 }
 
-let latestAppliedRevision = -1
-
-function applyPreferences(applied: Preferences) {
-  if (applied.revision > latestAppliedRevision) {
-    latestAppliedRevision = applied.revision
-    window.dispatchEvent(new CustomEvent('preferences-applied', { detail: applied.status }))
-  }
-  return applied
-}
-
 export function savePreferences(
   expectedRevision: number,
   changes: PreferenceValues,
@@ -195,13 +185,11 @@ export function savePreferences(
     expectedRevision,
     changes,
     confirmUnrelated,
-  }).then(applyPreferences)
+  })
 }
 
 export function reloadPreferences(): Promise<Preferences | null> {
-  return invoke<Preferences | null>('reload_preferences').then(
-    (applied) => applied && applyPreferences(applied),
-  )
+  return invoke('reload_preferences')
 }
 
 export function getDesktopPlatform(): Promise<string> {

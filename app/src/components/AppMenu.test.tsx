@@ -1,4 +1,4 @@
-import { createRef } from 'react'
+import { createRef, useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -16,9 +16,22 @@ function setup() {
   const user = userEvent.setup()
   const onChoose = vi.fn<(action: AppMenuAction) => void>()
   const buttonRef = createRef<HTMLButtonElement>()
+  function Menu() {
+    const [open, setOpen] = useState(false)
+    return (
+      <AppMenu
+        label="Menu"
+        items={items}
+        onChoose={onChoose}
+        buttonRef={buttonRef}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    )
+  }
   render(
     <>
-      <AppMenu label="Menu" items={items} onChoose={onChoose} buttonRef={buttonRef} />
+      <Menu />
       <p>Elsewhere</p>
       <button type="button">Next control</button>
     </>,
@@ -29,6 +42,22 @@ function setup() {
 }
 
 describe('AppMenu', () => {
+  it('parent can close the menu', () => {
+    const props = {
+      label: 'Menu',
+      items,
+      onChoose: vi.fn(),
+      buttonRef: createRef<HTMLButtonElement>(),
+      onOpenChange: vi.fn(),
+    }
+    const { rerender } = render(<AppMenu {...props} open />)
+    const button = screen.getByRole('button', { name: 'Menu' })
+    expect(screen.getByRole('menu')).toBeTruthy()
+    rerender(<AppMenu {...props} open={false} />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('is_a_closed_icon_button_at_first', () => {
     const { button, buttonRef } = setup()
     expect(button).toBe(buttonRef.current)

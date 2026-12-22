@@ -42,20 +42,20 @@ export interface EntryInputHandle {
  * text of several lines.
  *
  * While typing it suggests earlier entries in a list above it, and Page Up and
- * Page Down page through them. `onTextChange` hears of every new text. `ref`
+ * Page Down page through them. `ref`
  * gives the parent a way to put the cursor into the field.
  */
 export function EntryInput({
   draft,
   onSubmit,
-  onTextChange,
   focusOnMount = true,
+  modalOpen = false,
   ref,
 }: {
   draft: EntryDraft
   onSubmit: (text: string) => Promise<void>
-  onTextChange?: (text: string) => void
   focusOnMount?: boolean
+  modalOpen?: boolean
   ref?: Ref<EntryInputHandle>
 }) {
   const language = useLanguage()
@@ -64,10 +64,18 @@ export function EntryInput({
   // Set while text of several lines has just been kept out.
   const [refused, setRefused] = useState(false)
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([])
-  const [open, setOpen] = useState(false)
+  const open = suggestions.length > 0
   const [selected, setSelected] = useState<number | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const blocked = useRef(modalOpen)
+  useLayoutEffect(() => {
+    blocked.current = modalOpen
+  }, [modalOpen])
+
+  function focus() {
+    if (!blocked.current && input.current?.isConnected) input.current.focus()
+  }
   // Number of the latest request for suggestions whose response may be shown.
   const latestSuggestions = useRef(0)
   // Where paging through the history has got to, 0 for the text as typed, and
@@ -78,7 +86,6 @@ export function EntryInput({
   const edits = useRef(0)
   // The steps through the history, one after the other.
   const browsing = useRef(Promise.resolve())
-  const reported = useRef(text)
   // When a composition has just ended, as `timeStamp` of its event. Safari on
   // macOS sends the Enter that ends one only afterwards, as an ordinary Enter.
   const compositionEnded = useRef<number | null>(null)
@@ -88,20 +95,15 @@ export function EntryInput({
   useLayoutEffect(
     () => () => {
       edits.current += 1
+      latestSuggestions.current += 1
     },
     [],
   )
   useEffect(() => {
-    if (focusOnMount && !document.querySelector('dialog[open]')) input.current?.focus()
+    if (focusOnMount) focus()
   }, [focusOnMount])
 
-  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
-
-  useEffect(() => {
-    if (text === reported.current) return
-    reported.current = text
-    onTextChange?.(text)
-  }, [text, onTextChange])
+  useImperativeHandle(ref, () => ({ focus }), [])
 
   useLayoutEffect(() => {
     if (selection) input.current?.setSelectionRange(selection.start, selection.end)
@@ -110,22 +112,19 @@ export function EntryInput({
   /** Closes the list until the user changes the text again. */
   function close() {
     latestSuggestions.current += 1
-    setOpen(false)
+    setSuggestions([])
     setSelected(null)
   }
 
   /** Asks for the suggestions for `typed`, and shows them if they are still wanted. */
   async function suggest(typed: string) {
-    const request = ++latestSuggestions.current
+    close()
+    const request = latestSuggestions.current
     try {
       const found = await getSuggestions(typed)
-      if (request !== latestSuggestions.current) return
-      setSuggestions(found)
-      setSelected(null)
-      setOpen(found.length > 0)
+      if (request === latestSuggestions.current) setSuggestions(found)
     } catch {
       // Typing goes on without suggestions.
-      if (request === latestSuggestions.current) setOpen(false)
     }
   }
 
@@ -204,8 +203,10 @@ export function EntryInput({
     setRefused(false)
     close()
     forgetHistory()
+    // A later Enter belongs to whichever control the user moved to.
+    const submittedFrom = document.activeElement
     await draft.submit(onSubmit)
-    if (!document.querySelector('dialog[open]')) input.current?.focus()
+    if (document.activeElement === submittedFrom) focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -235,8 +236,9 @@ export function EntryInput({
         setSelected(selected === null ? last : selected === 0 ? null : selected - 1)
         break
       case 'Escape':
-        if (!open) return
+        // Also discard a pending replacement for a list hidden by the last edit.
         close()
+        if (!open) return
         break
       case 'Enter':
         if (open && selected !== null) pick(selected)
@@ -274,6 +276,7 @@ export function EntryInput({
           )}
           <input
             ref={input}
+            id="entry"
             type="text"
             role="combobox"
             aria-label={labels.newEntry}

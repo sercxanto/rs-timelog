@@ -71,5 +71,17 @@ reload, renew watches on the configured and resolved directories. This replaces
 periodic recovery after directory or symlink changes.
 See the [package 4 design](2026-12-21-file-watching-cache-design.md).
 
-Packages 5 through 7 are review topics. No specific behavior changes have
+### 5. Frontend
+
+Unify menu, dialog and shortcut handling. Apply settings directly and remove
+redundant component state. Block main window shortcuts, including Ctrl+Q,
+while a modal dialog is open. Keep native macOS Quit unchanged.
+
+On Linux and Windows, Alt+Left, Alt+Right and Alt+Home navigate even while
+typing in the entry or search field. Keep the macOS editing exception.
+Remove the settings conflict comparison table. Keep the editable draft,
+blocked save and warning that reloading discards edits.
+See the [package 5 design](2026-12-22-frontend-consolidation-design.md).
+
+Packages 6 and 7 are review topics. No specific behavior changes have
 been agreed for them.

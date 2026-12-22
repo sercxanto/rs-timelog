@@ -68,13 +68,32 @@ describe('shortcutFor on Linux and Windows', () => {
     expect(shortcutFor(press('f', { ctrl: true, alt: true }), false)).toBeNull()
     expect(shortcutFor(press('f', { meta: true }), false)).toBeNull()
     expect(shortcutFor(press('F10', { shift: true }), false)).toBeNull()
-    // Ctrl+Q has a handler of its own.
-    expect(shortcutFor(press('q', { ctrl: true }), false)).toBeNull()
   })
 
   it('leaves_a_composition_alone', () => {
     expect(shortcutFor({ ...press('f', { ctrl: true }), isComposing: true }, false)).toBeNull()
   })
+})
+
+it('leaves quitting to the native menu only on macOS', () => {
+  expect(shortcutFor(press('q', { ctrl: true }), false)).toBe('quit')
+  expect(shortcutFor(press('q', { ctrl: true }), true)).toBeNull()
+  expect(shortcutFor(press('q', { meta: true }), true)).toBeNull()
+})
+
+it.each([
+  ['ArrowLeft', 'previous'],
+  ['ArrowRight', 'next'],
+  ['Home', 'today'],
+])('matches only plain Alt+%s and respects macOS editing', (key, action) => {
+  const alt = press(key, { alt: true })
+  expect(shortcutFor(alt, true, true)).toBeNull()
+  expect(shortcutFor(alt, true)).toBe(action)
+  expect(shortcutFor(alt, false, true)).toBe(action)
+  expect(shortcutFor({ ...alt, isComposing: true }, false)).toBeNull()
+  expect(shortcutFor({ ...alt, shiftKey: true }, false)).toBeNull()
+  expect(shortcutFor({ ...alt, ctrlKey: true }, false)).toBeNull()
+  expect(shortcutFor({ ...alt, metaKey: true }, false)).toBeNull()
 })
 
 describe('shortcutFor on macOS', () => {
