@@ -188,10 +188,6 @@ describe('MainWindow', () => {
     const keyboardRequest = vi.mocked(getLogView).mock.lastCall
     await user.click(screen.getByRole('button', { name: button }))
     expect(vi.mocked(getLogView).mock.lastCall).toEqual(keyboardRequest)
-    screen.getByRole('searchbox', { name: 'Search' }).focus()
-    const callsAfterClick = vi.mocked(getLogView).mock.calls.length
-    await user.keyboard(`{Alt>}{${key}}{/Alt}`)
-    expect(vi.mocked(getLogView).mock.calls.length).toBe(callsAfterClick)
   })
 
   it('a_followed_week_advances_at_virtual_midnight', async () => {
@@ -1541,6 +1537,100 @@ describe('MainWindow shortcuts', () => {
     expect(entryField().value).toBe('half typed')
     expect(document.activeElement).toBe(entryField())
   })
+
+  it.each(['linux', 'windows'] as const)(
+    'navigates from entry and search on %s',
+    async (platform) => {
+      vi.mocked(getDesktopPlatform).mockResolvedValue(platform)
+      const { user } = await setup()
+      const search = screen.getByRole<HTMLInputElement>('searchbox')
+      await user.type(entryField(), 'Review')
+      await user.type(search, 'Review')
+      for (const period of ['day', 'week', 'month']) {
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), period)
+        for (const field of [entryField(), search]) {
+          field.focus()
+          field.setSelectionRange(1, 4)
+          for (const [key, name] of [
+            ['ArrowLeft', 'Previous ' + period],
+            ['ArrowRight', 'Next ' + period],
+            ['Home', 'Today'],
+          ]) {
+            const before = vi.mocked(getLogView).mock.calls.length
+            await user.keyboard(`{Alt>}{${key}}{/Alt}`)
+            expect(getLogView).toHaveBeenCalledTimes(before + 1)
+            expect(document.activeElement).toBe(field)
+            expect([field.value, field.selectionStart, field.selectionEnd]).toEqual([
+              'Review',
+              1,
+              4,
+            ])
+            const request = vi.mocked(getLogView).mock.lastCall
+            expect(request?.[0]).toMatchObject({ period, query: 'Review' })
+            await user.click(screen.getByRole('button', { name }))
+            expect(getLogView).toHaveBeenCalledTimes(before + 2)
+            expect(vi.mocked(getLogView).mock.lastCall).toEqual(request)
+          }
+        }
+      }
+    },
+  )
+
+  it('consumes unavailable next', async () => {
+    const { user } = await setup(logView({ nextDate: null }))
+    const field = entryField()
+    await user.type(field, 'Review')
+    field.setSelectionRange(1, 4)
+    const before = vi.mocked(getLogView).mock.calls.length
+    expect(fireEvent.keyDown(field, { key: 'ArrowRight', altKey: true, cancelable: true })).toBe(
+      false,
+    )
+    expect(getLogView).toHaveBeenCalledTimes(before)
+    expect(document.activeElement).toBe(field)
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4])
+  })
+
+  it.each([
+    'Settings…',
+    'Archive old entries…',
+    'Reports…',
+    'About rs-timelog',
+    'Keyboard shortcuts',
+  ])('blocks window keys in every dialog — %s', async (item) => {
+    vi.mocked(quitApp).mockResolvedValue(undefined)
+    vi.mocked(getArchivePreview).mockResolvedValue({
+      kind: 'nothingDue',
+      oldestKept: { year: 2026, month: 10 },
+      folder: '/logs/archive',
+    })
+    const { user } = await setup(logView({ archiveEnabled: true }))
+    await chooseMenu(user, item)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    const before = vi.mocked(getLogView).mock.calls.length
+    await user.keyboard('{Control>}qe{/Control}{Alt>}{ArrowLeft}{/Alt}')
+    expect(quitApp).not.toHaveBeenCalled()
+    expect(openInEditor).not.toHaveBeenCalled()
+    expect(getLogView).toHaveBeenCalledTimes(before)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each(['en', 'de'] as const)(
+    'shows the navigation restriction only on macOS in %s',
+    async (language) => {
+      const note =
+        language === 'en'
+          ? 'Navigation keys work while the focus is outside a text field.'
+          : 'Die Tasten zum Blättern wirken, solange kein Textfeld den Fokus hat.'
+      for (const platform of ['macos', 'linux', 'windows'] as const) {
+        vi.mocked(getDesktopPlatform).mockResolvedValue(platform)
+        const { user, unmount } = await setup(sample, settingsStatus({ language }))
+        await user.keyboard(platform === 'macos' ? '{Meta>}?{/Meta}' : '{Control>}?{/Control}')
+        expect(!!within(screen.getByRole('dialog')).queryByText(note)).toBe(platform === 'macos')
+        unmount()
+      }
+    },
+  )
 
   it('ctrl_f_goes_to_the_search_and_ctrl_l_back_to_the_entry_field', async () => {
     const { user } = await setup()

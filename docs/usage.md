@@ -97,7 +97,8 @@ only the heading wraps; the buttons stay on one row.
 
 - **Previous** (‹) and **Next** (›) move by one period. **Today** (the house icon) returns to the
   period containing the current virtual day. Each button has a tooltip, and you can also use
-  Alt+Left, Alt+Home and Alt+Right when focus is outside an editable field.
+  Alt+Left, Alt+Home and Alt+Right even while typing on Linux and Windows. On macOS,
+  use Option with these keys outside editable fields.
 - **Next** is disabled, and Alt+Right does nothing, when the next period would start after
   today. In a week or month view whose next period has already begun, **Next** goes to today
   instead of a later date, so the view never shows the future.
@@ -116,8 +117,9 @@ A view following today advances automatically at virtual midnight.
 ### Keyboard shortcuts
 
 The shortcuts are those of gtimelog. On macOS, Command takes the place of Alt and Ctrl, because
-Option with a digit types a character there. They also work while you type in the entry field,
-but not while a dialog is open. **Keyboard shortcuts** in the menu lists them.
+Option with a digit types a character there. While a dialog is open, main window shortcuts
+are inactive, including Ctrl+Q. The native macOS Quit command (⌘Q) remains available.
+**Keyboard shortcuts** in the menu lists the shortcuts for your platform.
 
 | Action                              | Linux and Windows   | macOS      |
 | ----------------------------------- | ------------------- | ---------- |
@@ -132,8 +134,11 @@ but not while a dialog is open. **Keyboard shortcuts** in the menu lists them.
 | Keyboard shortcuts                  | Ctrl+?              | ⌘?         |
 | Quit                                | Ctrl+Q              | ⌘Q         |
 
-Previous period, next period and today are Alt+Left, Alt+Right and Alt+Home (⌥ on macOS),
-outside text fields only. gtimelog's shortcuts for sorting, the task list, editing the last entry
+On Linux and Windows, Alt+Left, Alt+Right and Alt+Home go to the previous period, next
+period and today, including in the entry and search fields. On macOS, use ⌥Left, ⌥Right
+and ⌥Home outside editable fields. In text fields, ⌥Left and ⌥Right move by word.
+
+gtimelog's shortcuts for sorting, the task list, editing the last entry
 and sending reports have no counterpart, as rs-timelog does not have these functions.
 
 ### Period, view and search

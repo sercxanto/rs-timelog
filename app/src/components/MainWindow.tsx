@@ -35,7 +35,7 @@ import {
 import type { EntryDraft } from '../useEntryDraft'
 import { useLogView } from '../useLogView'
 import { useFooter } from '../useFooter'
-import { type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
+import { type Navigation, type ShortcutAction, shortcutFor, shortcutLabel } from '../shortcuts'
 import { AboutDialog } from './AboutDialog'
 import { ArchiveBar } from './ArchiveBar'
 import { ArchiveDialog } from './ArchiveDialog'
@@ -221,50 +221,12 @@ function LogWindow({
   const previous = displayedPeriod === period ? view?.previousDate : null
   const next = displayedPeriod === period ? view?.nextDate : null
   const navigate = useCallback(
-    (target: 'previous' | 'next' | 'today') => {
+    (target: Navigation) => {
       const date = target === 'previous' ? previous : target === 'next' ? next : null
       if (date || target === 'today') void select({ date: date ?? null })
     },
     [previous, next, select],
   )
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (
-        !event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.defaultPrevented ||
-        document.querySelector('dialog[open]')
-      )
-        return
-      const target = event.target
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest('input, textarea, select, dialog[open]'))
-      )
-        return
-
-      switch (event.key) {
-        case 'ArrowLeft':
-          navigate('previous')
-          break
-        case 'ArrowRight':
-          navigate('next')
-          break
-        case 'Home':
-          navigate('today')
-          break
-        default:
-          return
-      }
-      event.preventDefault()
-    }
-
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [navigate])
 
   const refreshOnReturn = useCallback(() => {
     void reload()
@@ -435,27 +397,6 @@ function LogWindow({
     }
   }, [])
 
-  // The native menu bar, which had the accelerator, is only left on macOS.
-  const quitsWithCtrlQ = platform !== null && platform !== 'macos'
-  useEffect(() => {
-    if (!quitsWithCtrlQ) return
-    function onKeyDown(event: KeyboardEvent) {
-      if (
-        !event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.isComposing ||
-        event.key.toLowerCase() !== 'q'
-      )
-        return
-      event.preventDefault()
-      void runMenuAction(quitApp)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [quitsWithCtrlQ, runMenuAction])
-
   const mac = platform === 'macos'
   // Uses the view and the state of the menu as they are at the press.
   const runShortcut = useEffectEvent((action: ShortcutAction) => {
@@ -468,6 +409,11 @@ function LogWindow({
     }
     if (button?.getAttribute('aria-expanded') === 'true') button.click()
     switch (action) {
+      case 'previous':
+      case 'next':
+      case 'today':
+        navigate(action)
+        break
       case 'chronological':
       case 'grouped':
       case 'summary':
@@ -496,7 +442,11 @@ function LogWindow({
     if (platform === null) return
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector('dialog[open]')) return
-      const action = shortcutFor(event, platform === 'macos')
+      const target = event.target
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || !!target.closest('input, textarea, select'))
+      const action = shortcutFor(event, platform === 'macos', editable)
       if (!action) return
       event.preventDefault()
       runShortcut(action)
@@ -530,7 +480,7 @@ function LogWindow({
       action: 'quit',
       label: text.quit,
       // On macOS, the native menu bar has its own Quit with Cmd+Q.
-      shortcut: platform === 'macos' ? undefined : text.quitShortcut,
+      shortcut: mac ? undefined : keys('quit'),
       separatorBefore: true,
     },
   ]

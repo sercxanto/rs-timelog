@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { Key } from 'webdriverio'
 import { $, browser, expect } from '@wdio/globals'
 import {
   ALTERNATE_LOG_VARIABLE,
@@ -70,6 +71,21 @@ describe('rs-timelog', () => {
 
   it('shows_the_entries_of_today', async () => {
     await expect(entries()).toHaveText(expect.stringContaining('Projekt Alpha: Review'))
+  })
+
+  it('navigates while typing', async () => {
+    const heading = await $('h1').getText()
+    const originalLog = fs.readFileSync(logFile())
+    await entryField().setValue('Review')
+    for (const key of [Key.ArrowLeft, Key.ArrowRight, Key.ArrowLeft, Key.Home]) {
+      await browser.keys([Key.Alt, key])
+      if (key === Key.ArrowLeft) await expect($('h1')).not.toHaveText(heading)
+      else await expect($('h1')).toHaveText(heading)
+      await expect(entryField()).toBeFocused()
+      await expect(entryField()).toHaveValue('Review')
+    }
+    expect(fs.readFileSync(logFile())).toEqual(originalLog)
+    await entryField().clearValue()
   })
 
   // Before the tests that add entries now: a correction to a time before the

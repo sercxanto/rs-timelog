@@ -33,15 +33,14 @@ export function ShortcutsDialog({ mac, onClose }: { mac: boolean; onClose: () =>
         { label: general.next, keys: `${alt}→` },
         { label: general.today, keys: `${alt}${text.homeKey}` },
       ],
-      note: text.shortcutNavigationNote,
+      note: mac ? text.shortcutNavigationNote : undefined,
     },
     {
       title: text.shortcutGroups.general,
       rows: [
-        ...(['search', 'entry', 'editor', 'reports', 'settings', 'menu', 'shortcuts'] as const).map(
-          (action) => ({ label: general[action], keys: keys(action) }),
-        ),
-        { label: general.quit, keys: mac ? '⌘Q' : text.quitShortcut },
+        ...(
+          ['search', 'entry', 'editor', 'reports', 'settings', 'menu', 'shortcuts', 'quit'] as const
+        ).map((action) => ({ label: general[action], keys: keys(action) })),
       ],
     },
   ]

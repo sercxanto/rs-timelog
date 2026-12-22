@@ -4,7 +4,11 @@
  * with a digit types a character there.
  */
 
+export type Navigation = 'previous' | 'next' | 'today'
+
 export type ShortcutAction =
+  | Navigation
+  | 'quit'
   | 'chronological'
   | 'grouped'
   | 'summary'
@@ -43,6 +47,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'editor', modifier: 'ctrl', key: 'E', macKey: 'E' },
   { action: 'reports', modifier: 'ctrl', key: 'D', macKey: 'D' },
   { action: 'settings', modifier: 'ctrl', key: 'P', macKey: ',', macMenuBar: true },
+  { action: 'quit', modifier: 'ctrl', key: 'Q', macKey: 'Q', macMenuBar: true },
   { action: 'menu', modifier: null, key: 'F10', macKey: null },
   { action: 'shortcuts', modifier: 'ctrl', key: '?', macKey: '?' },
 ]
@@ -54,8 +59,17 @@ export type KeyPress = Pick<
 >
 
 /** The shortcut that `event` stands for, if any. `mac` says whether this is macOS. */
-export function shortcutFor(event: KeyPress, mac: boolean): ShortcutAction | null {
+export function shortcutFor(
+  event: KeyPress,
+  mac: boolean,
+  editable = false,
+): ShortcutAction | null {
   if (event.isComposing) return null
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !(mac && editable)) {
+    if (event.key === 'ArrowLeft') return 'previous'
+    if (event.key === 'ArrowRight') return 'next'
+    if (event.key === 'Home') return 'today'
+  }
   const found = SHORTCUTS.find((shortcut) => {
     if (mac && shortcut.macMenuBar) return false
     const key = mac ? shortcut.macKey : shortcut.key
