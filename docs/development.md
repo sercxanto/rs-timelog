@@ -22,6 +22,7 @@ For native development, install the [Tauri system prerequisites](https://v2.taur
 Review the project configuration, then run `mise trust` and `mise install --locked` from the
 repository root. Alternatively, open the repository in the **Dev Container**: it installs the
 system packages in the image and runs the locked tool installation on creation, as `vscode`.
+The container activates the `e2e` profile by default for Linux development and end-to-end testing.
 The `rs-timelog-tools` Docker volume keeps mise's tools, the rustup toolchains and Cargo's home
 across rebuilds. The container also keeps its own `app/node_modules` volume so switching between
 the host and container does not reuse platform-specific npm binaries. Build output is in
@@ -47,6 +48,12 @@ the editor after a PATH change. On Windows, add `%LOCALAPPDATA%\mise\shims` to y
 The dev container already exposes its shims to VS Code. If rust-analyzer sees the wrong toolchain,
 compare its logs with `mise exec -- rustup show active-toolchain` and
 `mise exec -- rustc --print sysroot` from the workspace.
+
+The container image includes LLVM 19, NSIS and the header from Debian Trixie for Windows
+cross-builds. In the running container, run `mise run setup:windows` before your first
+[Windows cross-check](testing.md#windows-cross-check) to install the locked cargo-xwin and
+the Windows Rust target. Repeat after changing the Rust or cargo-xwin pin or losing the
+tools volume. The cross-check commands activate the `devcontainer` profile explicitly.
 
 macOS packages cannot be built in the dev container; use the CI or a Mac.
 

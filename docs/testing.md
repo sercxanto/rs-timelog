@@ -147,12 +147,15 @@ use the same commands and packages on disposable runners or VMs with their own d
 The dev container can compile for Windows x86_64 with
 [cargo-xwin](https://github.com/rust-cross/cargo-xwin), but cannot run the result. cargo-xwin
 downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
+See [development setup](development.md#development-environment) for when to repeat the
+Windows tool installation.
 
 ```sh
+mise run setup:windows
 mise run build:frontend
-mise exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-mise exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
-mise -C app exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
+mise -E devcontainer exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+mise -E devcontainer exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
+mise -C app -E devcontainer exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
 ```
 
 The last command builds the NSIS installer and the `.exe`. Linker warnings `LNK4099` about missing

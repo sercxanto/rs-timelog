@@ -20,6 +20,13 @@ description = "Install the locked frontend dependencies"
 dir = "app"
 run = "npm ci"
 
+[tasks."setup:windows"]
+description = "Install the locked Windows cross-build tools in the dev container"
+run = [
+  "env -u CARGO_TARGET_DIR mise -E devcontainer install --locked",
+  "mise exec -- rustup target add x86_64-pc-windows-msvc",
+]
+
 [tasks.dev]
 description = "Start the desktop app in development mode"
 dir = "app"
