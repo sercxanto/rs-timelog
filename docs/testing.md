@@ -155,6 +155,12 @@ their license terms.
 See [development setup](development.md#development-environment) for when to repeat the
 Windows tool installation.
 
+The container starts with mise's `e2e` profile. The separate mise profile named `devcontainer`
+provides cargo-xwin. The `setup:windows` task selects that profile internally to install the tool,
+and `build:frontend` uses Node.js from the base configuration. For each cross-build command,
+`-E devcontainer` selects the cargo-xwin profile and `exec --` runs the following command
+in that mise environment.
+
 ```sh
 mise run setup:windows
 mise run build:frontend
