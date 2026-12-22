@@ -727,6 +727,30 @@ describe('MainWindow', () => {
     expect(rows()).toEqual([])
   })
 
+  it('keeps Enter on the selected menu action when an append finishes', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof addEntry>>>()
+    vi.mocked(addEntry).mockReturnValueOnce(pending.promise).mockResolvedValue({ warnings: [] })
+    const { user } = await setup()
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'New entry' })
+    await user.type(field, 'First{Enter}Next')
+    await user.keyboard('{F10}{ArrowDown}{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Reports…' }))
+    await act(async () => pending.resolve({ warnings: [] }))
+    await user.keyboard('{Enter}')
+    expect(addEntry).toHaveBeenCalledExactlyOnceWith('First')
+    expect(field.value).toBe('Next')
+    expect(screen.getByRole('dialog', { name: 'Reports' })).toBeTruthy()
+  })
+
+  it('closes the menu when the returning window focuses the entry', async () => {
+    const { user } = await setup()
+    await user.keyboard('{F10}')
+    expect(screen.getByRole('menu')).toBeTruthy()
+    await trigger(onWindowFocus)
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New entry' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('append finishes behind Reports', async () => {
     const pending = deferred<Awaited<ReturnType<typeof addEntry>>>()
     vi.mocked(addEntry).mockReturnValueOnce(pending.promise)
@@ -1618,6 +1642,20 @@ describe('MainWindow shortcuts', () => {
       }
     },
   )
+
+  it('leaves navigation to the input method when WebKit reports key code 229', async () => {
+    await setup()
+    const before = vi.mocked(getLogView).mock.calls.length
+    expect(
+      fireEvent.keyDown(entryField(), {
+        key: 'ArrowLeft',
+        keyCode: 229,
+        altKey: true,
+        isComposing: false,
+      }),
+    ).toBe(true)
+    expect(getLogView).toHaveBeenCalledTimes(before)
+  })
 
   it('consumes unavailable next', async () => {
     const { user } = await setup(logView({ nextDate: null }))

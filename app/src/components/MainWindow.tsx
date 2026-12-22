@@ -237,7 +237,9 @@ function LogWindow({
   }
 
   function focusEntry() {
-    if (!modalOpen) input.current?.focus()
+    if (modalOpen) return
+    if (menuOpen) setSurface(null)
+    input.current?.focus()
   }
   const listenError = useLogListeners(language, loadView, reload, focusEntry)
 
@@ -367,7 +369,7 @@ function LogWindow({
     else dispatchAction(action, 'native')
   })
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (platform === null || modalOpen || event.defaultPrevented) return
+    if (platform === null || modalOpen || event.defaultPrevented || event.keyCode === 229) return
     const target = event.target
     const editable =
       target instanceof HTMLElement &&

@@ -203,8 +203,10 @@ export function EntryInput({
     setRefused(false)
     close()
     forgetHistory()
+    // A later Enter belongs to whichever control the user moved to.
+    const submittedFrom = document.activeElement
     await draft.submit(onSubmit)
-    focus()
+    if (document.activeElement === submittedFrom) focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -234,8 +236,9 @@ export function EntryInput({
         setSelected(selected === null ? last : selected === 0 ? null : selected - 1)
         break
       case 'Escape':
-        if (!open) return
+        // Also discard a pending replacement for a list hidden by the last edit.
         close()
+        if (!open) return
         break
       case 'Enter':
         if (open && selected !== null) pick(selected)

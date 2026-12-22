@@ -327,6 +327,20 @@ describe('EntryInput', () => {
     expect(field.value).toBe('p')
   })
 
+  it('Escape keeps suggestions closed while a replacement list is pending', async () => {
+    const { user, field } = setup()
+    await user.type(field, 'p')
+    await suggestionList()
+    const late = deferred<SuggestionView[]>()
+    vi.mocked(getSuggestions).mockReturnValueOnce(late.promise)
+    await user.keyboard('r{Escape}')
+    await act(async () => late.resolve(suggested))
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field.value).toBe('pr')
+    await user.keyboard('o')
+    expect(await suggestionList()).toBeTruthy()
+  })
+
   it('escape_closes_the_list', async () => {
     const { user, field } = setup()
     await user.type(field, 'p')
