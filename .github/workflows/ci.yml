@@ -130,8 +130,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - &mise-rust
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: ${{ env.MISE_VERSION }}
           cache: ${{ github.ref_type != 'tag' }}
@@ -229,12 +228,8 @@ jobs:
         if: github.ref_type != 'tag'
       - run: mise run setup
       - name: Read the version
-        # jq on Windows ends its lines with CRLF.
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "rs-timelog") | .version' |
-            tr -d '\r')
-          test -n "$version"
+          version=$(.github/scripts/workspace-version.sh)
           echo "VERSION=$version" >> "$GITHUB_ENV"
       # What follows the second `--` goes to cargo.
       - name: Build the Linux packages and verify the bundled AppImage launcher
@@ -406,7 +401,7 @@ jobs:
         run: .github/scripts/smoke-linux.sh appimage-rollover "$APPIMAGE_PATH"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [bundle, linux-package-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -416,12 +411,9 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *mise-rust
       - name: Check the tag against the version
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "rs-timelog") | .version')
-          test -n "$version"
+          version=$(.github/scripts/workspace-version.sh)
           if [ "$TAG" != "v$version" ]; then
             echo "::error::The tag $TAG does not match the version in Cargo.toml, expected v$version."
             exit 1
@@ -433,7 +425,7 @@ jobs:
       # not those of the command line tool (rs-timelog-cli-*).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: rs-timelog-{ubuntu,windows,macos}-*
+          pattern: rs-timelog-{ubuntu-22.04,windows-latest,macos-latest}
           path: dist
           merge-multiple: true
       - name: Create the release
@@ -448,11 +440,16 @@ jobs:
             "dist/rs-timelog_${VERSION}_universal.dmg"
             "dist/rs-timelog_${VERSION}_universal.app.zip"
           )
-          ls -l "${files[@]}"
+          for file in "${files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing release file: $file"
+              exit 1
+            fi
+          done
           # A SemVer pre-release version (with a suffix such as -rc.1) makes a
           # prerelease; a plain version makes a regular release.
           flags=(--verify-tag)
-          if [[ $VERSION == *-* ]]; then
+          if [[ ${VERSION%%+*} == *-* ]]; then
             flags+=(--prerelease)
           fi
           gh release create "$TAG" --title "rs-timelog $VERSION" \
