@@ -102,7 +102,8 @@ line with `app/src-tauri/tauri.conf.json`.
 
 Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
 use a temporary home folder. The tests seed two synthetic logs and an English Stage 3-style TOML
-file, then check switching logs, German settings and reports, and persistence across a restart.
+file, then check switching logs, English and German report previews, and settings persistence
+across a restart.
 
 **Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
 the known folders be redirected. They run only with the environment variable `CI=true`. An existing
@@ -117,9 +118,24 @@ delete it, first. On a Windows test runner, use the same build command and run
 
 [Stage 4's plan](superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
 describes the desktop acceptance checks. The [CI workflow](../.github/workflows/ci.yml) runs the
-[scripts](../.github/scripts) against the packages it builds. The Linux smoke job downloads the Linux
-artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
-use the same commands and packages on disposable runners or VMs with their own desktop sessions.
+[scripts](../.github/scripts) against the packages it builds.
+
+| Job | Desktop artifact |
+| --- | --- |
+| Linux checks and packages | `rs-timelog-ubuntu-22.04` |
+| Windows checks and packages | `rs-timelog-windows-latest` |
+| macOS checks and packages | `rs-timelog-macos-latest` |
+
+Open the run in **Actions** to download the packages. Read the Windows and macOS package smoke
+results in their platform job logs. Packages are uploaded before smoke tests so they are available
+for diagnosis. A smoke failure blocks a tagged release. Read the warnings for native assertions
+that the runner had to skip. For macOS on a pull request, see
+[Request a macOS run](releases.md#request-a-macos-run).
+
+The **Linux package smoke tests** job downloads only the Linux artifact onto a fresh Ubuntu 22.04
+runner. It installs the .deb before adding its test tools and runs the first-start AppImage
+check before installing the gtimelog schema. For reproduction, use the same commands and packages
+on disposable runners or VMs with their own desktop sessions.
 
 - On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
   It launches the installed desktop entry by ID and checks the renderer environment, painted web
@@ -129,9 +145,11 @@ use the same commands and packages on disposable runners or VMs with their own d
   runner without the gtimelog schema. It checks that the unseeded AppImage paints its welcome
   heading in Xfce and creates an empty log only after Continue.
 - Run `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`
-  for AppImage startup, GSettings import, the host Mousepad editor and English and German report
-  exports. This mode starts a full Xfce desktop in a new D-Bus/Xvfb session and needs the installed
-  gtimelog schema. Run the same command with `appimage-rollover` instead of `appimage` to check the
+  for AppImage startup, GSettings import, the host Mousepad editor and one English report export.
+  It compares both the clipboard and the file written through the native save dialog with the
+  preview, and checks that the log stays unchanged. This mode starts a full Xfce desktop in a
+  new D-Bus/Xvfb session and needs the installed gtimelog schema. Run the same command with
+  `appimage-rollover` instead of `appimage` to check the
   visible virtual-day change in a separate Openbox session with `libfaketime`.
 - The Windows script installs NSIS silently and launches the installed and portable programs in
   turn. It uses the runner's settings directory with backup and restore, and refuses to run
