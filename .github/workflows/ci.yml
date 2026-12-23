@@ -9,12 +9,13 @@ on:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
 
 # A new push to a pull request cancels its older run. A running tag run is
 # never cancelled; a newer run of the same tag waits for it, and GitHub keeps
 # only the newest waiting run. Runs of main are never cancelled or queued.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'tag' && github.ref || github.run_id) }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -39,28 +40,25 @@ env:
     xdg-utils
 
 jobs:
-  rust:
-    name: rust (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  linux:
+    name: Linux checks and packages
+    needs: [frontend, changelog, gtimelog-compat]
+    # The oldest Ubuntu runner keeps the glibc requirement low.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system libraries
-        if: runner.os == 'Linux'
+      - name: Install system libraries and the WebDriver
         run: |
           sudo apt-get update
-          sudo apt-get install -y $LINUX_PACKAGES
-      # Tag runs restore and save no caches (mise, npm, Rust): release
-      # packages are built from scratch.
-      - &mise
+          sudo apt-get install -y $LINUX_PACKAGES webkit2gtk-driver xvfb
+      # Tag runs restore and save no caches (mise, npm, Rust).
+      - &mise-e2e
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: ${{ env.MISE_VERSION }}
           cache: ${{ github.ref_type != 'tag' }}
+          mise_env: e2e
       - &npm-cache-dir
         name: Locate the npm cache
         id: npm-cache
@@ -74,19 +72,21 @@ jobs:
           path: ${{ steps.npm-cache.outputs.path }}
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: github.ref_type != 'tag'
-      # The app embeds the built user interface when it is compiled.
-      - run: mise run setup
-      - run: mise run build:frontend
+      # Rust checks and both Tauri build variants embed this same frontend.
+      - &setup
+        run: mise run setup
+      - &build-frontend
+        run: mise run build:frontend
       # The tests write the bindings. Starting without them also reveals files
       # of types that no longer exist.
       - name: Remove the generated bindings
-        if: runner.os == 'Linux'
         run: rm -r app/src/bindings
-      - run: mise run --skip-deps check:rust
+      - &check-rust
+        run: mise run --skip-deps check:rust
       - name: Check that the committed bindings are current
-        if: runner.os == 'Linux'
         # Unlike `git diff`, `git status` also lists files that are not tracked.
         run: |
           changes=$(git status --porcelain --untracked-files=all -- app/src/bindings)
@@ -96,8 +96,197 @@ jobs:
             echo "::error::app/src/bindings is out of date: run 'cargo test' and commit the result."
             exit 1
           fi
+      - &build-e2e
+        name: Build the end-to-end app
+        working-directory: app
+        run: npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json --config '{"build":{"beforeBuildCommand":null}}' -- --locked
+      # The single instance needs a session bus.
+      - name: Run the end-to-end tests
+        working-directory: app
+        run: mise exec -- dbus-run-session -- xvfb-run -a npm run e2e
+      - &read-version
+        name: Read the version
+        run: |
+          version=$(.github/scripts/workspace-version.sh)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build the Linux packages and verify the bundled AppImage launcher
+        working-directory: app
+        env:
+          APPIMAGE_APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+        run: |
+          # Tauri CLI 2.12 can cache a GitHub download error as AppRun.
+          # Seed its cache with the checked release asset, avoiding unauthenticated API rate limits.
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+          mkdir -p "$cache"
+          curl --fail --silent --show-error --location --retry 4 \
+            --header 'Cache-Control: no-cache' \
+            --output "$work/AppRun-x86_64" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64?build=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" "$work/AppRun-x86_64" | sha256sum --check
+          install -m 755 "$work/AppRun-x86_64" "$cache/AppRun-x86_64"
+          npm run tauri build -- --bundles deb,appimage --config '{"build":{"beforeBuildCommand":null}}' -- --locked
+          # dpkg orders 0.1.0-rc.1 after 0.1.0; the package gets 0.1.0~rc.1.
+          ../.github/scripts/deb-version.sh "../target/release/bundle/deb/rs-timelog_${VERSION}_amd64.deb"
+          artifact=$(realpath "../target/release/bundle/appimage/rs-timelog_${VERSION}_amd64.AppImage")
+          (
+            cd "$work"
+            "$artifact" --appimage-extract AppRun.wrapped
+            printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" squashfs-root/AppRun.wrapped | sha256sum --check
+          )
+      - name: Collect the desktop packages
+        run: |
+          mkdir dist
+          bundles=target/release/bundle
+          cp "$bundles/deb/rs-timelog_${VERSION}_amd64.deb" dist/
+          cp "$bundles/appimage/rs-timelog_${VERSION}_amd64.AppImage" dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-ubuntu-22.04
+          path: dist/
+          if-no-files-found: error
+      - name: Build the command line tool
+        run: |
+          mkdir dist-cli
+          name="rs-timelog-cli_${VERSION}"
+          cargo build --release --locked -p timelog-cli
+          # The archive keeps the executable bit, which an artifact loses.
+          tar -czf "dist-cli/${name}_linux_x86_64.tar.gz" -C target/release rs-timelog-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-cli-ubuntu-22.04
+          path: dist-cli/
+          if-no-files-found: error
+
+  windows:
+    name: Windows checks and packages
+    needs: [frontend, changelog, gtimelog-compat]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *mise-e2e
+      - *npm-cache-dir
+      - *npm-cache
+      - *rust-cache
+      # The driver has to fit the version of WebView2 installed.
+      - name: Install the WebDriver
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty -Path $key -Name pv).pv
+          if (-not $version) { throw "No version of WebView2 found under $key." }
+          Write-Output "WebView2 $version"
+          $folder = Join-Path $env:RUNNER_TEMP 'msedgedriver'
+          $zip = Join-Path $env:RUNNER_TEMP 'edgedriver_win64.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $folder -Force
+          if (-not (Test-Path (Join-Path $folder 'msedgedriver.exe'))) { throw "msedgedriver.exe is missing in $zip." }
+          Add-Content -Path $env:GITHUB_PATH -Value $folder
+      # WebView2 ignores the debugging arguments msedgedriver sets in the environment
+      # when the app runs with admin rights, as on GitHub's runners. The overlay
+      # passes them through the configuration instead; Linux ignores them.
+      - *setup
+      - *build-frontend
+      - *check-rust
+      - *build-e2e
+      # The tests write to the real settings, which only CI=true allows.
+      - name: Run the end-to-end tests
+        working-directory: app
+        run: mise exec -- npm run e2e
+      - *read-version
+      - name: Build the Windows installer
+        working-directory: app
+        run: npm run tauri build -- --bundles nsis --config '{"build":{"beforeBuildCommand":null}}' -- --locked
+      - name: Collect the desktop packages
+        run: |
+          mkdir dist
+          cp "target/release/bundle/nsis/rs-timelog_${VERSION}_x64-setup.exe" dist/
+          cp target/release/rs-timelog.exe "dist/rs-timelog_${VERSION}_x64-portable.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-windows-latest
+          path: dist/
+          if-no-files-found: error
+      - name: Build the command line tool
+        run: |
+          mkdir dist-cli
+          name="rs-timelog-cli_${VERSION}"
+          # Nothing installs the Visual C++ runtime for it, so it is linked
+          # in. --target keeps the flag away from what runs during the build.
+          RUSTFLAGS="-C target-feature=+crt-static" \
+            cargo build --release --locked -p timelog-cli --target x86_64-pc-windows-msvc
+          cp target/x86_64-pc-windows-msvc/release/rs-timelog-cli.exe "dist-cli/${name}_x64.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-cli-windows-latest
+          path: dist-cli/
+          if-no-files-found: error
+      - name: Check the NSIS-installed program and portable executable
+        shell: powershell
+        run: |
+          .github/scripts/smoke-windows.ps1 `
+            -Installer "dist/rs-timelog_${env:VERSION}_x64-setup.exe" `
+            -Portable "dist/rs-timelog_${env:VERSION}_x64-portable.exe"
+
+  macos:
+    name: macOS checks and packages
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+          cache: ${{ github.ref_type != 'tag' }}
+      - *npm-cache-dir
+      - *npm-cache
+      - name: Add the targets of the universal macOS binary
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - *rust-cache
+      - *setup
+      - *build-frontend
+      - *check-rust
+      - *read-version
+      - name: Build the macOS packages
+        working-directory: app
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":null}}' -- --locked
+      - name: Collect the desktop packages
+        run: |
+          mkdir dist
+          bundles=target/universal-apple-darwin/release/bundle
+          cp "$bundles/dmg/rs-timelog_${VERSION}_universal.dmg" dist/
+          ditto -c -k --keepParent "$bundles/macos/rs-timelog.app" \
+            "dist/rs-timelog_${VERSION}_universal.app.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-macos-latest
+          path: dist/
+          if-no-files-found: error
+      - name: Build the command line tool
+        run: |
+          mkdir dist-cli
+          name="rs-timelog-cli_${VERSION}"
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p timelog-cli --target "$target"
+          done
+          mkdir universal
+          lipo -create -output universal/rs-timelog-cli \
+            target/aarch64-apple-darwin/release/rs-timelog-cli \
+            target/x86_64-apple-darwin/release/rs-timelog-cli
+          tar -czf "dist-cli/${name}_macos_universal.tar.gz" -C universal rs-timelog-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rs-timelog-cli-macos-latest
+          path: dist-cli/
+          if-no-files-found: error
+      - name: Verify the DMG and ZIP contents and launch the apps
+        run: .github/scripts/smoke-macos.sh "dist/rs-timelog_${VERSION}_universal.dmg" "dist/rs-timelog_${VERSION}_universal.app.zip"
 
   frontend:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -116,6 +305,7 @@ jobs:
   # The notes of a release are the section of CHANGELOG.md for its version. Check
   # it on every run, not only on the tag, because a pushed tag is never reused.
   changelog:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -126,6 +316,7 @@ jobs:
           .github/scripts/changelog-section.sh "$(.github/scripts/workspace-version.sh)" > /dev/null
 
   gtimelog-compat:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -135,226 +326,14 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           cache: ${{ github.ref_type != 'tag' }}
           install_args: rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: github.ref_type != 'tag'
+      - *rust-cache
       - run: cargo build --locked -p timelog-cli
       # Downloads gtimelog from PyPI and compares with it.
       - run: tests/compat/run.sh target/debug/rs-timelog-cli
 
-  # Drives the built app through tauri-driver. There is no WebDriver for
-  # WKWebView, so macOS is missing.
-  e2e:
-    name: e2e (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system libraries and the WebDriver
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y $LINUX_PACKAGES webkit2gtk-driver xvfb
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: ${{ env.MISE_VERSION }}
-          cache: ${{ github.ref_type != 'tag' }}
-          mise_env: e2e
-      - *npm-cache-dir
-      - *npm-cache
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: github.ref_type != 'tag'
-      # The driver has to fit the version of WebView2 installed.
-      - name: Install the WebDriver
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-          $version = (Get-ItemProperty -Path $key -Name pv).pv
-          if (-not $version) { throw "No version of WebView2 found under $key." }
-          Write-Output "WebView2 $version"
-          $folder = Join-Path $env:RUNNER_TEMP 'msedgedriver'
-          $zip = Join-Path $env:RUNNER_TEMP 'edgedriver_win64.zip'
-          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip
-          Expand-Archive -Path $zip -DestinationPath $folder -Force
-          if (-not (Test-Path (Join-Path $folder 'msedgedriver.exe'))) { throw "msedgedriver.exe is missing in $zip." }
-          Add-Content -Path $env:GITHUB_PATH -Value $folder
-      # WebView2 ignores the debugging arguments msedgedriver sets in the environment
-      # when the app runs with admin rights, as on GitHub's runners. The overlay
-      # passes them through the configuration instead; Linux ignores them.
-      - run: mise run setup
-      - name: Build the app
-        working-directory: app
-        run: npm run tauri build -- --debug --no-bundle --config e2e/tauri.e2e.json -- --locked
-      # The single instance needs a session bus.
-      - name: Run the end-to-end tests
-        if: runner.os == 'Linux'
-        working-directory: app
-        run: mise exec -- dbus-run-session -- xvfb-run -a npm run e2e
-      # They write to the real settings, which only CI=true allows.
-      - name: Run the end-to-end tests
-        if: runner.os == 'Windows'
-        working-directory: app
-        run: mise exec -- npm run e2e
-
-  bundle:
-    name: bundle (${{ matrix.os }})
-    needs: [rust, frontend, gtimelog-compat, e2e]
-    strategy:
-      fail-fast: false
-      matrix:
-        # The oldest Ubuntu runner keeps the glibc requirement of the Linux
-        # packages low.
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y $LINUX_PACKAGES
-      - *mise
-      - *npm-cache-dir
-      - *npm-cache
-      - name: Add the targets of the universal macOS binary
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: github.ref_type != 'tag'
-      - run: mise run setup
-      - name: Read the version
-        run: |
-          version=$(.github/scripts/workspace-version.sh)
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      # What follows the second `--` goes to cargo.
-      - name: Build the Linux packages and verify the bundled AppImage launcher
-        if: runner.os == 'Linux'
-        working-directory: app
-        env:
-          APPIMAGE_APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
-        run: |
-          # Tauri CLI 2.12 can cache a GitHub download error as AppRun.
-          # Seed its cache with the checked release asset, avoiding unauthenticated API rate limits.
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          cache="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
-          mkdir -p "$cache"
-          curl --fail --silent --show-error --location --retry 4 \
-            --header 'Cache-Control: no-cache' \
-            --output "$work/AppRun-x86_64" \
-            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64?build=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" "$work/AppRun-x86_64" | sha256sum --check
-          install -m 755 "$work/AppRun-x86_64" "$cache/AppRun-x86_64"
-          npm run tauri build -- --bundles deb,appimage -- --locked
-          # dpkg orders 0.1.0-rc.1 after 0.1.0; the package gets 0.1.0~rc.1.
-          ../.github/scripts/deb-version.sh "../target/release/bundle/deb/rs-timelog_${VERSION}_amd64.deb"
-          artifact=$(realpath "../target/release/bundle/appimage/rs-timelog_${VERSION}_amd64.AppImage")
-          (
-            cd "$work"
-            "$artifact" --appimage-extract AppRun.wrapped
-            printf '%s  %s\n' "$APPIMAGE_APPRUN_SHA256" squashfs-root/AppRun.wrapped | sha256sum --check
-          )
-      - name: Build the Windows installer
-        if: runner.os == 'Windows'
-        working-directory: app
-        run: npm run tauri build -- --bundles nsis -- --locked
-      - name: Build the macOS packages
-        if: runner.os == 'macOS'
-        working-directory: app
-        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg -- --locked
-      # Naming every file makes the job fail if one of them is not as expected.
-      - name: Collect the files
-        id: packages
-        run: |
-          mkdir dist
-          case "$RUNNER_OS" in
-            Linux)
-              bundles=target/release/bundle
-              cp "$bundles/deb/rs-timelog_${VERSION}_amd64.deb" dist/
-              cp "$bundles/appimage/rs-timelog_${VERSION}_amd64.AppImage" dist/
-              ;;
-            Windows)
-              cp "target/release/bundle/nsis/rs-timelog_${VERSION}_x64-setup.exe" dist/
-              cp target/release/rs-timelog.exe "dist/rs-timelog_${VERSION}_x64-portable.exe"
-              ;;
-            macOS)
-              bundles=target/universal-apple-darwin/release/bundle
-              cp "$bundles/dmg/rs-timelog_${VERSION}_universal.dmg" dist/
-              ditto -c -k --keepParent "$bundles/macos/rs-timelog.app" \
-                "dist/rs-timelog_${VERSION}_universal.app.zip"
-              ;;
-            *)
-              echo "::error::No files known for $RUNNER_OS."
-              exit 1
-              ;;
-          esac
-          ls -l dist
-      - name: Check the NSIS-installed program and portable executable
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          .github/scripts/smoke-windows.ps1 `
-            -Installer "dist/rs-timelog_${env:VERSION}_x64-setup.exe" `
-            -Portable "dist/rs-timelog_${env:VERSION}_x64-portable.exe"
-      - name: Verify the DMG and ZIP contents and launch the apps
-        if: runner.os == 'macOS'
-        run: .github/scripts/smoke-macos.sh "dist/rs-timelog_${VERSION}_universal.dmg" "dist/rs-timelog_${VERSION}_universal.app.zip"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        with:
-          name: rs-timelog-${{ matrix.os }}
-          path: dist/
-          if-no-files-found: error
-      # An artifact of its own: the command line tool is not part of releases.
-      - name: Build the command line tool
-        run: |
-          mkdir dist-cli
-          name="rs-timelog-cli_${VERSION}"
-          case "$RUNNER_OS" in
-            Linux)
-              cargo build --release --locked -p timelog-cli
-              # The archive keeps the executable bit, which an artifact loses.
-              tar -czf "dist-cli/${name}_linux_x86_64.tar.gz" -C target/release rs-timelog-cli
-              ;;
-            Windows)
-              # Nothing installs the Visual C++ runtime for it, so it is linked
-              # in. --target keeps the flag away from what runs during the build.
-              RUSTFLAGS="-C target-feature=+crt-static" \
-                cargo build --release --locked -p timelog-cli --target x86_64-pc-windows-msvc
-              cp target/x86_64-pc-windows-msvc/release/rs-timelog-cli.exe "dist-cli/${name}_x64.exe"
-              ;;
-            macOS)
-              for target in aarch64-apple-darwin x86_64-apple-darwin; do
-                cargo build --release --locked -p timelog-cli --target "$target"
-              done
-              mkdir universal
-              lipo -create -output universal/rs-timelog-cli \
-                target/aarch64-apple-darwin/release/rs-timelog-cli \
-                target/x86_64-apple-darwin/release/rs-timelog-cli
-              tar -czf "dist-cli/${name}_macos_universal.tar.gz" -C universal rs-timelog-cli
-              ;;
-            *)
-              echo "::error::No command line tool known for $RUNNER_OS."
-              exit 1
-              ;;
-          esac
-          ls -l dist-cli
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rs-timelog-cli-${{ matrix.os }}
-          path: dist-cli/
-          if-no-files-found: error
-
   linux-package-smoke:
     name: Linux package smoke tests
-    needs: bundle
-    # The Linux artifact may be available even when another bundle matrix job failed.
-    if: ${{ !cancelled() && needs.bundle.result != 'skipped' }}
+    needs: linux
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -390,11 +369,7 @@ jobs:
         run: .github/scripts/smoke-linux.sh appimage-first-start "$APPIMAGE_PATH"
       - name: Install the gtimelog schema for the import smoke test
         run: sudo apt-get install -y --no-install-recommends gtimelog
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: ${{ env.MISE_VERSION }}
-          cache: ${{ github.ref_type != 'tag' }}
-          mise_env: e2e
+      - *mise-e2e
       - name: Check AppImage startup, GSettings, editor and reports on Xfce
         run: .github/scripts/smoke-linux.sh appimage "$APPIMAGE_PATH"
       - name: Check the AppImage's visible virtual day rollover on Openbox
@@ -402,7 +377,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [bundle, linux-package-smoke]
+    needs: [frontend, changelog, gtimelog-compat, linux, windows, macos, linux-package-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -421,8 +396,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Extract the release notes
         run: .github/scripts/changelog-section.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
-      # The artifacts of the app only, one for each system of the bundle job,
-      # not those of the command line tool (rs-timelog-cli-*).
+      # Download the three desktop artifacts from this run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: rs-timelog-{ubuntu-22.04,windows-latest,macos-latest}

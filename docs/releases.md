@@ -19,18 +19,39 @@ The separate [CLI guide](cli.md#getting-the-tool) lists command-line artifacts.
 
 ## CI and releases
 
-The [workflow](../.github/workflows/ci.yml) runs on pull requests, on pushes to `main` and on
-version tags: formatting, Clippy and the Rust tests on Linux, Windows and macOS, the checks of the
-user interface, the compatibility test, and then the packages for all three systems, uploaded as
-artifacts of the run. `rs-timelog-cli` is built there too and uploaded as separate artifacts,
-`rs-timelog-cli-<runner>`. Cargo runs with `--locked`, so commit `Cargo.lock` along with every
-change of dependencies. Dependabot proposes updates of Cargo and npm packages and of the actions
-weekly. Pin every external action to a full commit SHA and keep its release version in an
-inline comment, so reviews and Dependabot updates remain readable.
+The [CI workflow](../.github/workflows/ci.yml) runs the following jobs and uploads the
+installable desktop packages as run artifacts.
 
-Pushes and pull requests that change nothing but documentation (Markdown files, `docs/`,
-`LICENSE`) start no run; tags always do. A branch pushed without a pull request is not tested: open
-a draft pull request for that.
+| Event | Shared checks, Linux and Windows | macOS | Publish |
+| --- | --- | --- | --- |
+| Pull request | Run | On request in a separate run | No |
+| Push to `main` | Run | Run | No |
+| Push of a `v*` tag | Run | Run | After all required jobs succeed |
+| Manual run on a selected branch or tag | Skip | Run | No |
+
+The shared jobs cover frontend checks, tool lockfiles, the changelog and gtimelog compatibility.
+Linux and Windows each run Rust checks and end-to-end tests before building their packages.
+Both can deliver installable PR packages while macOS is queued or unavailable. Each platform
+also uploads a separate `rs-timelog-cli-<runner>` artifact. The
+[testing guide](testing.md#package-smoke-tests) lists the native checks and desktop artifact names.
+
+Pushes to `main` and pull requests that touch only Markdown files, `docs/` or `LICENSE` start no run.
+Open a draft pull request to test a branch outside `main`. Cargo runs with `--locked`, so commit
+`Cargo.lock` with dependency changes. Dependabot proposes updates weekly. Pin external actions
+to full commit SHAs and include the release version in an inline comment.
+
+### Request a macOS run
+
+On GitHub, open **Actions**, select **CI**, choose **Run workflow** and select the PR branch.
+From the command line, use `gh workflow run ci.yml --ref <branch>`. GitHub enables the manual
+trigger once `workflow_dispatch` is on the default branch. The selected branch or tag supplies
+the commit to check. A maintainer testing a fork PR must select a branch in this repository
+containing the reviewed commit.
+
+Open the manual run in **Actions** to see its macOS job, warnings and artifacts. The run uses
+one macOS runner and is optional for merging the PR. See [GitHub's manual workflow trigger](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/manually-running-a-workflow).
+
+### Publish a release
 
 Releases stay in the `0.x` series for now. A release is made by a tag:
 
@@ -62,13 +83,13 @@ Releases stay in the `0.x` series for now. A release is made by a tag:
 
    Then tag that commit `v<version>`, for example `v0.1.0-rc.1` for version `0.1.0-rc.1`, and push the tag.
 
-The workflow then builds the packages and creates a GitHub release with the matching section of
-`CHANGELOG.md` as notes and the files listed in the [installation guide](installation.md#packages),
-without the command line tool. It fails if tag and version differ, if `CHANGELOG.md` has no section
-for the version or the section is empty, or if one of the files is missing. A pull request that
-changes `Cargo.toml` already fails (job `changelog`) when the version has no section, so a
-forgotten changelog costs no tag. The names of these files and of those of the command line tool are written out in the
-workflow, so change them there and in the installation guide together.
+Only the push of a matching `v*` tag can publish. After the shared checks, all three desktop jobs
+and Linux package smoke tests succeed, the workflow creates the GitHub release with the matching
+`CHANGELOG.md` section and the six desktop files from that run. See the
+[installation guide](installation.md#packages) for the file list. The release step fails if tag
+and version differ, if the changelog section is missing or empty, or if one of the files is
+missing. The `changelog` job catches a missing version section in a pull request before tagging.
+Update package filenames in the workflow and the installation guide together.
 
 A later correction of `CHANGELOG.md` does not change a release that is already published. Change its
 notes with `gh release edit v<version> --notes-file <file>`.
@@ -91,7 +112,6 @@ release may be deleted, its tag stays.
 restore and save no caches, so the packages are built from scratch. A running tag run is never
 cancelled; a newer run of the same tag waits for it, and GitHub keeps only the newest waiting
 run. A new push to a pull request cancels its older run. Every job has a time limit, sized for a
-build without caches. The tag-only publication path has run end to end for `v0.1.0-rc.1`
-([evidence](history/acceptance.md#release-010-rc1-2026-12-06)); install checks of released files
-are still among the [open points](open-points.md). Do not push a tag as part of ordinary
-development.
+build without caches. The previous workflow published `v0.1.0-rc.1`
+([evidence](history/acceptance.md#release-010-rc1-2026-12-06)). Exercise the publication guards
+with local fixtures and reserve `v*` tag pushes for releases.

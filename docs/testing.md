@@ -117,9 +117,24 @@ delete it, first. On a Windows test runner, use the same build command and run
 
 [Stage 4's plan](superpowers/plans/2026-11-30-etappe-4-desktop-und-einstellungen.md)
 describes the desktop acceptance checks. The [CI workflow](../.github/workflows/ci.yml) runs the
-[scripts](../.github/scripts) against the packages it builds. The Linux smoke job downloads the Linux
-artifact onto a fresh runner and installs the .deb before adding its test tools. For reproduction,
-use the same commands and packages on disposable runners or VMs with their own desktop sessions.
+[scripts](../.github/scripts) against the packages it builds.
+
+| Job | Desktop artifact |
+| --- | --- |
+| Linux checks and packages | `rs-timelog-ubuntu-22.04` |
+| Windows checks and packages | `rs-timelog-windows-latest` |
+| macOS checks and packages | `rs-timelog-macos-latest` |
+
+Open the run in **Actions** to download the packages. Read the Windows and macOS package smoke
+results in their platform job logs. Packages are uploaded before smoke tests so they are available
+for diagnosis. A smoke failure blocks a tagged release. Read the warnings for native assertions
+that the runner had to skip. For macOS on a pull request, see
+[Request a macOS run](releases.md#request-a-macos-run).
+
+The **Linux package smoke tests** job downloads only the Linux artifact onto a fresh Ubuntu 22.04
+runner. It installs the .deb before adding its test tools and runs the first-start AppImage
+check before installing the gtimelog schema. For reproduction, use the same commands and packages
+on disposable runners or VMs with their own desktop sessions.
 
 - On Linux, install the `.deb` and run `.github/scripts/smoke-linux.sh deb /path/to/rs-timelog.deb`.
   It launches the installed desktop entry by ID and checks the renderer environment, painted web
