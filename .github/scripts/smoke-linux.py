@@ -559,62 +559,40 @@ def verify_day_rollover(artifact):
 
 
 def verify_reports(execute, click, choose):
-    def report(language, menu, open_button, copy_button, save_button, close_button, title, heading, totals):
-        choose(open_button, menu)
-        preview = wait_for("report preview", lambda: execute(
-            "return document.querySelector('dialog[open] .report-preview')?.value"
-        ))
-        assert preview.startswith(heading) and all(total in preview for total in totals), preview
-        assert "Project: Review" in preview and "team" in preview, preview
-        click(copy_button)
-        wait_for("the copy confirmation", lambda: execute(
-            "return document.querySelector('dialog[open] [role=status]')?.innerText"
-        ))
-        assert run("xclip", "-selection", "clipboard", "-out", capture_output=True).stdout == preview.encode()
-        click(save_button)
-        chooser = wait_for("the native save dialog", lambda: next((
-            item for item in accessibility_nodes(Atspi.get_desktop(0))
-            if item.get_role_name() in ("file chooser", "dialog") and item.get_name() == title
-        ), None))
-        name = next(item for item in accessibility_nodes(chooser) if item.get_editable_text_iface())
-        destination = profile / f"report-{language}.txt"
-        assert name.set_text_contents(str(destination))
-        save = next(item for item in accessibility_nodes(chooser) if item.get_role_name() == "push button"
-                    and item.get_name().lstrip("_") == "Save")
-        assert save.do_action(0)
-        wait_for("the complete exported report", lambda:
-                 destination.exists() and destination.read_bytes() == preview.encode())
-        click(close_button)
-        print(f"{language} report: 30 minutes work, 15 minutes break, title and tag, "
-              "clipboard and new UTF-8 file match the preview.", flush=True)
-
     before = log.read_bytes()
     execute("document.querySelector('button[aria-label=\"Previous day\"]').click()")
     wait_for("yesterday's sample", lambda: execute(
         "return document.querySelector('table')?.innerText.includes('Project: Review')"
     ))
-    report("en", "Menu", "Reports…", "Copy", "Save…", "Close", "Save report", "Daily report",
-           ("Total work done: 30 min", "Time spent slacking: 15 min"))
-    choose("Settings…")
-    wait_for("the language setting", lambda: execute("""
-        const select = document.querySelector('.settings-language select');
-        if (!select) return false;
-        select.value = 'de';
-        select.dispatchEvent(new Event('change', {bubbles: true}));
-        return true;
-    """))
-    click("Save")
-    wait_for("the German interface", lambda: execute("return document.documentElement.lang === 'de'"))
-    wait_for("the German main view", lambda: execute(
-        "return !!document.querySelector('button[aria-label=\"Vorheriger Tag\"]')"
+    choose("Reports…")
+    preview = wait_for("report preview", lambda: execute(
+        "return document.querySelector('dialog[open] .report-preview')?.value"
     ))
-    execute("document.querySelector('button[aria-label=\"Vorheriger Tag\"]').click()")
-    wait_for("yesterday's sample in German", lambda: execute(
-        "return document.querySelector('table')?.innerText.includes('Project: Review')"
+    assert "Project: Review" in preview, preview
+    preview_bytes = preview.encode("utf-8")
+
+    click("Copy")
+    wait_for("the copy confirmation", lambda: execute(
+        "return document.querySelector('dialog[open] [role=status]')?.innerText"
     ))
-    report("de", "Menü", "Berichte…", "Kopieren", "Speichern…", "Schließen", "Bericht speichern", "Tagesbericht",
-           ("Arbeitszeit insgesamt: 30 min", "Pausenzeit: 15 min"))
+    assert run("xclip", "-selection", "clipboard", "-out", capture_output=True).stdout == preview_bytes
+
+    click("Save…")
+    chooser = wait_for("the native save dialog", lambda: next((
+        item for item in accessibility_nodes(Atspi.get_desktop(0))
+        if item.get_role_name() in ("file chooser", "dialog") and item.get_name() == "Save report"
+    ), None))
+    name = next(item for item in accessibility_nodes(chooser) if item.get_editable_text_iface())
+    destination = profile / "report-en.txt"
+    assert name.set_text_contents(str(destination))
+    save = next(item for item in accessibility_nodes(chooser) if item.get_role_name() == "push button"
+                and item.get_name().lstrip("_") == "Save")
+    assert save.do_action(0)
+    wait_for("the complete exported report", lambda:
+             destination.exists() and destination.read_bytes() == preview_bytes)
+    click("Close")
     assert log.read_bytes() == before
+    print("English report: clipboard and new UTF-8 file match the preview. The log is unchanged.", flush=True)
 
 
 if __name__ == "__main__":

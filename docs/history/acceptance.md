@@ -328,3 +328,37 @@ removed the unknown key without changing the registration. Replacing the entry
 between opening Settings and clicking the checkbox with invalid flags, duplicate
 Desktop Entry groups or a dangling symlink produced **Unknown**. The app left
 the bytes or link target intact. Reopening after repair restored the control.
+
+## CI and test consolidation verified 2026-12-23
+
+A clean local Debian 12 x86_64 checkout on the `refactor/ci-and-tests` branch
+built rs-timelog 0.1.0-rc.2. The two CI build variants embedded the same frontend
+output. Building the Linux .deb, AppImage and separate executable CLI archive
+succeeded. The .deb reported version `0.1.0~rc.2`, and the bundled AppImage
+launcher matched the pinned digest.
+
+The ten remaining Linux WebDriver scenarios passed in an isolated D-Bus/Xvfb
+session, including the English and German report previews. All four Linux package
+smoke modes passed locally:
+
+- The installed .deb launched through its desktop entry and painted its main
+  view in Openbox. The registered editor received the synthetic log. Window
+  geometry, close-to-tray, reopening and keyboard focus checks passed.
+- In Xfce before the gtimelog schema was installed, the AppImage painted the
+  welcome view and created an empty log after Continue.
+- With the gtimelog schema installed, the AppImage imported the work goal and
+  displayed the change saved by Mousepad. The English report's clipboard and
+  native save bytes matched the preview. Export left the synthetic log unchanged.
+- In Openbox, the AppImage advanced the displayed day without restarting when
+  the test crossed virtual midnight.
+
+The container used the AppImage extract-and-run mode because it had no FUSE
+device. GTK, Xfce and D-Bus emitted diagnostics during startup or teardown.
+The Linux checks exercised Debian locally. The fresh Ubuntu 22.04 CI job and
+the Windows and macOS package jobs still need hosted evidence for this branch.
+The first macOS dispatch also needs the trigger on the default branch.
+
+The local release fixtures blocked mismatched tags, missing and blank release
+notes, and incomplete desktop artifacts. A stub recorded the six desktop paths
+and the flags for stable and prerelease publication. The 15 compatibility
+harness tests and 5,682 gtimelog comparisons passed.

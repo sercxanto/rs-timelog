@@ -102,7 +102,8 @@ line with `app/src-tauri/tauri.conf.json`.
 
 Without a display, put `xvfb-run -a` in front of `npm run e2e`, as the CI does. On Linux the tests
 use a temporary home folder. The tests seed two synthetic logs and an English Stage 3-style TOML
-file, then check switching logs, German settings and reports, and persistence across a restart.
+file, then check switching logs, English and German report previews, and settings persistence
+across a restart.
 
 **Windows:** the tests write to the real settings below `%APPDATA%`, because Windows does not let
 the known folders be redirected. They run only with the environment variable `CI=true`. An existing
@@ -144,9 +145,11 @@ on disposable runners or VMs with their own desktop sessions.
   runner without the gtimelog schema. It checks that the unseeded AppImage paints its welcome
   heading in Xfce and creates an empty log only after Continue.
 - Run `mise -E e2e exec -- .github/scripts/smoke-linux.sh appimage /path/to/rs-timelog.AppImage`
-  for AppImage startup, GSettings import, the host Mousepad editor and English and German report
-  exports. This mode starts a full Xfce desktop in a new D-Bus/Xvfb session and needs the installed
-  gtimelog schema. Run the same command with `appimage-rollover` instead of `appimage` to check the
+  for AppImage startup, GSettings import, the host Mousepad editor and one English report export.
+  It compares both the clipboard and the file written through the native save dialog with the
+  preview, and checks that the log stays unchanged. This mode starts a full Xfce desktop in a
+  new D-Bus/Xvfb session and needs the installed gtimelog schema. Run the same command with
+  `appimage-rollover` instead of `appimage` to check the
   visible virtual-day change in a separate Openbox session with `libfaketime`.
 - The Windows script installs NSIS silently and launches the installed and portable programs in
   turn. It uses the runner's settings directory with backup and restore, and refuses to run

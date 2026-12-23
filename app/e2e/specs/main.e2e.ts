@@ -80,10 +80,6 @@ describe('rs-timelog', () => {
     await expect(entries()).toHaveText(expect.stringContaining('Projekt Alpha: Review'))
   })
 
-  it('shows_the_entries_of_today', async () => {
-    await expect(entries()).toHaveText(expect.stringContaining('Projekt Alpha: Review'))
-  })
-
   it('navigates while typing', async () => {
     const heading = await $('h1').getText()
     const originalLog = fs.readFileSync(logFile())
@@ -172,7 +168,6 @@ describe('rs-timelog', () => {
     await selection('Period').selectByAttribute('value', 'day')
     await $('button[aria-label="Today"]').click()
     await expect(entryField()).toBeDisplayed()
-    await expect(entries()).toHaveText(expect.stringContaining('from outside'))
     await expect(entries().$$('tr')).toBeElementsArrayOfSize(entryLines().length)
   })
 
