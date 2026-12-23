@@ -22,6 +22,7 @@ For native development, install the [Tauri system prerequisites](https://v2.taur
 Review the project configuration, then run `mise trust` and `mise install --locked` from the
 repository root. Alternatively, open the repository in the **Dev Container**: it installs the
 system packages in the image and runs the locked tool installation on creation, as `vscode`.
+The container activates the `e2e` profile by default for Linux development and end-to-end testing.
 The `rs-timelog-tools` Docker volume keeps mise's tools, the rustup toolchains and Cargo's home
 across rebuilds. The container also keeps its own `app/node_modules` volume so switching between
 the host and container does not reuse platform-specific npm binaries. Build output is in
@@ -48,41 +49,40 @@ The dev container already exposes its shims to VS Code. If rust-analyzer sees th
 compare its logs with `mise exec -- rustup show active-toolchain` and
 `mise exec -- rustc --print sysroot` from the workspace.
 
+The container image includes LLVM 19, NSIS and the header from Debian Trixie for Windows
+cross-builds. In the running container, run `mise run setup:windows` before your first
+[Windows cross-check](testing.md#windows-cross-check) to install the locked cargo-xwin and
+the Windows Rust target. Repeat after changing the Rust or cargo-xwin pin or losing the
+tools volume. The cross-check commands activate the `devcontainer` profile explicitly.
+
 macOS packages cannot be built in the dev container; use the CI or a Mac.
 
 ## Project-local agent skills
 
 To use [Superpowers](https://github.com/obra/superpowers) with Codex and Claude Code,
-run these commands at the repository root after setting up mise:
+run this from the repository root after setting up mise:
 
 ```sh
 mise run skills:install
-mise run skills:check
 ```
 
-Restart your agent session so it discovers the skills. The installer uses the pinned
-[Vercel Skills CLI](https://github.com/vercel-labs/skills) to restore `skills-lock.json`
-into `.agents/skills/` and expose the same skills under `.claude/skills/`. Both directories
-are ignored by Git. The check requires both directories to contain exactly the locked skills.
-It verifies skill names, folder hashes and Claude Code symlink targets. Platforms that
-install copies instead of symlinks will fail this check. When upgrading the CLI, verify
-that the folder hash in `.devcontainer/check-skills.mjs` still matches the CLI.
+Restart your agent session so it discovers the skills. The pinned
+[Vercel Skills CLI](https://github.com/vercel-labs/skills) restores the skills from
+`skills-lock.json` into `.agents/skills/` and links them under `.claude/skills/`. Both directories
+are ignored by Git. Installation verifies the locked content, the exact set and names of skills,
+and the Claude Code symlink targets. Platforms that install copies instead of symlinks fail
+verification.
+
+Run `mise run skills:check` to verify the installed skills offline. It needs the pinned CLI in
+the npm cache and leaves the skills as they are. Run `mise run skills:install` to restore them
+after pulling a lockfile change or to populate the cache.
+
 The shared [agent workflow](../CONTRIBUTING.md#agent-workflow) provides the startup
 instructions. This setup omits plugin hooks. Disable any duplicate Superpowers plugin
 in this repository to avoid loading two versions.
 
-Installation is optional. To install on container creation, merge the following object into the
-existing `containerEnv` object in `.devcontainer/devcontainer.json` before rebuilding:
-
-```json
-{ "INSTALL_SUPERPOWERS": "1" }
-```
-
-With this option enabled, a failed installation or check stops the post-create script.
-
-Run `mise run skills:update` to update the project's existing Superpowers skills.
-Review the upstream changes and commit the updated `skills-lock.json`. After pulling
-a lockfile change, repeat the install and check commands.
+Run `mise run skills:update` to update, restore and verify the project's existing Superpowers
+skills. Review the upstream changes and the resulting `skills-lock.json` before committing it.
 
 ## Running the app
 

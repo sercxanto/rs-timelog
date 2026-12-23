@@ -15,10 +15,20 @@ binstall = false
 node = "26.13.1"
 git-cliff = "2.14.2"
 
+[vars]
+skills_cli = "skills@1.11.0"
+
 [tasks.setup]
 description = "Install the locked frontend dependencies"
 dir = "app"
 run = "npm ci"
+
+[tasks."setup:windows"]
+description = "Install the locked Windows cross-build tools in the dev container"
+run = [
+  "env -u CARGO_TARGET_DIR mise -E devcontainer install --locked",
+  "mise exec -- rustup target add x86_64-pc-windows-msvc",
+]
 
 [tasks.dev]
 description = "Start the desktop app in development mode"
@@ -60,16 +70,18 @@ run = 'git cliff --unreleased --tag "v$(.github/scripts/workspace-version.sh)" -
 
 [tasks."skills:install"]
 description = "Restore the locked Superpowers skills for Codex and Claude Code"
-run = "npx --yes skills@1.11.0 install --frozen-lockfile --agent codex claude-code"
+run = [
+  "npx --yes {{vars.skills_cli}} install --frozen-lockfile --agent codex claude-code",
+  { task = "skills:check" },
+]
 
 [tasks."skills:check"]
 description = "Verify locked Superpowers content and Claude Code symlinks"
-run = "node .devcontainer/check-skills.mjs"
+run = "node scripts/check-skills.mjs {{vars.skills_cli}}"
 
 [tasks."skills:update"]
 description = "Update this project's Superpowers skills and lockfile"
 run = [
-  "npx --yes skills@1.11.0 update --project --source obra/superpowers --yes",
+  "npx --yes {{vars.skills_cli}} update --project --source obra/superpowers --yes",
   { task = "skills:install" },
-  { task = "skills:check" },
 ]

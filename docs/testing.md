@@ -144,15 +144,29 @@ use the same commands and packages on disposable runners or VMs with their own d
 
 ## Windows cross-check
 
-The dev container can compile for Windows x86_64 with
-[cargo-xwin](https://github.com/rust-cross/cargo-xwin), but cannot run the result. cargo-xwin
-downloads Microsoft's CRT and Windows SDK, which means accepting their license terms.
+Run all commands below, including `mise run setup:windows`, from the repository root in a
+terminal **inside the running Linux Dev Container**. If VS Code is already connected to the
+Dev Container, use its integrated terminal.
+
+These commands compile for Windows x86_64 with
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin). Run the resulting programs on Windows.
+cargo-xwin downloads Microsoft's CRT and Windows SDK. Run the cross-build only if you accept
+their license terms.
+See [development setup](development.md#development-environment) for when to repeat the
+Windows tool installation.
+
+The container starts with mise's `e2e` profile. The separate mise profile named `devcontainer`
+provides cargo-xwin. The `setup:windows` task selects that profile internally to install the tool,
+and `build:frontend` uses Node.js from the base configuration. For each cross-build command,
+`-E devcontainer` selects the cargo-xwin profile and `exec --` runs the following command
+in that mise environment.
 
 ```sh
+mise run setup:windows
 mise run build:frontend
-mise exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-mise exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
-mise -C app exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
+mise -E devcontainer exec -- cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+mise -E devcontainer exec -- cargo xwin test --locked --workspace --no-run --target x86_64-pc-windows-msvc
+mise -C app -E devcontainer exec -- npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc -- --locked
 ```
 
 The last command builds the NSIS installer and the `.exe`. Linker warnings `LNK4099` about missing
