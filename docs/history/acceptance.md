@@ -354,11 +354,27 @@ smoke modes passed locally:
 
 The container used the AppImage extract-and-run mode because it had no FUSE
 device. GTK, Xfce and D-Bus emitted diagnostics during startup or teardown.
-The Linux checks exercised Debian locally. The fresh Ubuntu 22.04 CI job and
-the Windows and macOS package jobs still need hosted evidence for this branch.
-The first macOS dispatch also needs the trigger on the default branch.
 
 The local release fixtures blocked mismatched tags, missing and blank release
 notes, and incomplete desktop artifacts. A stub recorded the six desktop paths
 and the flags for stable and prerelease publication. The 15 compatibility
 harness tests and 5,682 gtimelog comparisons passed.
+
+### Hosted verification 2026-12-26
+
+The [CI run on main](https://github.com/sercxanto/rs-timelog/actions/runs/51385873366)
+passed for merge commit `a5019a2` on attempt 3. Linux and Windows packaged the
+app and the fresh Ubuntu 22.04 runner passed the Linux smoke tests. GitHub
+cancelled the first two macOS attempts while they waited for a runner.
+
+The [successful macOS job](https://github.com/sercxanto/rs-timelog/actions/runs/51385873366/job/160568645667)
+uploaded the DMG and app ZIP for 0.1.0-rc.2 and a separate CLI archive. The smoke
+test verified both `x86_64` and `arm64` slices and the ad-hoc signature in each
+app package. Both apps opened a visible window on arm64 and passed native menu
+and shortcut checks, in English from the DMG and in German from the ZIP.
+
+The separate [manual run on main](https://github.com/sercxanto/rs-timelog/actions/runs/51936417231)
+passed on the same commit on 2026-12-26. Only the macOS job ran. It uploaded
+the DMG, app ZIP and separate CLI archive, and repeated the architecture,
+ad-hoc signature, window launch, native menu and shortcut checks. GitHub
+skipped the release job.
