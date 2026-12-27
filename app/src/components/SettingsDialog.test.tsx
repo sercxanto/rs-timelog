@@ -383,6 +383,35 @@ it('asks before saving an unrelated log file', async () => {
   expect(onApplied).toHaveBeenCalledExactlyOnceWith(preferences(), 'save')
 })
 
+it.each([
+  ['Work per day (hours)', 'hours'],
+  ['Office hours per day', 'officeHours'],
+])('validates %s before confirming an unrelated file', async (label, key) => {
+  vi.mocked(open).mockResolvedValue('/home/u/shopping.txt')
+  vi.mocked(savePreferences)
+    .mockRejectedValueOnce(unrelated('/home/u/shopping.txt'))
+    .mockResolvedValue(preferences())
+  const { user, dialog, onApplied } = await setup()
+  await user.click(dialog.getByRole('button', { name: 'Choose file…' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+
+  const field = dialog.getByRole('spinbutton', { name: label })
+  const confirm = dialog.getByRole('button', { name: 'Use anyway' })
+  await user.clear(field)
+  await user.click(confirm)
+  expect(savePreferences).toHaveBeenCalledTimes(1)
+  expect(onApplied).not.toHaveBeenCalled()
+
+  await user.type(field, '0')
+  await user.click(confirm)
+  expect(savePreferences).toHaveBeenCalledTimes(2)
+  expect(savePreferences).toHaveBeenLastCalledWith(
+    1,
+    expect.objectContaining({ logFile: '/home/u/shopping.txt', [key]: 0 }),
+    true,
+  )
+})
+
 it('editing the log file clears the unrelated notice', async () => {
   vi.mocked(open).mockResolvedValue('/home/u/shopping.txt')
   vi.mocked(savePreferences).mockRejectedValueOnce(unrelated('/home/u/shopping.txt'))
