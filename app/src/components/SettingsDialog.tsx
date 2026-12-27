@@ -55,6 +55,7 @@ export function SettingsDialog({
   const { busy, isRunning, run } = useDialogAction()
   const [problem, setProblem] = useState<{ failure: unknown; conflict: boolean } | null>(null)
   const opening = useRef(false)
+  const form = useRef<HTMLFormElement>(null)
   const hoursField = useRef<HTMLInputElement>(null)
   const choosePath = useRef<HTMLButtonElement>(null)
   const chooseFolder = useRef<HTMLButtonElement>(null)
@@ -158,6 +159,7 @@ export function SettingsDialog({
 
   function save(confirmUnrelated: boolean) {
     if (blocked || !original || !draft) return
+    if (confirmUnrelated && !form.current?.reportValidity()) return
     void attempt(async () => {
       setProblem(null)
       const values = {
@@ -203,7 +205,7 @@ export function SettingsDialog({
           )}
         </div>
       )}
-      <form onSubmit={submit} aria-busy={busy}>
+      <form ref={form} onSubmit={submit} aria-busy={busy}>
         {original && draft && (
           <fieldset className="settings-fields" disabled={busy}>
             <div className="settings-grid">

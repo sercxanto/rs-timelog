@@ -356,6 +356,19 @@ mod tests {
     }
 
     #[test]
+    fn empty_paths_open_as_defaults() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "log-file = \"\"\narchive-folder = \"\"\n").unwrap();
+        let state = AppState::new(Config::load(path));
+        let opened = open(&state);
+
+        assert_eq!(opened.values.log_file, None);
+        assert_eq!(opened.values.archive_folder, None);
+        assert_eq!(opened.status.log_path, opened.default_log_path);
+    }
+
+    #[test]
     fn old_autostart_is_unknown_until_save() {
         for value in [true, false] {
             let dir = TempDir::new().unwrap();
@@ -770,6 +783,55 @@ mod tests {
                     .is_err()
             );
             assert_eq!(fs::read_to_string(path).unwrap(), "hours = 25\n");
+            assert_eq!(fs::read_to_string(log).unwrap(), log_bytes);
+        }
+    }
+
+    #[test]
+    fn settings_alias_recovers_after_external_repair() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        let repaired = dir.path().join("repaired.txt");
+        fs::write(&path, config_for(&path)).unwrap();
+        let state = AppState::new(Config::load(path.clone()));
+
+        with_system_env(|env| {
+            let startup =
+                crate::first_start::startup_state(&mut state.lock(), env, || panic!("import"));
+            assert!(
+                matches!(startup, crate::dto::StartupState::Recovery { error, .. }
+                    if error.code == Code::SettingsLogAlias)
+            );
+            assert!(state.lock().active_log_path().is_err());
+            assert!(!state.has_log_cache() && !state.has_log_watcher());
+            assert_eq!(fs::read_to_string(&path).unwrap(), config_for(&path));
+
+            fs::write(&path, config_for(&repaired)).unwrap();
+            assert!(matches!(
+                crate::commands::retry_config(&state, env, || panic!("import")),
+                crate::dto::StartupState::Ready { .. }
+            ));
+            assert_eq!(state.log_path(), repaired);
+        });
+    }
+
+    #[test]
+    fn opening_or_reloading_rejects_a_new_log_alias() {
+        let log_bytes = "2026-11-26 08:30: arrived\n";
+        for reload in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let state = state_with_log(&dir, "active.txt", log_bytes);
+            let log = state.log_path();
+            let path = state.lock().settings_path.clone();
+            let alias = dir.path().join("alias.txt");
+            fs::hard_link(&path, &alias).unwrap();
+            fs::write(&path, config_for(&alias)).unwrap();
+
+            assert!(read_preferences_config(&state, reload).is_none());
+            assert_eq!(
+                state.lock().settings_error.as_ref().unwrap().code,
+                Code::SettingsLogAlias
+            );
             assert_eq!(fs::read_to_string(log).unwrap(), log_bytes);
         }
     }

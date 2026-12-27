@@ -37,6 +37,12 @@ pub(crate) fn read_document(path: &Path) -> (SettingsLoad, Option<SettingsDocume
             let load = if document.is_missing() {
                 SettingsLoad::Missing
             } else {
+                let log = crate::state::with_system_env(|env| {
+                    crate::state::resolve_log_path(&settings, env)
+                });
+                if let Some(issue) = existing_alias(path, &log) {
+                    return (SettingsLoad::Invalid(issue), None);
+                }
                 SettingsLoad::Loaded(settings)
             };
             (load, Some(document))

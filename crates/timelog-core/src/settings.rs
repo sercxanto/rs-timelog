@@ -301,7 +301,7 @@ fn path_setting<'de, D: Deserializer<'de>>(
             "{key} contains control characters"
         )));
     }
-    Ok(Some(path.into()))
+    Ok((!path.is_empty()).then(|| path.into()))
 }
 
 /// Why a configured log path cannot be resolved.
