@@ -356,6 +356,19 @@ mod tests {
     }
 
     #[test]
+    fn empty_paths_open_as_defaults() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "log-file = \"\"\narchive-folder = \"\"\n").unwrap();
+        let state = AppState::new(Config::load(path));
+        let opened = open(&state);
+
+        assert_eq!(opened.values.log_file, None);
+        assert_eq!(opened.values.archive_folder, None);
+        assert_eq!(opened.status.log_path, opened.default_log_path);
+    }
+
+    #[test]
     fn old_autostart_is_unknown_until_save() {
         for value in [true, false] {
             let dir = TempDir::new().unwrap();
