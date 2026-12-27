@@ -1,7 +1,7 @@
 # Consolidation before the first release
 
 The goal is to make rs-timelog easier to maintain while keeping its features.
-This roadmap records decisions for future work. The [version 1 design](2026-11-26-rs-timelog-design.md)
+This roadmap records the approved consolidation decisions. The [version 1 design](2026-11-26-rs-timelog-design.md)
 and [log file rules](../../../CONTRIBUTING.md#rules-for-the-log-file) remain in force.
 Each package documents any changes to those commitments in its own design.
 
@@ -51,10 +51,11 @@ against the code as it stands then.
 
 ### 2. Login startup
 
-Read and change the actual operating system registration. Remove the duplicate
-preference from `settings.toml` and the need to reconcile two states. Respect
-changes made outside the app. Decide how to handle existing files containing
-`autostart` and which platform mechanisms to keep in this package's design.
+The operating system owns login startup. The app reads and changes the
+current user's registration through native platform code. The Tauri autostart
+plugin was removed. An old `autostart` key follows the usual unknown-key
+handling in Settings and is removed on the next successful save.
+See the [package 2 design](2026-12-20-autostart-consolidation-design.md).
 
 ### 3. Rust and frontend interface
 
@@ -91,4 +92,14 @@ Install and verify optional project skills for Codex and Claude Code with
 `mise run skills:install` independently of container creation.
 See the [package 6 design](2026-12-22-development-environment-design.md).
 
-Package 7 remains a review topic. No specific behavior changes have been agreed for it.
+### 7. CI and tests
+
+Pull requests with non-documentation changes run shared checks and build Linux
+and Windows packages. macOS runs automatically on main pushes with
+non-documentation changes and on `v*` tags. Manual runs build and check macOS
+only.
+
+Publication requires a `v*` tag that matches the workspace version, successful
+shared checks, all three desktop builds, Linux package smoke tests, the matching
+nonempty changelog section and all six expected app artifacts from the same run.
+See the [package 7 design](2026-12-23-ci-and-tests-design.md).

@@ -26,6 +26,8 @@ UI text when documenting or testing a translation.
   [archiving old months](docs/superpowers/specs/2026-12-08-archive-design.md).
   The documentation amendment replaces the original requirement to keep contributor procedures
   in one file. The archive design allows the one exception to “Append only” below.
+- The approved package designs in the [consolidation roadmap](docs/superpowers/specs/2026-12-20-consolidation-roadmap.md)
+  amend the version 1 design where specified.
 - Read the applicable design and plan before changing their area. Historical plans cover
   [stage 1](docs/superpowers/plans/2026-11-26-etappe-1-fundament.md),
   [stage 2](docs/superpowers/plans/2026-11-28-etappe-2-eingabe.md),
