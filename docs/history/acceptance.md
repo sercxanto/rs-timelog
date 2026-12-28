@@ -378,3 +378,21 @@ passed on the same commit on 2026-12-26. Only the macOS job ran. It uploaded
 the DMG, app ZIP and separate CLI archive, and repeated the architecture,
 ad-hoc signature, window launch, native menu and shortcut checks. GitHub
 skipped the release job.
+
+## Dependabot Tauri grouping 2026-12-28
+
+After [PR #46](https://github.com/sercxanto/rs-timelog/pull/46) merged as
+`10bb92e`, GitHub ran both members of `tauri-minor`. The
+[Cargo](https://github.com/sercxanto/rs-timelog/actions/runs/52361485697) and
+[npm](https://github.com/sercxanto/rs-timelog/actions/runs/52361485225) jobs
+each checked the three intended packages with a seven-day cooldown. Both jobs
+finished without errors or eligible minor updates.
+
+The [regular Cargo job](https://github.com/sercxanto/rs-timelog/actions/runs/52361483279)
+and [regular npm job](https://github.com/sercxanto/rs-timelog/actions/runs/52361483246)
+received an additional `>= 0` ignore rule for each package in the shared group.
+That excluded every version from the regular jobs. The shared group also
+excluded patches and majors, leaving both without a version update path.
+Dependabot closed [PR #42](https://github.com/sercxanto/rs-timelog/pull/42),
+which included `tauri` 2.13.1. The new
+[PR #47](https://github.com/sercxanto/rs-timelog/pull/47) omitted that patch.
