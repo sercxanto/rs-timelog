@@ -22,10 +22,9 @@ No unverified check is open at present.
 
 ## Deferred improvements
 
-| ID     | Why it remains                                                                                                                                                                                                                                                                                        | Done when                                                                                                                                                                                                           |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OP-026 | **Dependency automation constraints.** Dependabot splits Tauri Cargo/npm updates; TypeScript major updates are excluded pending typescript-eslint support.                                                                                                                                            | Compatible updates can proceed without broken mixed-minor Tauri packages, and the TypeScript exclusion is removed once support is verified. See [dependency rules](../CONTRIBUTING.md#dependency-and-action-rules). |
-| OP-028 | **Debian pre-release versions in Tauri.** Tauri writes a SemVer pre-release such as `0.1.0-rc.1` unchanged into the `.deb`, where dpkg orders it after `0.1.0`. Tauri already converts it to `0.1.0~rc.1` for RPM. The CI works around this with [deb-version.sh](../.github/scripts/deb-version.sh). | Tauri writes the tilde form for `.deb` itself (raise an issue or PR upstream), and the CI step and script are removed after verifying the package version.                                                          |
+| ID     | Why it remains                                                                                                                                                                                                        | Done when                                                                                                                                                                                                                                                          |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OP-026 | **Dependency automation.** The [Dependabot configuration](../.github/dependabot.yml) groups paired Tauri minor updates across Cargo and npm. GitHub behavior is unverified. TypeScript major updates remain excluded. | Verify that Dependabot proposes matching Tauri minor updates together and keeps patches in the regular groups. Remove the TypeScript exclusion once typescript-eslint support is verified. See [dependency rules](../CONTRIBUTING.md#dependency-and-action-rules). |
 
 ## Closed by decision
 
@@ -51,3 +50,8 @@ without a new decision.
   **Reload log** after a directory or link changes. The
   [earlier Linux and Windows CI results](history/acceptance.md#file-watching-of-links-and-folders-2026-12-14)
   cover periodic recovery. Windows CI excluded links and case-only differences.
+- OP-028 (2026-12-28) is closed because the [CI workaround](../.github/scripts/deb-version.sh)
+  meets our release requirements. It keeps `0.1.0-rc.1` in the filename and writes
+  `0.1.0~rc.1` inside the Debian package so dpkg orders it before `0.1.0`.
+  We proposed the same approach for [Tauri issue #14869](https://github.com/tauri-apps/tauri/issues/14869)
+  in [PR #15375](https://github.com/tauri-apps/tauri/pull/15375#issuecomment-8128795314).
