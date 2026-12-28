@@ -90,7 +90,7 @@ release filenames and preserve the current artifact names, archives,
 architectures and signatures. Keep an installable desktop artifact available
 for diagnosis when a later smoke check fails, while retaining the failing
 check as a publication blocker. Keep the Debian prerelease rewrite
-([OP-028](../../open-points.md#deferred-improvements)) and the verified AppImage
+([OP-028](../../open-points.md#closed-by-decision)) and the verified AppImage
 launcher until there is evidence that the underlying packaging problems have
 been resolved. Keep action SHA pins with version comments, least-privilege
 permissions, locked Cargo commands and time limits sized for cold builds.

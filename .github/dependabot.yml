@@ -1,6 +1,15 @@
 version: 2
+
+# Tauri checks that each Rust/npm pair has matching major and minor versions.
+# Group their minor updates across ecosystems. CI still checks for mismatches
+# when only one side has a release available.
+multi-ecosystem-groups:
+  tauri-minor:
+    schedule:
+      interval: weekly
+
 updates:
-  # Each ecosystem gets one pull request a week for minor and patch updates.
+  # Each ecosystem groups patches and the remaining minor updates weekly.
   # Major updates come one by one. A new version is proposed once it has been
   # out for a week, which leaves time to notice a broken or tampered release.
   # Updates that fix a vulnerability do not wait.
@@ -10,6 +19,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: tauri
+        update-types: ['version-update:semver-minor']
+      - dependency-name: tauri-plugin-dialog
+        update-types: ['version-update:semver-minor']
+      - dependency-name: tauri-plugin-opener
+        update-types: ['version-update:semver-minor']
     groups:
       cargo-minor-and-patch:
         patterns: ['*']
@@ -22,6 +38,12 @@ updates:
     cooldown:
       default-days: 7
     ignore:
+      - dependency-name: '@tauri-apps/api'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@tauri-apps/plugin-dialog'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@tauri-apps/plugin-opener'
+        update-types: ['version-update:semver-minor']
       # typescript-eslint does not support TypeScript 7 yet, so `npm ci` fails.
       # Remove this once it does.
       - dependency-name: typescript
@@ -30,6 +52,27 @@ updates:
       npm-minor-and-patch:
         patterns: ['*']
         update-types: [minor, patch]
+
+  # Keep these patterns in sync with the minor exclusions above.
+  - package-ecosystem: cargo
+    directory: /
+    multi-ecosystem-group: tauri-minor
+    patterns: ['tauri', 'tauri-plugin-dialog', 'tauri-plugin-opener']
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major', 'version-update:semver-patch']
+
+  - package-ecosystem: npm
+    directory: /app
+    multi-ecosystem-group: tauri-minor
+    patterns: ['@tauri-apps/api', '@tauri-apps/plugin-dialog', '@tauri-apps/plugin-opener']
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major', 'version-update:semver-patch']
 
   - package-ecosystem: github-actions
     directory: /
