@@ -3123,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "rs-timelog"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -4140,7 +4140,7 @@ dependencies = [
 
 [[package]]
 name = "timelog-cli"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "chrono",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "timelog-core"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4163,7 +4163,7 @@ dependencies = [
 
 [[package]]
 name = "timelog-file"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "tempfile",
