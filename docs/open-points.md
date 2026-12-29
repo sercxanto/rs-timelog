@@ -22,9 +22,7 @@ No unverified check is open at present.
 
 ## Deferred improvements
 
-| ID     | Why it remains                                                                                                                                                                                                                                                                           | Done when                                                                                                                                                                                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OP-026 | **Dependency automation.** After the [minor-only group missed a patch](history/acceptance.md#dependabot-tauri-grouping-2026-12-28), the [tauri group](../.github/dependabot.yml) now includes all version updates for the six paired packages. TypeScript major updates remain excluded. | Verify on GitHub that the group picks up patches and majors and proposes eligible matching minor updates together. Remove the TypeScript exclusion once typescript-eslint support is verified. See [dependency rules](../CONTRIBUTING.md#dependency-and-action-rules). |
+No improvement is deferred at present.
 
 ## Closed by decision
 
@@ -55,3 +53,7 @@ without a new decision.
   `0.1.0~rc.1` inside the Debian package so dpkg orders it before `0.1.0`.
   We proposed the same approach for [Tauri issue #14869](https://github.com/tauri-apps/tauri/issues/14869)
   in [PR #15375](https://github.com/tauri-apps/tauri/pull/15375#issuecomment-8128795314).
+- OP-026 (2026-12-28) is closed after the [hosted check](history/acceptance.md#dependabot-tauri-grouping-2026-12-28)
+  confirmed that Dependabot proposed the missing Tauri patch once. Future Tauri
+  updates and the [TypeScript major version exclusion](../.github/dependabot.yml)
+  are part of routine dependency maintenance.
