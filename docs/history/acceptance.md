@@ -403,6 +403,29 @@ After [PR #48](https://github.com/sercxanto/rs-timelog/pull/48) merged as
 [npm](https://github.com/sercxanto/rs-timelog/actions/runs/52364373778) jobs
 each checked three packages with the seven-day cooldown and no version
 exclusions. Both jobs reported [PR #49](https://github.com/sercxanto/rs-timelog/pull/49).
+
+## Release 0.1.0 preparation 2026-12-29
+
+The local Debian x86_64 build produced a `.deb` with package version `0.1.0`.
+`dpkg` ordered the published candidate's `0.1.0~rc.2` before it. In a private
+D-Bus/Xvfb session, WebDriver ran the executables extracted from the published
+RC2 package and the local 0.1.0 package at the same path with an isolated home
+and XDG profile. RC2 enabled login startup through Settings and saved both the
+desktop entry and the `autostart` key. The 0.1.0 app reopened the synthetic log,
+showed the existing registration and warned about the obsolete key. Saving
+removed the key, preserved the log path, language, work goal and virtual day
+boundary, and kept the registration and log byte for byte. The packages were
+extracted for this check, with no system installation.
+
+The AppImage launcher matched the pinned digest. In extract-and-run mode,
+the first-start smoke check created an empty log after **Continue**, and the
+virtual-day rollover smoke check advanced the day in the same window and
+process. The private desktop sessions emitted startup and teardown diagnostics.
+
+The local Rust and frontend checks passed, as did all 5,682 gtimelog comparisons
+and the changelog checks. `npm audit --omit=dev` reported no findings. The full
+npm audit reported 7 moderate and 16 high findings in the WebdriverIO test
+dependency tree.
 It updated `tauri` from 2.13.0 to 2.13.1 in `Cargo.lock` only. No npm update
 was eligible. The regular [Cargo](https://github.com/sercxanto/rs-timelog/actions/runs/52364369994)
 and [npm](https://github.com/sercxanto/rs-timelog/actions/runs/52364370079)

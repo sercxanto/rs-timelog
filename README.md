@@ -44,10 +44,8 @@ on. The [user guide](docs/usage.md) explains corrections, shortcuts and daily to
 
 ## Installation
 
-The app is in development and has no tagged release yet. Installable development
-builds are available from successful
-[GitHub Actions runs](https://github.com/sercxanto/rs-timelog/actions/workflows/ci.yml).
-A GitHub account is needed to download them.
+Download a package for your system from
+[GitHub Releases](https://github.com/sercxanto/rs-timelog/releases).
 
 | System                         | Available formats                 |
 | ------------------------------ | --------------------------------- |

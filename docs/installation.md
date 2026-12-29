@@ -4,9 +4,12 @@
 
 ## Getting a build
 
-There is no tagged release yet. Sign in to GitHub, open a successful run on the
+Open [GitHub Releases](https://github.com/sercxanto/rs-timelog/releases) and download the file
+for your system under **Assets**. Release downloads are available without signing in.
+
+For a development build, sign in to GitHub, open a successful run on the
 [Actions page](https://github.com/sercxanto/rs-timelog/actions/workflows/ci.yml), and download
-the artifact for your system. Unzip it to get the files below. These are development builds.
+the artifact for your system. Unzip the artifact to get the package files.
 
 ## Packages
 
